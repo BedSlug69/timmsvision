@@ -362,14 +362,34 @@
     }
 
     // Core dimensions in inches
-    var W = 161.5;      // X width: -80.75 (Smaller/-X) to +80.75 (Door/+X)
-    var D = 141.75;     // Z depth: -70.875 (House/-Z) to +70.875 (Main/+Z)
+    var W = 161.5;      // Clear interior X width: -80.75 (Smaller/-X) to +80.75 (Door/+X)
+    var D = 141.75;     // Clear interior Z depth: -70.875 (House/-Z) to +70.875 (Main/+Z)
     var HALF_W = W / 2;
     var HALF_D = D / 2;
-    var LASER_Y = 84;   // Dead-level laser line at Y = 84"
-    var POST_S = 3.5;   // Actual 4x4 size
+    var LASER_Y = 84;   // Dead-level laser line at Y = 84" (bottom of every header, top of every RO)
+    var HEADER_H = 5.5; // Double 2x6 header extending upward from 84" to 89.5"
+    var WALL_TOP_Y = 92;
+    var POST_S = 3.5;   // Actual 4x4 size (3.5" x 3.5")
     var STUD_T = 1.5;   // 2x4 thickness
     var STUD_D = 3.5;   // 2x4 depth
+
+    // Wall centerlines so all 3 framed walls meet at TWO shared front corner 4x4 posts
+    var X_LEFT = -HALF_W - POST_S / 2;   // Smaller Wall (-X): inner face -80.75, outer face -84.25
+    var X_RIGHT = HALF_W + POST_S / 2;   // Door Wall (+X): inner face +80.75, outer face +84.25
+    var Z_FRONT = HALF_D + POST_S / 2;   // Main Wall (+Z): inner face +70.875, outer face +74.375
+    var Z_BACK = -HALF_D;                // House Wall (-Z) porch-facing surface
+
+    // Non-overlapping finish layer thicknesses & centerline offsets (zero Z-fighting)
+    var OSB_T = 0.44;
+    var SID_T = 0.50;
+    var TRIM_T = 0.75;
+    var BEAD_T = 0.50;
+    var BASE_T = 0.60;
+    var OUT_OSB = STUD_D / 2 + OSB_T / 2;                   // 1.970
+    var OUT_SID = STUD_D / 2 + OSB_T + SID_T / 2;           // 2.440
+    var OUT_TRIM = STUD_D / 2 + OSB_T + SID_T + TRIM_T / 2; // 3.065
+    var IN_BEAD = -(STUD_D / 2 + BEAD_T / 2);               // -2.000
+    var IN_BASE = -(STUD_D / 2 + BEAD_T + BASE_T / 2);      // -2.550
 
     // Deck slope helper: door wall (+X) sits at 83.75" below laser (y=0.25), smaller wall (-X) at 84.8" below laser (y=-0.8)
     function deckY(x) {
@@ -604,29 +624,36 @@
     }
 
     // 1. Sloped Bare Deck
-    var deckGeo = new THREE.BoxGeometry(W + 10, 1.5, D + 10);
+    var deckGeo = new THREE.BoxGeometry(W + 14, 1.5, D + 12);
     var deckMesh = new THREE.Mesh(deckGeo, matDeck);
     var slopeAngle = Math.atan2(deckY(HALF_W) - deckY(-HALF_W), W);
     deckMesh.rotation.z = slopeAngle;
-    deckMesh.position.set(0, (deckY(-HALF_W) + deckY(HALF_W)) / 2 - 0.75, 0);
+    deckMesh.position.set(0, (deckY(-HALF_W) + deckY(HALF_W)) / 2 - 0.75, 1.5);
     groups.deck.add(deckMesh);
 
-    // 2. 4x8 Staggered Plywood Subfloor
-    var plyMesh = new THREE.Mesh(new THREE.BoxGeometry(W - 1, 0.75, D - 1), matPly);
+    // 2. 4x8 Staggered Plywood Subfloor (fits clear interior 161.5" x 141.75")
+    var plyMesh = new THREE.Mesh(new THREE.BoxGeometry(W - 0.25, 0.75, D - 0.25), matPly);
     plyMesh.rotation.z = slopeAngle;
     plyMesh.position.set(0, (deckY(-HALF_W) + deckY(HALF_W)) / 2 + 0.375, 0);
     groups.plywood.add(plyMesh);
 
-    // 3. 84" Dead-Level Laser Line
+    // 3. 84" Dead-Level Laser Line (interior & exterior perimeter traces flush with header bottoms)
     var laserMat = new THREE.LineBasicMaterial({ color: 0xef4444 });
-    var lPts = [
-      new THREE.Vector3(-HALF_W, LASER_Y, HALF_D),
-      new THREE.Vector3(HALF_W, LASER_Y, HALF_D),
-      new THREE.Vector3(HALF_W, LASER_Y, -HALF_D),
-      new THREE.Vector3(-HALF_W, LASER_Y, -HALF_D),
-      new THREE.Vector3(-HALF_W, LASER_Y, HALF_D)
+    var lInPts = [
+      new THREE.Vector3(-HALF_W + 0.12, LASER_Y, HALF_D - 0.12),
+      new THREE.Vector3(HALF_W - 0.12, LASER_Y, HALF_D - 0.12),
+      new THREE.Vector3(HALF_W - 0.12, LASER_Y, -HALF_D + 0.12),
+      new THREE.Vector3(-HALF_W + 0.12, LASER_Y, -HALF_D + 0.12),
+      new THREE.Vector3(-HALF_W + 0.12, LASER_Y, HALF_D - 0.12)
     ];
-    groups.laser.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(lPts), laserMat));
+    groups.laser.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(lInPts), laserMat));
+    var lOutPts = [
+      new THREE.Vector3(-HALF_W - POST_S - 0.12, LASER_Y, -HALF_D),
+      new THREE.Vector3(-HALF_W - POST_S - 0.12, LASER_Y, HALF_D + POST_S + 0.12),
+      new THREE.Vector3(HALF_W + POST_S + 0.12, LASER_Y, HALF_D + POST_S + 0.12),
+      new THREE.Vector3(HALF_W + POST_S + 0.12, LASER_Y, -HALF_D)
+    ];
+    groups.laser.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(lOutPts), laserMat));
 
     // Helper for 9-pane (3x3) French double doors with TRUE open glass cutouts
     function buildFrenchDoors(centerX, centerZ) {
@@ -634,15 +661,15 @@
       var leafW = doorW / 2;
       var stile = 3.2, railB = 6.5, railT = 3.5;
 
-      // Perimeter frame
-      addBox(groups.house, doorW + 4, 2.5, 5, centerX, doorH + 1.25, centerZ, matVinyl);
-      addBox(groups.house, 2.5, doorH + 2, 5, centerX - doorW / 2 - 1.25, doorH / 2, centerZ, matVinyl);
-      addBox(groups.house, 2.5, doorH + 2, 5, centerX + doorW / 2 + 1.25, doorH / 2, centerZ, matVinyl);
+      // Perimeter frame (non-overlapping top/side jambs)
+      addBox(groups.house, doorW + 5.0, 2.5, 5, centerX, doorH + 1.25, centerZ, matVinyl);
+      addBox(groups.house, 2.5, doorH, 5, centerX - doorW / 2 - 1.25, doorH / 2, centerZ, matVinyl);
+      addBox(groups.house, 2.5, doorH, 5, centerX + doorW / 2 + 1.25, doorH / 2, centerZ, matVinyl);
 
       // Left active door (x < centerX) and Right fixed door (x > centerX)
       for (var side = 0; side < 2; side++) {
         var lx = centerX + (side === 0 ? -leafW / 2 : leafW / 2);
-        // Bottom rail, top rail, outer/inner stiles
+        // Bottom rail, top rail, outer/inner stiles (non-overlapping corners)
         addBox(groups.house, leafW - 0.5, railB, 2, lx, railB / 2, centerZ, matDoorSlab);
         addBox(groups.house, leafW - 0.5, railT, 2, lx, doorH - railT / 2, centerZ, matDoorSlab);
         addBox(groups.house, stile, doorH - railB - railT, 2, lx - leafW / 2 + stile / 2 + 0.25, railB + (doorH - railB - railT) / 2, centerZ, matDoorSlab);
@@ -671,46 +698,116 @@
       addBox(groups.house, 1.6, 1.6, 3.2, hx, 43.5, centerZ, matHandle);
     }
 
-    // 4. House Wall (-Z) with exact opening cut for 65.5" French double doors
+    // 4. House Wall (-Z) with exact clear interior 161-1/2" (48-3/8" + 65-1/2" French Door + 47-5/8")
     var houseH = 96;
     var leftW = 48.375, fDoorW = 65.5, rightW = 47.625;
     var fDoorCenterX = -HALF_W + leftW + fDoorW / 2;
-    var hz = -HALF_D - 2;
+    var hz = Z_BACK - 2; // Porch-facing face sits at z = -HALF_D (-70.875)
+    var leftExt = POST_S + OSB_T + SID_T; // Extends behind Smaller Wall back post & siding
+    var rightExt = 4.0;                   // Extends behind Door Wall jut-out
     // Left section
-    addBox(groups.house, leftW, houseH, 4, -HALF_W + leftW / 2, houseH / 2, hz, matHouse, {
-      title: 'House Wall (Left Section)', ro: 'Width: 48-3/8"', detail: 'Solid wall from Smaller Wall corner to French door frame.'
+    addBox(groups.house, leftW + leftExt, houseH, 4, -HALF_W - leftExt + (leftW + leftExt) / 2, houseH / 2, hz, matHouse, {
+      title: 'House Wall (Left Section)', ro: 'Clear Interior Width: 48-3/8"', detail: 'Solid wall from Smaller Wall corner to French door frame.'
     });
     // Right section
-    addBox(groups.house, rightW, houseH, 4, HALF_W - rightW / 2, houseH / 2, hz, matHouse, {
-      title: 'House Wall (Right Section)', ro: 'Width: 47-5/8"', detail: 'Solid wall from French door frame to Door Wall jut-out.'
+    addBox(groups.house, rightW + rightExt, houseH, 4, HALF_W + rightExt - (rightW + rightExt) / 2, houseH / 2, hz, matHouse, {
+      title: 'House Wall (Right Section)', ro: 'Clear Interior Width: 47-5/8"', detail: 'Solid wall from French door frame to Door Wall jut-out.'
     });
-    // Header over French doors
+    // Header over French doors (true open cutout below 81")
     addBox(groups.house, fDoorW, houseH - 81, 4, fDoorCenterX, 81 + (houseH - 81) / 2, hz, matHouse);
     buildFrenchDoors(fDoorCenterX, hz + 0.5);
 
-    // Optional Beadboard replacing siding on House Door Wall
-    addBox(groups.housebead, leftW, houseH, 0.6, -HALF_W + leftW / 2, houseH / 2, -HALF_D + 0.35, matBead);
-    addBox(groups.housebead, rightW, houseH, 0.6, HALF_W - rightW / 2, houseH / 2, -HALF_D + 0.35, matBead);
-    addBox(groups.housebead, fDoorW, houseH - 81, 0.6, fDoorCenterX, 81 + (houseH - 81) / 2, -HALF_D + 0.35, matBead);
+    // Optional Beadboard on House Door Wall (exact 161-1/2" interior face)
+    addBox(groups.housebead, leftW, houseH, BEAD_T, -HALF_W + leftW / 2, houseH / 2, Z_BACK + BEAD_T / 2, matBead);
+    addBox(groups.housebead, rightW, houseH, BEAD_T, HALF_W - rightW / 2, houseH / 2, Z_BACK + BEAD_T / 2, matBead);
+    addBox(groups.housebead, fDoorW, houseH - 81, BEAD_T, fDoorCenterX, 81 + (houseH - 81) / 2, Z_BACK + BEAD_T / 2, matBead);
 
-    // 24-3/4" House Jut-Out on Door Wall (+X, next to house wall)
+    // 24-3/4" House Jut-Out on Door Wall (+X, flush inner face at +HALF_W)
     var jutD = 24.75;
-    addBox(groups.house, 4, houseH, jutD, HALF_W + 2, houseH / 2, -HALF_D + jutD / 2, matJutOut, {
-      title: 'House Jut-Out (24-3/4")', ro: 'Depth: 24-3/4" solid', detail: 'Existing exterior wall bump-out where Door Wall left window bay begins.'
+    addBox(groups.house, 4.0, houseH, jutD, HALF_W + 2.0, houseH / 2, Z_BACK + jutD / 2, matJutOut, {
+      title: 'House Jut-Out (24-3/4")', ro: 'Depth: 24-3/4" solid', detail: 'Existing exterior wall bump-out where Door Wall post & left window bay begin.'
     });
 
-    // Helper: Build a framed window bay with optional finishes
+    // Existing 4x4 Posts Helper (single mesh per post — never duplicated)
+    function addPost(x, z, customTitle) {
+      var dy = deckY(x);
+      var postH = WALL_TOP_Y - dy;
+      addBox(groups.posts, POST_S, postH, POST_S, x, dy + postH / 2, z, matPost, {
+        title: customTitle || 'Existing 4×4 Post',
+        ro: '3.5" × 3.5" structural',
+        detail: 'Flat hardboard siding wraps seamlessly outside; interior beadboard runs continuously over room-side face.'
+      });
+    }
+
+    // Continuous cladding over a single interior or back 4x4 post (strictly POST_S wide, zero overlap with bays)
+    function addWallPostCladding(axis, fixedCoord, alongCenter, outDir, xForDeck) {
+      var dy = deckY(xForDeck);
+      var fullH = WALL_TOP_Y - dy;
+      var cy = dy + fullH / 2;
+      function pBox(grp, alongW, h, thick, offOut, mat) {
+        if (axis === 'z') {
+          addBox(grp, alongW, h, thick, alongCenter, cy, fixedCoord + offOut * outDir, mat);
+        } else {
+          addBox(grp, thick, h, alongW, fixedCoord + offOut * outDir, cy, alongCenter, mat);
+        }
+      }
+      pBox(groups.osb, POST_S, fullH, OSB_T, OUT_OSB, matOSB);
+      pBox(groups.siding, POST_S, fullH, SID_T, OUT_SID, matSiding);
+      pBox(groups.bead, POST_S, fullH, BEAD_T, IN_BEAD, matBead);
+      // Baseboard across post
+      if (axis === 'z') {
+        addBox(groups.bead, POST_S, 4.25, BASE_T, alongCenter, dy + 2.125, fixedCoord + IN_BASE * outDir, matIntTrim);
+      } else {
+        addBox(groups.bead, BASE_T, 4.25, POST_S, fixedCoord + IN_BASE * outDir, dy + 2.125, alongCenter, matIntTrim);
+      }
+    }
+
+    // Seamless exterior corner wrapping (OSB + Siding + 1x4 Corner Boards) around a shared front corner 4x4 post
+    function addCornerPostCladding(xCenter, zCenter, xOutDir, zOutDir) {
+      var dy = deckY(xCenter);
+      var fullH = WALL_TOP_Y - dy;
+      var cy = dy + fullH / 2;
+      var xInner = xCenter - xOutDir * (POST_S / 2);
+      var zInner = zCenter - zOutDir * (POST_S / 2);
+
+      // OSB: side face covers POST_S along Z; front face covers POST_S + OSB_T along X (clean miter corner, zero overlap)
+      var sideOsbLen = POST_S;
+      addBox(groups.osb, OSB_T, fullH, sideOsbLen, xCenter + xOutDir * OUT_OSB, cy, zInner + zOutDir * (sideOsbLen / 2), matOSB);
+      var frontOsbLen = POST_S + OSB_T;
+      addBox(groups.osb, frontOsbLen, fullH, OSB_T, xInner + xOutDir * (frontOsbLen / 2), cy, zCenter + zOutDir * OUT_OSB, matOSB);
+
+      // Flat Hardboard Siding: wraps smoothly over OSB and corner edge (zero overlap)
+      var sideSidLen = POST_S + OSB_T;
+      addBox(groups.siding, SID_T, fullH, sideSidLen, xCenter + xOutDir * OUT_SID, cy, zInner + zOutDir * (sideSidLen / 2), matSiding);
+      var frontSidLen = POST_S + OSB_T + SID_T;
+      addBox(groups.siding, frontSidLen, fullH, SID_T, xInner + xOutDir * (frontSidLen / 2), cy, zCenter + zOutDir * OUT_SID, matSiding);
+
+      // Exterior 1x4 Corner Trim Boards (3.5" side board + 4.25" front lapping board — zero collision with window casings)
+      var sideCornerW = 3.5;
+      var sideCornerOuterZ = zInner + zOutDir * (POST_S + OSB_T + SID_T);
+      addBox(groups.exttrim, TRIM_T, fullH, sideCornerW, xCenter + xOutDir * OUT_TRIM, cy, sideCornerOuterZ - zOutDir * (sideCornerW / 2), matExtTrim);
+      var frontCornerW = 3.5 + TRIM_T;
+      var frontCornerOuterX = xInner + xOutDir * (POST_S + OSB_T + SID_T + TRIM_T);
+      addBox(groups.exttrim, frontCornerW, fullH, TRIM_T, frontCornerOuterX - xOutDir * (frontCornerW / 2), cy, zCenter + zOutDir * OUT_TRIM, matExtTrim);
+    }
+
+    // Helper: Build a framed window bay with header bottom flush at 84" laser line (84" to 89.5")
     function buildWindowBay(opts) {
-      // opts: { axis:'z'|'x', fixedCoord, start, span, roW, roH, label, isSlider, outDir }
+      // opts: { axis:'z'|'x', fixedCoord, start, span, nominalSpan, roW, roH, label, isSlider, outDir, trimFrontBead }
       var dy = opts.axis === 'z' ? deckY(opts.start + opts.span / 2) : deckY(opts.fixedCoord);
-      var headerTop = LASER_Y;
-      var headerBot = LASER_Y - 5.5; // Double 2x6 header approx
+      var roTop = LASER_Y;                  // Top of RO flush at 84"
+      var headerBot = LASER_Y;              // Bottom of header flush at 84"
+      var headerTop = LASER_Y + HEADER_H;   // Header extends upward to 89.5"
       var sillTop = LASER_Y - opts.roH;
-      var sillBot = sillTop - 3.0; // Double flat 2x4 sill
-      var plateTop = dy + 1.5;
+      var sillBot = sillTop - 3.0;          // Double flat 2x4 sill
+      var sealH = 0.25;
+      var plateBot = dy + sealH;
+      var plateTop = plateBot + 1.5;        // PT bottom plate sits atop blue sill seal
       var crippleH = Math.max(2, sillBot - plateTop);
+      var jackH = Math.max(2, headerBot - plateTop);
       var center = opts.start + opts.span / 2;
       var fillerW = Math.max(0.2, (opts.span - opts.roW) / 2);
+      var dispSpan = opts.nominalSpan || opts.span;
 
       function place(grp, along, h, thick, cAlong, cY, offOut, mat, meta) {
         if (opts.axis === 'z') {
@@ -722,82 +819,104 @@
 
       var meta = {
         title: opts.label,
-        ro: 'Bay: ' + opts.span.toFixed(2) + '" • RO: ' + opts.roW + '" × ' + opts.roH + '"',
-        detail: 'Sill top @ ' + (LASER_Y - opts.roH).toFixed(2) + '" (' + opts.roH + '" down from 84" laser). Deck ~' + (sillTop - dy).toFixed(2) + '" below sill.'
+        ro: 'Bay: ' + dispSpan.toFixed(3).replace(/\.?0+$/, '') + '" • RO: ' + opts.roW + '" × ' + opts.roH + '"',
+        detail: 'Header bottom flush @ 84" laser (top @ 89.5"). Sill top @ ' + sillTop.toFixed(2) + '" (' + opts.roH + '" down). Cripples ~' + crippleH.toFixed(1) + '".'
       };
 
-      // PT Bottom Plate & Blue Sill Seal
-      place(groups.plates, opts.span, 1.5, STUD_D, center, dy + 0.75, 0, matPT, meta);
-      place(groups.plates, opts.span, 0.25, STUD_D, center, dy + 0.125, 0, matSeal);
+      // Blue Sill Seal & PT Bottom Plate (stacked cleanly, zero Z-fighting)
+      place(groups.plates, opts.span, sealH, STUD_D, center, dy + sealH / 2, 0, matSeal);
+      place(groups.plates, opts.span, 1.5, STUD_D, center, plateBot + 0.75, 0, matPT, meta);
 
-      // Header & Double Rough Sill
-      place(groups.headers, opts.span, 5.5, STUD_D, center, headerTop - 2.75, 0, matHeader, meta);
-      place(groups.headers, opts.span, 3.0, STUD_D, center, sillBot + 1.5, 0, matHeader, meta);
+      // Header (84" to 89.5", spanning full bay post-to-post) & Double Rough Sill (spanning roW between jack studs)
+      place(groups.headers, opts.span, HEADER_H, STUD_D, center, headerBot + HEADER_H / 2, 0, matHeader, meta);
+      place(groups.headers, opts.roW, 3.0, STUD_D, center, sillBot + 1.5, 0, matHeader, meta);
 
-      // Jack Studs & Ripped Fillers on both sides
+      // Jack Studs & Ripped Fillers on both sides (running from plateTop cleanly up to headerBot @ 84")
       var leftC = opts.start + fillerW / 2;
       var rightC = opts.start + opts.span - fillerW / 2;
-      place(groups.fillers, fillerW, LASER_Y - plateTop - 5.5, STUD_D, leftC, plateTop + (LASER_Y - plateTop - 5.5) / 2, 0, matFiller, meta);
-      place(groups.fillers, fillerW, LASER_Y - plateTop - 5.5, STUD_D, rightC, plateTop + (LASER_Y - plateTop - 5.5) / 2, 0, matFiller, meta);
+      place(groups.fillers, fillerW, jackH, STUD_D, leftC, plateTop + jackH / 2, 0, matFiller, meta);
+      place(groups.fillers, fillerW, jackH, STUD_D, rightC, plateTop + jackH / 2, 0, matFiller, meta);
 
-      // Lower Cripples (3 evenly spaced)
+      // Lower Cripples (3 evenly spaced inside roW between jack studs)
       for (var ci = 1; ci <= 3; ci++) {
-        var cx = opts.start + (opts.span * ci) / 4;
+        var cx = center - opts.roW / 2 + (opts.roW * ci) / 4;
         place(groups.cripples, STUD_T, crippleH, STUD_D, cx, plateTop + crippleH / 2, 0, matCripple, meta);
       }
 
-      // Window unit: perimeter vinyl frame + center meeting rail/stile + clear double-sided glass
+      // Window unit: non-overlapping perimeter vinyl frame + center meeting rail/stile + clear double-sided glass
       var frameT = 1.6;
       place(groups.windows, opts.roW, frameT, 2.5, center, sillTop + frameT / 2, 0.2, matVinyl, meta);
-      place(groups.windows, opts.roW, frameT, 2.5, center, headerTop - frameT / 2, 0.2, matVinyl, meta);
-      place(groups.windows, frameT, opts.roH, 2.5, center - opts.roW / 2 + frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
-      place(groups.windows, frameT, opts.roH, 2.5, center + opts.roW / 2 - frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
-      // Glass
+      place(groups.windows, opts.roW, frameT, 2.5, center, roTop - frameT / 2, 0.2, matVinyl, meta);
+      place(groups.windows, frameT, opts.roH - frameT * 2, 2.5, center - opts.roW / 2 + frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
+      place(groups.windows, frameT, opts.roH - frameT * 2, 2.5, center + opts.roW / 2 - frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
+      // Clear see-through glass (THREE.DoubleSide)
       place(groups.windows, opts.roW - frameT * 2, opts.roH - frameT * 2, 0.35, center, sillTop + opts.roH / 2, 0.2, matGlass);
-      // Divider: vertical for 4040 sliders, horizontal for single-hungs
+      // Center divider: vertical for 4040 sliders, horizontal for single-hungs
       if (opts.isSlider) {
         place(groups.windows, 1.3, opts.roH - frameT * 2, 1.8, center, sillTop + opts.roH / 2, 0.2, matVinyl);
       } else {
         place(groups.windows, opts.roW - frameT * 2, 1.3, 1.8, center, sillTop + opts.roH / 2, 0.2, matVinyl);
       }
 
-      // Finishes: OSB, Insulation, Flat Hardboard Siding (OUTSIDE 4x4s), Picture-Frame Trim, Beadboard (OVER 4x4s)
+      // Finishes strictly across opts.span (posts get their own seamless non-overlapping cladding)
       var kneeH = sillTop - dy;
-      var topBandH = 92 - headerTop;
-      var spanFull = opts.span + POST_S; // Wraps over adjacent 4x4 faces
-      var outOSB = STUD_D / 2 + 0.22;
-      var outSid = STUD_D / 2 + 0.65;
-      var outTrim = STUD_D / 2 + 1.05;
-      var inBead = -(STUD_D / 2 + 0.35);
+      var topBandH = WALL_TOP_Y - roTop;
+      var beadSpan = opts.trimFrontBead ? (opts.span - BEAD_T) : opts.span;
+      var beadCenter = opts.trimFrontBead ? (opts.start + beadSpan / 2) : center;
 
-      // Lower knee wall
-      place(groups.osb, spanFull, kneeH, 0.44, center, dy + kneeH / 2, outOSB, matOSB);
-      place(groups.insul, opts.span, crippleH, 2.8, center, plateTop + crippleH / 2, 0, matInsul);
-      place(groups.siding, spanFull, kneeH, 0.5, center, dy + kneeH / 2, outSid, matSiding);
-      place(groups.bead, spanFull, kneeH, 0.5, center, dy + kneeH / 2, inBead, matBead);
+      // Lower knee wall (dy -> sillTop)
+      place(groups.osb, opts.span, kneeH, OSB_T, center, dy + kneeH / 2, OUT_OSB, matOSB);
+      place(groups.insul, opts.roW, crippleH, 2.8, center, plateTop + crippleH / 2, 0, matInsul);
+      place(groups.siding, opts.span, kneeH, SID_T, center, dy + kneeH / 2, OUT_SID, matSiding);
+      place(groups.bead, beadSpan, kneeH, BEAD_T, beadCenter, dy + kneeH / 2, IN_BEAD, matBead);
 
-      // Upper band above header
-      place(groups.osb, spanFull, topBandH, 0.44, center, headerTop + topBandH / 2, outOSB, matOSB);
-      place(groups.siding, spanFull, topBandH, 0.5, center, headerTop + topBandH / 2, outSid, matSiding);
-      place(groups.bead, spanFull, topBandH, 0.5, center, headerTop + topBandH / 2, inBead, matBead);
+      // Upper band above RO (84" -> 92", covering header and top framing)
+      place(groups.osb, opts.span, topBandH, OSB_T, center, roTop + topBandH / 2, OUT_OSB, matOSB);
+      place(groups.siding, opts.span, topBandH, SID_T, center, roTop + topBandH / 2, OUT_SID, matSiding);
+      place(groups.bead, beadSpan, topBandH, BEAD_T, beadCenter, roTop + topBandH / 2, IN_BEAD, matBead);
 
-      // Exterior window casing & recessed lower-bay picture frame trim
-      place(groups.exttrim, opts.roW + 7, 3.5, 0.8, center, sillTop - 1.75, outTrim, matExtTrim);
-      place(groups.exttrim, opts.roW + 7, 3.5, 0.8, center, headerTop + 1.75, outTrim, matExtTrim);
-      place(groups.exttrim, 3.5, opts.roH + 7, 0.8, center - opts.roW / 2 - 1.75, sillTop + opts.roH / 2, outTrim, matExtTrim);
-      place(groups.exttrim, 3.5, opts.roH + 7, 0.8, center + opts.roW / 2 + 1.75, sillTop + opts.roH / 2, outTrim, matExtTrim);
-      // Picture-frame inside lower knee bay
-      var pfPad = 3.2;
-      var pfW = opts.span - pfPad * 2;
-      var pfH = Math.max(8, kneeH - 10);
-      var pfY = dy + 5 + pfH / 2;
-      place(groups.exttrim, pfW, 2.2, 0.65, center, pfY + pfH / 2, outTrim, matExtTrim);
-      place(groups.exttrim, pfW, 2.2, 0.65, center, pfY - pfH / 2, outTrim, matExtTrim);
-      place(groups.exttrim, 2.2, pfH, 0.65, center - pfW / 2, pfY, outTrim, matExtTrim);
-      place(groups.exttrim, 2.2, pfH, 0.65, center + pfW / 2, pfY, outTrim, matExtTrim);
+      // Vertical cladding strips covering jack/filler studs between window RO and adjacent 4x4 posts
+      var sideMidY = sillTop + opts.roH / 2;
+      place(groups.osb, fillerW, opts.roH, OSB_T, leftC, sideMidY, OUT_OSB, matOSB);
+      place(groups.osb, fillerW, opts.roH, OSB_T, rightC, sideMidY, OUT_OSB, matOSB);
+      place(groups.siding, fillerW, opts.roH, SID_T, leftC, sideMidY, OUT_SID, matSiding);
+      place(groups.siding, fillerW, opts.roH, SID_T, rightC, sideMidY, OUT_SID, matSiding);
+      place(groups.bead, fillerW, opts.roH, BEAD_T, leftC, sideMidY, IN_BEAD, matBead);
+      var rightBeadW = opts.trimFrontBead ? Math.max(0.1, fillerW - BEAD_T) : fillerW;
+      var rightBeadC = opts.trimFrontBead ? (opts.start + opts.span - BEAD_T - rightBeadW / 2) : rightC;
+      place(groups.bead, rightBeadW, opts.roH, BEAD_T, rightBeadC, sideMidY, IN_BEAD, matBead);
 
-      // Interior baseboard
-      place(groups.bead, spanFull, 4.25, 0.7, center, dy + 2.125, inBead - 0.15, matIntTrim);
+      // Exterior 3" window casing (non-overlapping corners, zero collision with adjacent bays or corner boards)
+      var casingW = 3.0;
+      place(groups.exttrim, opts.roW + casingW * 2, casingW, TRIM_T, center, sillTop - casingW / 2, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, opts.roW + casingW * 2, casingW, TRIM_T, center, roTop + casingW / 2, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, casingW, opts.roH, TRIM_T, center - opts.roW / 2 - casingW / 2, sideMidY, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, casingW, opts.roH, TRIM_T, center + opts.roW / 2 + casingW / 2, sideMidY, OUT_TRIM, matExtTrim);
+
+      // Picture-frame trim recessed inside lower knee bay (non-overlapping corners, clear of sill casing)
+      var pfPad = 3.0;
+      var pfW = Math.max(10, opts.span - pfPad * 2);
+      var pfBot = dy + 3.0;
+      var pfTop = sillTop - casingW - 2.5;
+      var pfH = Math.max(8, pfTop - pfBot);
+      var pfY = pfBot + pfH / 2;
+      var pfBar = 2.0;
+      place(groups.exttrim, pfW, pfBar, TRIM_T * 0.85, center, pfTop - pfBar / 2, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, pfW, pfBar, TRIM_T * 0.85, center, pfBot + pfBar / 2, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, pfBar, pfH - pfBar * 2, TRIM_T * 0.85, center - pfW / 2 + pfBar / 2, pfY, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, pfBar, pfH - pfBar * 2, TRIM_T * 0.85, center + pfW / 2 - pfBar / 2, pfY, OUT_TRIM, matExtTrim);
+
+      // Interior baseboard & window casing
+      var baseStart = opts.start + (opts.trimStartBase ? BEAD_T : 0);
+      var baseEnd = opts.start + opts.span - (opts.trimEndBase ? BEAD_T : 0) - (opts.trimFrontBead ? (BEAD_T + BASE_T) : 0);
+      var baseSpan = Math.max(1, baseEnd - baseStart);
+      var baseCenter = baseStart + baseSpan / 2;
+      place(groups.bead, baseSpan, 4.25, BASE_T, baseCenter, dy + 2.125, IN_BASE, matIntTrim);
+      var intCas = 2.2;
+      place(groups.bead, opts.roW + intCas * 2, intCas, BASE_T * 0.85, center, sillTop - intCas / 2, IN_BASE, matIntTrim);
+      place(groups.bead, opts.roW + intCas * 2, intCas, BASE_T * 0.85, center, roTop + intCas / 2, IN_BASE, matIntTrim);
+      place(groups.bead, intCas, opts.roH, BASE_T * 0.85, center - opts.roW / 2 - intCas / 2, sideMidY, IN_BASE, matIntTrim);
+      place(groups.bead, intCas, opts.roH, BASE_T * 0.85, center + opts.roW / 2 + intCas / 2, sideMidY, IN_BASE, matIntTrim);
 
       // 3D Cut-List Dimension Badges
       function dPos(cAlong, cY, offOut) {
@@ -805,109 +924,195 @@
           ? [cAlong, cY, opts.fixedCoord + offOut * opts.outDir]
           : [opts.fixedCoord + offOut * opts.outDir, cY, cAlong];
       }
-      var pH = dPos(center, headerTop - 2.5, 4);
-      var pS = dPos(center, sillTop - 1.5, 4);
-      var pC = dPos(center, plateTop + crippleH / 2, 4);
-      var pP = dPos(center, dy + 1.0, 4);
-      var pF = dPos(leftC, sillTop + opts.roH / 2, 4);
-      addDimLabel('H:' + opts.span.toFixed(1) + '"', pH[0], pH[1], pH[2], '#fde68a', '#0f172a', 'headers');
+      var pH = dPos(center, headerBot + HEADER_H / 2, 4.2);
+      var pS = dPos(center, sillTop - 1.5, 4.2);
+      var pC = dPos(center, plateTop + crippleH / 2, 4.2);
+      var pP = dPos(center, dy + 1.0, 4.2);
+      var pF = dPos(leftC, sideMidY, 4.2);
+      addDimLabel('H:' + dispSpan.toFixed(1) + '"', pH[0], pH[1], pH[2], '#fde68a', '#0f172a', 'headers');
       addDimLabel('S:' + opts.roW + '" RO', pS[0], pS[1], pS[2], '#fcd34d', '#0f172a', 'headers');
       addDimLabel('C:~' + crippleH.toFixed(1) + '"', pC[0], pC[1], pC[2], '#fdba74', '#0f172a', 'cripples');
-      addDimLabel('P:' + opts.span.toFixed(1) + '"', pP[0], pP[1], pP[2], '#86efac', '#0f172a', 'plates');
+      addDimLabel('P:' + dispSpan.toFixed(1) + '"', pP[0], pP[1], pP[2], '#86efac', '#0f172a', 'plates');
       addDimLabel('F:' + fillerW.toFixed(2) + '"', pF[0], pF[1], pF[2], '#fb923c', '#0f172a', 'fillers');
     }
 
-    // Existing 4x4 Posts Helper
-    function addPost(x, z) {
-      var dy = deckY(x);
-      addBox(groups.posts, POST_S, 92 - dy, POST_S, x, dy + (92 - dy) / 2, z, matPost, {
-        title: 'Existing 4×4 Post', ro: '3.5" × 3.5" structural', detail: 'Siding wraps outside; interior beadboard runs continuously over room-side face.'
-      });
-    }
+    // TWO SHARED FRONT CORNER 4x4 POSTS (placed ONCE; Main Wall, Smaller Wall & Door Wall meet tightly face-to-face)
+    addPost(X_LEFT, Z_FRONT, 'Shared Front-Left Corner 4×4 Post');
+    addCornerPostCladding(X_LEFT, Z_FRONT, -1, 1);
+    addPost(X_RIGHT, Z_FRONT, 'Shared Front-Right Corner 4×4 Post');
+    addCornerPostCladding(X_RIGHT, Z_FRONT, 1, 1);
 
     // 5. MAIN WALL (+Z, Front, 3x 4040 sliders)
-    var mBays = [51.375, 52.25, 51.375];
-    var mx = -HALF_W;
-    addPost(mx, HALF_D);
+    // Clear face-to-face width between shared front corner posts = W (161.5").
+    // Minus 2 interior 4x4 posts (7.0") = 154.5" across 3 bays (nominal 51-3/8", 52-1/4", 51-3/8" = 155.0").
+    var mNominal = [51.375, 52.25, 51.375];
+    var mClearTotal = W - 2 * POST_S; // 154.5"
+    var mNomSum = mNominal[0] + mNominal[1] + mNominal[2]; // 155.0"
+    var mx = -HALF_W; // Starts flush against Shared Front-Left Corner Post inner (+X) face
     for (var mi = 0; mi < 3; mi++) {
-      var mb = mBays[mi];
+      var mSpan = mNominal[mi] * (mClearTotal / mNomSum);
       buildWindowBay({
-        axis: 'z', fixedCoord: HALF_D, start: mx + POST_S / 2, span: mb - (mi === 0 ? 0 : POST_S / 2),
-        roW: 48, roH: 47.5, label: 'Main Wall Bay ' + (mi + 1) + ' (4040 Slider)', isSlider: true, outDir: 1
+        axis: 'z', fixedCoord: Z_FRONT, start: mx, span: mSpan, nominalSpan: mNominal[mi],
+        roW: 48, roH: 47.5, label: 'Main Wall Bay ' + (mi + 1) + ' (4040 Slider)', isSlider: true, outDir: 1,
+        trimStartBase: (mi === 0), trimEndBase: (mi === 2)
       });
-      mx += mb;
-      addPost(mx, HALF_D);
+      mx += mSpan;
+      if (mi < 2) {
+        var mPostX = mx + POST_S / 2;
+        addPost(mPostX, Z_FRONT, 'Main Wall Interior 4×4 Post ' + (mi + 1));
+        addWallPostCladding('z', Z_FRONT, mPostX, 1, mPostX);
+        mx += POST_S;
+      }
     }
 
     // 6. SMALLER WALL (-X, LEFT when looking toward house, 3x 3040 SH)
-    var sBays = [44.0, 43.5, 44.25];
-    var sz = -HALF_D;
-    addPost(-HALF_W, sz);
+    // Back post sits flush against House Wall (-HALF_D).
+    // Clear face-to-face between back post (+Z face) and shared front-left corner post (-Z face) minus 2 interior posts = 131.25"
+    // (nominal 44", 43-1/2", 44-1/4" = 131.75").
+    var sBackPostZ = Z_BACK + POST_S / 2;
+    addPost(X_LEFT, sBackPostZ, 'Smaller Wall Back 4×4 Post');
+    addWallPostCladding('x', X_LEFT, sBackPostZ, -1, X_LEFT);
+
+    var sNominal = [44.0, 43.5, 44.25];
+    var sClearTotal = D - 3 * POST_S; // 131.25" (back post + 2 interior posts)
+    var sNomSum = sNominal[0] + sNominal[1] + sNominal[2]; // 131.75"
+    var sz = Z_BACK + POST_S; // Starts flush against back post (+Z) face
     for (var si = 0; si < 3; si++) {
-      var sb = sBays[si];
+      var sSpan = sNominal[si] * (sClearTotal / sNomSum);
       buildWindowBay({
-        axis: 'x', fixedCoord: -HALF_W, start: sz + POST_S / 2, span: sb - (si === 0 ? 0 : POST_S / 2),
-        roW: 36, roH: 47.75, label: 'Smaller Wall Bay ' + (si + 1) + ' (3040 SH)', isSlider: false, outDir: -1
+        axis: 'x', fixedCoord: X_LEFT, start: sz, span: sSpan, nominalSpan: sNominal[si],
+        roW: 36, roH: 47.75, label: 'Smaller Wall Bay ' + (si + 1) + ' (3040 SH)', isSlider: false, outDir: -1,
+        trimFrontBead: (si === 2)
       });
-      sz += sb;
-      addPost(-HALF_W, sz);
+      sz += sSpan;
+      if (si < 2) {
+        var sPostZ = sz + POST_S / 2;
+        addPost(X_LEFT, sPostZ, 'Smaller Wall Interior 4×4 Post ' + (si + 1));
+        addWallPostCladding('x', X_LEFT, sPostZ, -1, X_LEFT);
+        sz += POST_S;
+      }
     }
 
     // 7. DOOR WALL (+X, RIGHT when looking toward house)
-    // After 24.75" jut-out: Left bay (34.375"), Door bay (34" RO Masonite #27600), Right bay (35.75")
-    var dz = -HALF_D + jutD;
-    addPost(HALF_W, dz);
-    // Left bay (2844 SH)
+    // Exact fit from House Wall (-70.875) to Shared Front-Right Corner Post inner (-Z) face (+70.875) = 141.75":
+    // 24-3/4" jut-out + 3.5" post + 34-3/8" left bay + 3.5" post + 36-3/8" door bay (34" RO + fillers) + 3.5" post + 35-3/4" right bay = 141.75" EXACT.
+    var dz = Z_BACK + jutD;
+    // Post 1 (flush after 24-3/4" house jut-out)
+    var dPost1Z = dz + POST_S / 2;
+    addPost(X_RIGHT, dPost1Z, 'Door Wall Post 1 (At Jut-Out)');
+    addWallPostCladding('x', X_RIGHT, dPost1Z, 1, X_RIGHT);
+    dz += POST_S;
+
+    // Left bay (34-3/8" exact, 2844 SH 31.5" x 51.75" RO)
+    var dLeftSpan = 34.375;
     buildWindowBay({
-      axis: 'x', fixedCoord: HALF_W, start: dz + POST_S / 2, span: 34.375 - POST_S / 2,
+      axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dLeftSpan, nominalSpan: dLeftSpan,
       roW: 31.5, roH: 51.75, label: 'Door Wall Left Bay (2844 SH)', isSlider: false, outDir: 1
     });
-    dz += 34.375;
-    addPost(HALF_W, dz);
+    dz += dLeftSpan;
 
-    // Exterior Door Bay (Masonite #27600 Full-Lite Clear Glass)
-    var doorSpan = 34.0;
-    var dCenterZ = dz + doorSpan / 2;
-    var dFloorY = deckY(HALF_W);
-    var dROTop = LASER_Y;
-    var dROBot = dFloorY + 0.75; // 3/4" plywood spacer
-    addBox(groups.headers, STUD_D, 5.5, doorSpan, HALF_W, dROTop + 2.75, dCenterZ, matHeader, {
-      title: 'Exterior Door (Masonite #27600)', ro: '32" × 80" Full-Lite • RO 82" (+3/4" spacer)',
-      detail: 'Right-hand inswing full-lite clear glass primed steel door.'
-    });
-    // Door frame + hollow full-lite slab
-    addBox(groups.windows, 3.0, dROTop - dROBot, 1.5, HALF_W, (dROTop + dROBot) / 2, dCenterZ - doorSpan / 2 + 1.0, matVinyl);
-    addBox(groups.windows, 3.0, dROTop - dROBot, 1.5, HALF_W, (dROTop + dROBot) / 2, dCenterZ + doorSpan / 2 - 1.0, matVinyl);
-    addBox(groups.windows, 3.0, 1.5, doorSpan, HALF_W, dROTop - 0.75, dCenterZ, matVinyl);
-    // Door stiles/rails around full-lite glass
-    addBox(groups.windows, 1.75, 8, doorSpan - 2, HALF_W, dROBot + 4, dCenterZ, matDoorSlab);
-    addBox(groups.windows, 1.75, 6, doorSpan - 2, HALF_W, dROTop - 4.5, dCenterZ, matDoorSlab);
-    addBox(groups.windows, 1.75, dROTop - dROBot - 14, 4.5, HALF_W, (dROTop + dROBot) / 2, dCenterZ - doorSpan / 2 + 3.25, matDoorSlab);
-    addBox(groups.windows, 1.75, dROTop - dROBot - 14, 4.5, HALF_W, (dROTop + dROBot) / 2, dCenterZ + doorSpan / 2 - 3.25, matDoorSlab);
-    addBox(groups.windows, 0.35, dROTop - dROBot - 15, doorSpan - 11, HALF_W, (dROTop + dROBot) / 2, dCenterZ, matGlass);
-    // Top band finishes above door
-    addBox(groups.osb, 0.44, 92 - dROTop, doorSpan + POST_S, HALF_W + STUD_D / 2 + 0.22, dROTop + (92 - dROTop) / 2, dCenterZ, matOSB);
-    addBox(groups.siding, 0.5, 92 - dROTop, doorSpan + POST_S, HALF_W + STUD_D / 2 + 0.65, dROTop + (92 - dROTop) / 2, dCenterZ, matSiding);
-    addBox(groups.bead, 0.5, 92 - dROTop, doorSpan + POST_S, HALF_W - STUD_D / 2 - 0.35, dROTop + (92 - dROTop) / 2, dCenterZ, matBead);
-    addBox(groups.exttrim, 0.8, 3.5, doorSpan + 7, HALF_W + STUD_D / 2 + 1.05, dROTop + 1.75, dCenterZ, matExtTrim);
-    addDimLabel('DR:34"×82" RO', HALF_W + 4, dROTop - 25, dCenterZ, '#38bdf8', '#0f172a', 'windows');
+    // Post 2 (between left window bay and Masonite door)
+    var dPost2Z = dz + POST_S / 2;
+    addPost(X_RIGHT, dPost2Z, 'Door Wall Post 2 (Door Hinge/Jamb)');
+    addWallPostCladding('x', X_RIGHT, dPost2Z, 1, X_RIGHT);
+    dz += POST_S;
 
-    dz += doorSpan;
-    addPost(HALF_W, dz);
+    // Exterior Door Bay (Masonite #27600 Full-Lite Clear Glass: 34" x 82" RO + 3/4" spacer)
+    var dRightSpan = 35.75;
+    var dBaySpan = (HALF_D - dRightSpan - POST_S) - dz; // 36.375" exact clear between Post 2 and Post 3
+    var doorRoW = 34.0;
+    var dFillerW = (dBaySpan - doorRoW) / 2;            // 1.1875" jack/filler stud on each side of 34" RO
+    var dCenterZ = dz + dBaySpan / 2;
+    var dFloorY = deckY(X_RIGHT);
+    var dSpacerH = 0.75;
+    var dROTop = LASER_Y;                               // Top of door RO flush at 84" laser line
+    var dROBot = dFloorY + dSpacerH;                    // 3/4" plywood spacer on deck
+    var doorMeta = {
+      title: 'Exterior Door (Masonite #27600)',
+      ro: '32" × 80" Full-Lite • 34" × 82" RO (+3/4" spacer)',
+      detail: 'Header bottom flush @ 84" laser (top @ 89.5"), aligned dead-level with every window header. Right-hand inswing full-lite clear glass door.'
+    };
+    // 3/4" bottom spacer under door threshold
+    addBox(groups.plates, STUD_D, dSpacerH, doorRoW, X_RIGHT, dFloorY + dSpacerH / 2, dCenterZ, matPT, doorMeta);
+    // Door Header (84" to 89.5" — dead-level with all window headers!)
+    addBox(groups.headers, STUD_D, HEADER_H, dBaySpan, X_RIGHT, dROTop + HEADER_H / 2, dCenterZ, matHeader, doorMeta);
+    // Jack / filler studs on each side of 34" door RO (supporting header bottom at 84")
+    var dJackH = dROTop - dFloorY;
+    var dLeftFillerZ = dz + dFillerW / 2;
+    var dRightFillerZ = dz + dBaySpan - dFillerW / 2;
+    addBox(groups.fillers, STUD_D, dJackH, dFillerW, X_RIGHT, dFloorY + dJackH / 2, dLeftFillerZ, matFiller, doorMeta);
+    addBox(groups.fillers, STUD_D, dJackH, dFillerW, X_RIGHT, dFloorY + dJackH / 2, dRightFillerZ, matFiller, doorMeta);
 
-    // Right bay (2844 SH)
+    // Door frame jambs (non-overlapping top/side jambs) + hollow full-lite slab with TRUE glass cutout
+    var dJambT = 1.5;
+    var dOpenH = dROTop - dROBot;
+    addBox(groups.windows, 3.0, dJambT, doorRoW, X_RIGHT, dROTop - dJambT / 2, dCenterZ, matVinyl, doorMeta);
+    addBox(groups.windows, 3.0, dOpenH - dJambT, dJambT, X_RIGHT, dROBot + (dOpenH - dJambT) / 2, dCenterZ - doorRoW / 2 + dJambT / 2, matVinyl, doorMeta);
+    addBox(groups.windows, 3.0, dOpenH - dJambT, dJambT, X_RIGHT, dROBot + (dOpenH - dJambT) / 2, dCenterZ + doorRoW / 2 - dJambT / 2, matVinyl, doorMeta);
+    // Hollow door slab stiles & rails around full-lite clear glass
+    var slabW = doorRoW - dJambT * 2;
+    var slabH = dOpenH - dJambT;
+    var railBotH = 8.0, railTopH = 5.5, stileW = 4.25;
+    var liteH = slabH - railBotH - railTopH;
+    var liteW = slabW - stileW * 2;
+    var liteMidY = dROBot + railBotH + liteH / 2;
+    addBox(groups.windows, 1.75, railBotH, slabW, X_RIGHT, dROBot + railBotH / 2, dCenterZ, matDoorSlab, doorMeta);
+    addBox(groups.windows, 1.75, railTopH, slabW, X_RIGHT, dROTop - dJambT - railTopH / 2, dCenterZ, matDoorSlab, doorMeta);
+    addBox(groups.windows, 1.75, liteH, stileW, X_RIGHT, liteMidY, dCenterZ - slabW / 2 + stileW / 2, matDoorSlab, doorMeta);
+    addBox(groups.windows, 1.75, liteH, stileW, X_RIGHT, liteMidY, dCenterZ + slabW / 2 - stileW / 2, matDoorSlab, doorMeta);
+    // Clear double-sided glass pane (THREE.DoubleSide, true open cutout behind it)
+    addBox(groups.windows, 0.35, liteH, liteW, X_RIGHT, liteMidY, dCenterZ, matGlass);
+    // Exterior/interior brass handle on door latch stile
+    addBox(groups.windows, 3.4, 4.2, 1.4, X_RIGHT, 37.5, dCenterZ + slabW / 2 - stileW / 2, matHandle);
+    addBox(groups.windows, 3.0, 1.5, 1.5, X_RIGHT, 42.5, dCenterZ + slabW / 2 - stileW / 2, matHandle);
+
+    // Finishes over door header band (84" -> 92") and door side filler strips
+    var dTopBandH = WALL_TOP_Y - dROTop;
+    addBox(groups.osb, OSB_T, dTopBandH, dBaySpan, X_RIGHT + OUT_OSB, dROTop + dTopBandH / 2, dCenterZ, matOSB);
+    addBox(groups.siding, SID_T, dTopBandH, dBaySpan, X_RIGHT + OUT_SID, dROTop + dTopBandH / 2, dCenterZ, matSiding);
+    addBox(groups.bead, BEAD_T, dTopBandH, dBaySpan, X_RIGHT + IN_BEAD, dROTop + dTopBandH / 2, dCenterZ, matBead);
+    // Filler strip cladding on both sides of door RO
+    addBox(groups.osb, OSB_T, dJackH, dFillerW, X_RIGHT + OUT_OSB, dFloorY + dJackH / 2, dLeftFillerZ, matOSB);
+    addBox(groups.osb, OSB_T, dJackH, dFillerW, X_RIGHT + OUT_OSB, dFloorY + dJackH / 2, dRightFillerZ, matOSB);
+    addBox(groups.siding, SID_T, dJackH, dFillerW, X_RIGHT + OUT_SID, dFloorY + dJackH / 2, dLeftFillerZ, matSiding);
+    addBox(groups.siding, SID_T, dJackH, dFillerW, X_RIGHT + OUT_SID, dFloorY + dJackH / 2, dRightFillerZ, matSiding);
+    addBox(groups.bead, BEAD_T, dJackH, dFillerW, X_RIGHT + IN_BEAD, dFloorY + dJackH / 2, dLeftFillerZ, matBead);
+    addBox(groups.bead, BEAD_T, dJackH, dFillerW, X_RIGHT + IN_BEAD, dFloorY + dJackH / 2, dRightFillerZ, matBead);
+    // Exterior 3" door casing (top + left + right, non-overlapping)
+    var dCas = 3.0;
+    addBox(groups.exttrim, TRIM_T, dCas, doorRoW + dCas * 2, X_RIGHT + OUT_TRIM, dROTop + dCas / 2, dCenterZ, matExtTrim);
+    addBox(groups.exttrim, TRIM_T, dJackH, dCas, X_RIGHT + OUT_TRIM, dFloorY + dJackH / 2, dCenterZ - doorRoW / 2 - dCas / 2, matExtTrim);
+    addBox(groups.exttrim, TRIM_T, dJackH, dCas, X_RIGHT + OUT_TRIM, dFloorY + dJackH / 2, dCenterZ + doorRoW / 2 + dCas / 2, matExtTrim);
+    // Interior door casing (runs cleanly in front of baseboard to floor, zero Z-fighting)
+    var dIntCas = 2.2;
+    var dIntCasX = X_RIGHT + IN_BASE - 0.05;
+    addBox(groups.bead, BASE_T + 0.1, dIntCas, doorRoW + dIntCas * 2, dIntCasX, dROTop + dIntCas / 2, dCenterZ, matIntTrim);
+    addBox(groups.bead, BASE_T + 0.1, dJackH, dIntCas, dIntCasX, dFloorY + dJackH / 2, dCenterZ - doorRoW / 2 - dIntCas / 2, matIntTrim);
+    addBox(groups.bead, BASE_T + 0.1, dJackH, dIntCas, dIntCasX, dFloorY + dJackH / 2, dCenterZ + doorRoW / 2 + dIntCas / 2, matIntTrim);
+
+    addDimLabel('H:' + dBaySpan.toFixed(1) + '"', X_RIGHT + 4.2, dROTop + HEADER_H / 2, dCenterZ, '#fde68a', '#0f172a', 'headers');
+    addDimLabel('DR:34"×82" RO', X_RIGHT + 4.2, dROTop - 25, dCenterZ, '#38bdf8', '#0f172a', 'windows');
+
+    dz += dBaySpan;
+
+    // Post 3 (between Masonite door and right window bay)
+    var dPost3Z = dz + POST_S / 2;
+    addPost(X_RIGHT, dPost3Z, 'Door Wall Post 3 (Door Latch Side)');
+    addWallPostCladding('x', X_RIGHT, dPost3Z, 1, X_RIGHT);
+    dz += POST_S;
+
+    // Right bay (35-3/4" exact, 2844 SH 31.5" x 51.75" RO) — ends flush at Shared Front-Right Corner Post inner (-Z) face (+HALF_D)
     buildWindowBay({
-      axis: 'x', fixedCoord: HALF_W, start: dz + POST_S / 2, span: 35.75 - POST_S / 2,
-      roW: 31.5, roH: 51.75, label: 'Door Wall Right Bay (2844 SH)', isSlider: false, outDir: 1
+      axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dRightSpan, nominalSpan: dRightSpan,
+      roW: 31.5, roH: 51.75, label: 'Door Wall Right Bay (2844 SH)', isSlider: false, outDir: 1,
+      trimFrontBead: true
     });
-    dz += 35.75;
-    addPost(HALF_W, dz);
 
     // Wall labels
-    addWallLabel('HOUSE WALL (-Z)', 0, 102, -HALF_D);
-    addWallLabel('MAIN WALL (+Z)', 0, 102, HALF_D);
-    addWallLabel('DOOR WALL (+X)', HALF_W, 102, 10);
-    addWallLabel('SMALLER WALL (-X)', -HALF_W, 102, 0);
+    addWallLabel('HOUSE WALL (-Z)', 0, 102, Z_BACK);
+    addWallLabel('MAIN WALL (+Z)', 0, 102, Z_FRONT);
+    addWallLabel('DOOR WALL (+X)', X_RIGHT, 102, 10);
+    addWallLabel('SMALLER WALL (-X)', X_LEFT, 102, 0);
 
     // Built-in Mouse + Multi-Touch Orbit / Zoom / Pan Controller
     var target = new THREE.Vector3(0, 42, 0);
@@ -929,9 +1134,9 @@
       if (name === 'hero') { target.set(0, 42, 0); spherical = { r: 340, theta: 0.72, phi: 1.15 }; }
       else if (name === 'toward') { target.set(0, 42, 0); spherical = { r: 340, theta: 0.0, phi: 1.25 }; }
       else if (name === 'inside') { target.set(0, 46, 20); spherical = { r: 120, theta: 0.0, phi: 1.48 }; }
-      else if (name === 'main') { target.set(0, 42, HALF_D); spherical = { r: 240, theta: 0.0, phi: 1.38 }; }
-      else if (name === 'door') { target.set(HALF_W, 42, 10); spherical = { r: 240, theta: Math.PI / 2, phi: 1.38 }; }
-      else if (name === 'small') { target.set(-HALF_W, 42, 0); spherical = { r: 240, theta: -Math.PI / 2, phi: 1.38 }; }
+      else if (name === 'main') { target.set(0, 42, Z_FRONT); spherical = { r: 240, theta: 0.0, phi: 1.38 }; }
+      else if (name === 'door') { target.set(X_RIGHT, 42, 10); spherical = { r: 240, theta: Math.PI / 2, phi: 1.38 }; }
+      else if (name === 'small') { target.set(X_LEFT, 42, 0); spherical = { r: 240, theta: -Math.PI / 2, phi: 1.38 }; }
       else if (name === 'top') { target.set(0, 0, 0); spherical = { r: 360, theta: 0.0, phi: 0.1 }; }
       updateCamera();
     }
