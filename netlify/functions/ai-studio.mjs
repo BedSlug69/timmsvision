@@ -1,6 +1,5 @@
-'use strict';
-
-const crypto = require('crypto');
+import crypto from 'node:crypto';
+import { GoogleGenAI } from '@google/genai';
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
@@ -10,19 +9,28 @@ const JSON_HEADERS = {
   'Cache-Control': 'no-store'
 };
 
+function respond(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: JSON_HEADERS
+  });
+}
+
+function getEnv(name) {
+  try {
+    if (typeof Netlify !== 'undefined' && Netlify.env && typeof Netlify.env.get === 'function') {
+      const val = Netlify.env.get(name);
+      if (val !== undefined) return String(val).trim();
+    }
+  } catch (e) {}
+  return String((typeof process !== 'undefined' && process.env && process.env[name]) || '').trim();
+}
+
 function passcodeMatches(expected, provided) {
   if (!expected || !provided) return false;
   const a = crypto.createHash('sha256').update(String(expected)).digest();
   const b = crypto.createHash('sha256').update(String(provided)).digest();
   return crypto.timingSafeEqual(a, b);
-}
-
-function respond(statusCode, body) {
-  return {
-    statusCode: statusCode,
-    headers: JSON_HEADERS,
-    body: JSON.stringify(body)
-  };
 }
 
 function buildDesignSystemPrompt(roomContext, catalogSummary) {
@@ -74,26 +82,27 @@ function parseDataUrlParts(dataUrl) {
   return { mimeType: m[1], data: m[2] };
 }
 
-exports.handler = async function(event) {
-  if (event.httpMethod === 'OPTIONS') return respond(200, { ok: true });
-  if (event.httpMethod !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+export default async (req) => {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
 
   let body;
   try {
-    body = JSON.parse(event.body || '{}');
+    body = await req.json();
   } catch (e) {
     return respond(400, { ok: false, error: 'Invalid JSON body' });
   }
 
-  const envKey = (process.env.GEMINI_API_KEY || '').trim();
-  const userKey = (typeof body.apiKey === 'string' ? body.apiKey.trim() : '');
-  const serverPasscode = (process.env.APP_PASSCODE || '').trim();
-  const hdrs = event.headers || {};
-  const providedPasscode = String(hdrs['x-app-passcode'] || hdrs['X-App-Passcode'] || body.passcode || '').trim();
+  const envKey = getEnv('GEMINI_API_KEY');
+  const gatewayBase = getEnv('GOOGLE_GEMINI_BASE_URL');
+  const hasServerAI = Boolean(envKey || gatewayBase);
+  const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const serverPasscode = getEnv('APP_PASSCODE');
+  const providedPasscode = String(req.headers.get('x-app-passcode') || body.passcode || '').trim();
 
   // Lightweight unlock check for the UI
   if (body.mode === 'verify') {
-    if (!envKey) {
+    if (!hasServerAI) {
       return respond(200, { ok: true, serverConfigured: false, unlocked: false });
     }
     if (!serverPasscode) {
@@ -107,7 +116,12 @@ exports.handler = async function(event) {
       });
     }
     if (passcodeMatches(serverPasscode, providedPasscode)) {
-      return respond(200, { ok: true, serverConfigured: true, unlocked: true });
+      return respond(200, {
+        ok: true,
+        serverConfigured: true,
+        unlocked: true,
+        provider: gatewayBase ? 'netlify-ai-gateway' : 'netlify-env'
+      });
     }
     return respond(401, {
       ok: false,
@@ -118,8 +132,8 @@ exports.handler = async function(event) {
     });
   }
 
-  // Fail-closed passcode gate whenever using the server-side GEMINI_API_KEY
-  if (envKey && !userKey) {
+  // Fail-closed passcode gate whenever using server-side AI credentials
+  if (hasServerAI && !userKey) {
     if (!serverPasscode) {
       return respond(200, {
         ok: false,
@@ -137,11 +151,11 @@ exports.handler = async function(event) {
     }
   }
 
-  const apiKey = userKey || envKey;
-  if (!apiKey) {
+  if (!userKey && !hasServerAI) {
     return respond(200, { ok: false, noKey: true, message: 'No Gemini API key configured on server.' });
   }
 
+  const ai = userKey ? new GoogleGenAI({ apiKey: userKey }) : new GoogleGenAI({});
   const mode = body.mode === 'render' ? 'render' : 'design';
   const images = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
 
@@ -153,30 +167,21 @@ exports.handler = async function(event) {
           text: 'Create a realistic, warm daylight architectural interior photograph of this exact sunroom/playroom porch based on the attached 3D layout snapshot. Preserve the exact window bays, wall layout, door positions, proportions, and furniture placement. Make materials look natural and lived-in (real white beadboard, wood grain, soft linen/cotton fabrics, sunlit glass reflections). User style notes: ' + String(body.prompt || 'Clean modern family sunroom and playroom with warm natural daylight.')
         }
       ];
-      images.forEach(function(img) {
+      images.forEach((img) => {
         const parsed = parseDataUrlParts(typeof img === 'string' ? img : (img && img.dataUrl));
         if (parsed) parts.push({ inlineData: parsed });
       });
 
-      const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + renderModel + ':generateContent?key=' + encodeURIComponent(apiKey);
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: parts }],
-          generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
-        })
+      const response = await ai.models.generateContent({
+        model: renderModel,
+        contents: [{ role: 'user', parts }],
+        config: { responseModalities: ['TEXT', 'IMAGE'] }
       });
-      const json = await res.json();
-      if (!res.ok) {
-        const msg = (json && json.error && json.error.message) || ('Gemini API error ' + res.status);
-        return respond(200, { ok: false, error: msg });
-      }
-      const candParts = (json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts) || [];
+
+      const candParts = response?.candidates?.[0]?.content?.parts || [];
       let imageDataUrl = '';
       let caption = '';
-      for (let i = 0; i < candParts.length; i++) {
-        const p = candParts[i];
+      for (const p of candParts) {
         if (p.inlineData && p.inlineData.data) {
           imageDataUrl = 'data:' + (p.inlineData.mimeType || 'image/png') + ';base64,' + p.inlineData.data;
         } else if (p.text) {
@@ -186,10 +191,10 @@ exports.handler = async function(event) {
       if (!imageDataUrl) {
         return respond(200, {
           ok: false,
-          error: 'No image returned by model ' + renderModel + '. Ensure image generation is enabled for your Gemini API key/model in Settings.'
+          error: 'No image returned by model ' + renderModel + '. Check image generation availability in Settings.'
         });
       }
-      return respond(200, { ok: true, imageDataUrl: imageDataUrl, caption: caption.trim() });
+      return respond(200, { ok: true, imageDataUrl, caption: caption.trim() });
     }
 
     // mode === 'design'
@@ -201,39 +206,33 @@ exports.handler = async function(event) {
     ].filter(Boolean).join('\n\n');
 
     const parts = [{ text: userText }];
-    images.forEach(function(img) {
+    images.forEach((img) => {
       const parsed = parseDataUrlParts(typeof img === 'string' ? img : (img && img.dataUrl));
       if (parsed) parts.push({ inlineData: parsed });
     });
 
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: buildDesignSystemPrompt(body.roomContext, body.catalogSummary) }]
-        },
-        contents: [{ role: 'user', parts: parts }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.4
-        }
-      })
+    const response = await ai.models.generateContent({
+      model,
+      contents: [{ role: 'user', parts }],
+      config: {
+        systemInstruction: buildDesignSystemPrompt(body.roomContext, body.catalogSummary),
+        responseMimeType: 'application/json',
+        temperature: 0.4
+      }
     });
-    const json = await res.json();
-    if (!res.ok) {
-      const msg = (json && json.error && json.error.message) || ('Gemini API error ' + res.status);
-      return respond(200, { ok: false, error: msg });
-    }
-    const text = (json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text) || '{}';
+
+    const text = response?.text || '{}';
     let result;
     try {
       result = JSON.parse(text);
     } catch (e) {
       return respond(200, { ok: false, error: 'Model returned invalid JSON.' });
     }
-    return respond(200, { ok: true, result: result, provider: envKey ? 'netlify-env' : 'user-key' });
+    return respond(200, {
+      ok: true,
+      result,
+      provider: userKey ? 'user-key' : (gatewayBase ? 'netlify-ai-gateway' : 'netlify-env')
+    });
   } catch (err) {
     return respond(200, { ok: false, error: err && err.message ? err.message : 'AI request failed' });
   }

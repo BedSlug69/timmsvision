@@ -1,6 +1,4 @@
-'use strict';
-
-const crypto = require('crypto');
+import crypto from 'node:crypto';
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
@@ -10,19 +8,28 @@ const JSON_HEADERS = {
   'Cache-Control': 'no-store'
 };
 
+function respond(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: JSON_HEADERS
+  });
+}
+
+function getEnv(name) {
+  try {
+    if (typeof Netlify !== 'undefined' && Netlify.env && typeof Netlify.env.get === 'function') {
+      const val = Netlify.env.get(name);
+      if (val !== undefined) return String(val).trim();
+    }
+  } catch (e) {}
+  return String((typeof process !== 'undefined' && process.env && process.env[name]) || '').trim();
+}
+
 function passcodeMatches(expected, provided) {
   if (!expected || !provided) return false;
   const a = crypto.createHash('sha256').update(String(expected)).digest();
   const b = crypto.createHash('sha256').update(String(provided)).digest();
   return crypto.timingSafeEqual(a, b);
-}
-
-function respond(statusCode, body) {
-  return {
-    statusCode: statusCode,
-    headers: JSON_HEADERS,
-    body: JSON.stringify(body)
-  };
 }
 
 function isBlockedHost(hostname) {
@@ -47,11 +54,10 @@ function isBlockedHost(hostname) {
 function titleFromSlug(urlObj) {
   const parts = (urlObj.pathname || '')
     .split('/')
-    .map(function(s) { return s.trim(); })
+    .map((s) => s.trim())
     .filter(Boolean);
   if (!parts.length) return urlObj.hostname.replace(/^www\./i, '');
 
-  // Prefer the longest descriptive slug segment
   let best = parts[parts.length - 1];
   for (let i = parts.length - 1; i >= 0; i--) {
     const seg = parts[i].replace(/\.html?$/i, '');
@@ -68,7 +74,7 @@ function titleFromSlug(urlObj) {
     .trim();
 
   if (!best) return urlObj.hostname.replace(/^www\./i, '');
-  return best.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); });
+  return best.replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 function extractKeywords(text) {
@@ -77,23 +83,16 @@ function extractKeywords(text) {
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter(function(w) { return w.length >= 2 && !stop.has(w); })
+    .filter((w) => w.length >= 2 && !stop.has(w))
     .slice(0, 14);
 }
 
 function parseDimsFromText(text) {
   const t = String(text || '');
-  // 1) W x D x H in inches
   let m = t.match(/(\d+(?:\.\d+)?)\s*(?:"|in\.?|inches)?\s*(?:W|wide)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:"|in\.?|inches)?\s*(?:D|deep)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:"|in\.?|inches)?\s*(?:H|high|tall)?/i);
-  if (m) {
-    return { w: Number(m[1]), d: Number(m[2]), h: Number(m[3]) };
-  }
-  // 2) Rug feet pattern e.g. 5' x 7' or 6x9
+  if (m) return { w: Number(m[1]), d: Number(m[2]), h: Number(m[3]) };
   m = t.match(/\b(3|4|5|6|7|8|9|10)\s*(?:'|ft\.?|foot|feet)?\s*[x×]\s*(5|6|7|8|9|10|11|12)\s*(?:'|ft\.?|foot|feet)\b/i);
-  if (m && /rug|carpet|mat/i.test(t)) {
-    return { w: Number(m[2]) * 12, d: Number(m[1]) * 12, h: 0.35 };
-  }
-  // 3) Single labeled dims
+  if (m && /rug|carpet|mat/i.test(t)) return { w: Number(m[2]) * 12, d: Number(m[1]) * 12, h: 0.35 };
   const wm = t.match(/(\d+(?:\.\d+)?)\s*(?:"|in\.?|inch(?:es)?)\s*(?:w|wide|width)/i) ||
              t.match(/(?:width|wide)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:"|in\.?|inch(?:es)?)/i);
   const dm = t.match(/(\d+(?:\.\d+)?)\s*(?:"|in\.?|inch(?:es)?)\s*(?:d|deep|depth)/i) ||
@@ -110,13 +109,6 @@ function parseDimsFromText(text) {
   return null;
 }
 
-function getMeta(html, name) {
-  const re1 = new RegExp('<meta[^>]+(?:property|name)=["\']' + name + '["\'][^>]+content=["\']([^"\']+)["\']', 'i');
-  const re2 = new RegExp('<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']' + name + '["\']', 'i');
-  const m = html.match(re1) || html.match(re2);
-  return m ? decodeEntities(m[1]) : '';
-}
-
 function decodeEntities(str) {
   return String(str || '')
     .replace(/&amp;/g, '&')
@@ -124,23 +116,28 @@ function decodeEntities(str) {
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
-    .replace(/&#(\d+);/g, function(_, n) { return String.fromCharCode(Number(n)); })
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
     .trim();
+}
+
+function getMeta(html, name) {
+  const re1 = new RegExp('<meta[^>]+(?:property|name)=["\']' + name + '["\'][^>]+content=["\']([^"\']+)["\']', 'i');
+  const re2 = new RegExp('<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']' + name + '["\']', 'i');
+  const m = html.match(re1) || html.match(re2);
+  return m ? decodeEntities(m[1]) : '';
 }
 
 function parseJsonLd(html) {
   const out = { title: '', description: '', image: '', dimensions: null };
   const scripts = html.match(/<script[^>]+type=["\']application\/ld\+json["\'][^>]*>([\s\S]*?)<\/script>/gi) || [];
-  for (let i = 0; i < scripts.length; i++) {
-    const inner = scripts[i].replace(/^<script[^>]*>|<\/script>$/gi, '').trim();
+  for (const sc of scripts) {
+    const inner = sc.replace(/^<script[^>]*>|<\/script>$/gi, '').trim();
     try {
       const data = JSON.parse(inner);
       const list = Array.isArray(data) ? data : (data['@graph'] ? data['@graph'] : [data]);
-      for (let j = 0; j < list.length; j++) {
-        const node = list[j];
+      for (const node of list) {
         if (!node || typeof node !== 'object') continue;
-        const type = String(node['@type'] || '');
-        if (/Product/i.test(type)) {
+        if (/Product/i.test(String(node['@type'] || ''))) {
           if (!out.title && node.name) out.title = decodeEntities(node.name);
           if (!out.description && node.description) out.description = decodeEntities(node.description).slice(0, 400);
           if (!out.image && node.image) {
@@ -159,13 +156,13 @@ function parseJsonLd(html) {
   return out;
 }
 
-exports.handler = async function(event) {
-  if (event.httpMethod === 'OPTIONS') return respond(200, { ok: true });
-  if (event.httpMethod !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+export default async (req) => {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
 
   let body;
   try {
-    body = JSON.parse(event.body || '{}');
+    body = await req.json();
   } catch (e) {
     return respond(400, { ok: false, error: 'Invalid JSON body' });
   }
@@ -191,9 +188,8 @@ exports.handler = async function(event) {
   const keywords = extractKeywords(slugTitle);
   const fallbackDims = parseDimsFromText(slugTitle);
 
-  const serverPasscode = (process.env.APP_PASSCODE || '').trim();
-  const hdrs = event.headers || {};
-  const providedPasscode = String(hdrs['x-app-passcode'] || hdrs['X-App-Passcode'] || body.passcode || '').trim();
+  const serverPasscode = getEnv('APP_PASSCODE');
+  const providedPasscode = String(req.headers.get('x-app-passcode') || body.passcode || '').trim();
   if (serverPasscode && !passcodeMatches(serverPasscode, providedPasscode)) {
     return respond(401, {
       ok: false,
@@ -201,7 +197,7 @@ exports.handler = async function(event) {
       blocked: true,
       url: rawUrl,
       title: slugTitle,
-      keywords: keywords,
+      keywords,
       dimensions: fallbackDims,
       image: '',
       description: '',
@@ -210,7 +206,7 @@ exports.handler = async function(event) {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(function() { controller.abort(); }, 6000);
+  const timer = setTimeout(() => controller.abort(), 6000);
 
   try {
     const res = await fetch(parsed.toString(), {
@@ -231,7 +227,7 @@ exports.handler = async function(event) {
         blocked: true,
         url: rawUrl,
         title: slugTitle,
-        keywords: keywords,
+        keywords,
         dimensions: fallbackDims,
         image: '',
         description: '',
@@ -244,7 +240,7 @@ exports.handler = async function(event) {
         blocked: true,
         url: rawUrl,
         title: slugTitle,
-        keywords: keywords,
+        keywords,
         dimensions: fallbackDims,
         image: '',
         description: '',
@@ -252,7 +248,6 @@ exports.handler = async function(event) {
       });
     }
 
-    // Stream & cap response at 512 KB
     const reader = res.body && res.body.getReader ? res.body.getReader() : null;
     let html = '';
     if (reader) {
@@ -276,7 +271,7 @@ exports.handler = async function(event) {
         blocked: true,
         url: rawUrl,
         title: slugTitle,
-        keywords: keywords,
+        keywords,
         dimensions: fallbackDims,
         image: '',
         description: '',
@@ -299,10 +294,10 @@ exports.handler = async function(event) {
       ok: true,
       blocked: false,
       url: rawUrl,
-      title: title,
-      description: description,
-      image: image,
-      dimensions: dimensions,
+      title,
+      description,
+      image,
+      dimensions,
       keywords: extractKeywords(title + ' ' + slugTitle)
     });
   } catch (err) {
@@ -312,7 +307,7 @@ exports.handler = async function(event) {
       blocked: true,
       url: rawUrl,
       title: slugTitle,
-      keywords: keywords,
+      keywords,
       dimensions: fallbackDims,
       image: '',
       description: '',
