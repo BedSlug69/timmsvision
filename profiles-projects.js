@@ -19,17 +19,21 @@
     deferredInstallPrompt = e;
   });
 
-  // Capture reusable ?join=<token> link on page load and strip cleanly from URL bar
+  // Capture reusable ?join=<token> link on page load, persist across any SW update reload, and strip cleanly from URL bar
+  var PENDING_JOIN_KEY = 'timms_vision_pending_join_v1';
   var pendingJoinToken = '';
   try {
     var jp = new URLSearchParams(window.location.search);
     var jt = jp.get('join');
     if (jt && jt.trim()) {
       pendingJoinToken = jt.trim();
+      sessionStorage.setItem(PENDING_JOIN_KEY, pendingJoinToken);
       jp.delete('join');
       var jqs = jp.toString();
       var jClean = window.location.pathname + (jqs ? '?' + jqs : '') + (window.location.hash || '');
       window.history.replaceState({}, document.title, jClean);
+    } else {
+      pendingJoinToken = sessionStorage.getItem(PENDING_JOIN_KEY) || '';
     }
   } catch (e) {}
 
@@ -408,7 +412,10 @@
     modal.classList.add('show');
     var nameInp = document.getElementById('join-name');
     setTimeout(function() { if (nameInp) nameInp.focus(); }, 60);
-    document.getElementById('join-close').onclick = function() { modal.classList.remove('show'); };
+    document.getElementById('join-close').onclick = function() {
+      try { sessionStorage.removeItem(PENDING_JOIN_KEY); } catch (e) {}
+      modal.classList.remove('show');
+    };
     var instBtn = document.getElementById('join-install-btn');
     if (instBtn) instBtn.onclick = function() { triggerPWAInstall(); };
 
@@ -448,6 +455,7 @@
         memberProfileId = res.data.memberProfileId;
         profileIndex = res.data.profiles || [{ id: memberProfileId, name: name, color: color }];
         activateProfileObject(res.data.profile, true);
+        try { sessionStorage.removeItem(PENDING_JOIN_KEY); } catch (e) {}
         modal.classList.remove('show');
         if (TV.showToast) TV.showToast('Welcome, ' + name + '! Your private profile is ready.');
       }).catch(function(err) {
