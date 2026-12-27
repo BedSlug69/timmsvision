@@ -882,8 +882,8 @@
         model: settings.model
       };
 
-      // Path 1: Personal AIza API key in Settings -> call Gemini REST directly (AQ. Vertex Express keys route via Netlify function)
-      if (settings.apiKey && settings.apiKey.indexOf('AQ.') !== 0) {
+      // Path 1: Personal API key in Settings -> call Google Gemini Developer API directly
+      if (settings.apiKey) {
         return callGeminiDirectDesign(payload)
           .then(function(res) {
             if (res && res.ok && res.result) {
@@ -976,7 +976,7 @@
     var snapshot = TV.getSnapshotDataURL('image/png');
     var imgs = [snapshot].concat(attachments.map(function(a) { return a.dataUrl; }));
 
-    if (settings.apiKey && settings.apiKey.indexOf('AQ.') !== 0) {
+    if (settings.apiKey) {
       setBusy(true, 'Rendering...');
       callGeminiDirectRender(stylePrompt, imgs)
         .then(function(res) { showRenderModal(snapshot, res.imageDataUrl, ''); })

@@ -115,12 +115,11 @@ export default async (req) => {
       });
     }
     if (passcodeMatches(serverPasscode, providedPasscode)) {
-      const isVertexExpress = serverKey.startsWith('AQ.');
       return respond(200, {
         ok: true,
         serverConfigured: true,
         unlocked: true,
-        provider: isVertexExpress ? 'google-vertex-express' : 'google-gemini-direct'
+        provider: 'google-gemini-direct'
       });
     }
     return respond(401, {
@@ -156,12 +155,12 @@ export default async (req) => {
     return respond(200, { ok: false, noKey: true, message: 'No Gemini API key configured on server.' });
   }
 
-  // Explicitly bind to direct Google Gemini or Vertex AI Express so Netlify AI Gateway is NEVER used
-  const isVertexExpress = activeKey.startsWith('AQ.');
-  const providerName = isVertexExpress ? 'google-vertex-express' : 'google-gemini-direct';
-  const ai = isVertexExpress
-    ? new GoogleGenAI({ vertexai: true, apiKey: activeKey })
-    : new GoogleGenAI({ apiKey: activeKey, httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com' } });
+  // Explicitly bind to Google Gemini Developer API so Netlify AI Gateway is NEVER used
+  const providerName = 'google-gemini-direct';
+  const ai = new GoogleGenAI({
+    apiKey: activeKey,
+    httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com' }
+  });
   const mode = body.mode === 'render' ? 'render' : 'design';
   const images = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
 
