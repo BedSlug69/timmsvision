@@ -87,7 +87,7 @@ export default async (req) => {
     }
     let store;
     try {
-      store = getStore(STORE_NAME);
+      store = getStore({ name: STORE_NAME, consistency: 'strong' });
     } catch (err) {
       return respond(200, { ok: false, unavailable: true, error: 'Cloud storage unavailable.' });
     }
@@ -134,7 +134,7 @@ export default async (req) => {
 
   let store;
   try {
-    store = getStore(STORE_NAME);
+    store = getStore({ name: STORE_NAME, consistency: 'strong' });
   } catch (err) {
     return respond(200, { ok: false, unavailable: true, error: 'Netlify Blobs unavailable in this environment.' });
   }
