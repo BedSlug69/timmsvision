@@ -1,0 +1,1340 @@
+(function() {
+  'use strict';
+
+  var TV = window.TimmsVision;
+  if (!TV || !TV.THREE) return;
+  var THREE = TV.THREE;
+
+  var CUSTOM_STORAGE_KEY = 'timms_vision_custom_items_v1';
+
+  // ---- Shared Procedural Textures (Cached) ----
+  var texCache = {};
+
+  function getWoodTexture() {
+    if (texCache.wood) return texCache.wood;
+    var c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 256, 256);
+    for (var y = 0; y < 256; y += 2) {
+      var a = 0.04 + Math.sin(y * 0.14) * 0.025 + Math.cos(y * 0.037) * 0.02;
+      ctx.fillStyle = (y % 4 === 0) ? 'rgba(60,35,15,' + a.toFixed(3) + ')' : 'rgba(200,170,130,' + (a * 0.6).toFixed(3) + ')';
+      ctx.fillRect(0, y, 256, 2);
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    texCache.wood = tex;
+    return tex;
+  }
+
+  function getFabricTexture() {
+    if (texCache.fabric) return texCache.fabric;
+    var c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#f8f8f8';
+    ctx.fillRect(0, 0, 128, 128);
+    for (var y = 0; y < 128; y += 4) {
+      ctx.fillStyle = 'rgba(0,0,0,0.04)';
+      ctx.fillRect(0, y, 128, 1);
+    }
+    for (var x = 0; x < 128; x += 4) {
+      ctx.fillStyle = 'rgba(0,0,0,0.03)';
+      ctx.fillRect(x, 0, 1, 128);
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    texCache.fabric = tex;
+    return tex;
+  }
+
+  function getRugTexture(pattern, primary, accent) {
+    var key = 'rug_' + pattern + '_' + primary + '_' + accent;
+    if (texCache[key]) return texCache[key];
+    var c = document.createElement('canvas');
+    c.width = 512; c.height = 384;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = primary || '#e9e2d4';
+    ctx.fillRect(0, 0, 512, 384);
+
+    if (pattern === 'geometric') {
+      ctx.strokeStyle = accent || '#64748b';
+      ctx.lineWidth = 6;
+      var step = 64;
+      for (var x = -64; x <= 576; x += step) {
+        for (var y = -64; y <= 448; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, y + step / 2);
+          ctx.lineTo(x + step / 2, y);
+          ctx.lineTo(x + step, y + step / 2);
+          ctx.lineTo(x + step / 2, y + step);
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+      ctx.strokeRect(18, 18, 476, 348);
+    } else if (pattern === 'striped') {
+      ctx.fillStyle = accent || '#64748b';
+      for (var sy = 28; sy < 384; sy += 64) {
+        ctx.fillRect(0, sy, 512, 18);
+      }
+    } else if (pattern === 'border') {
+      ctx.strokeStyle = accent || '#475569';
+      ctx.lineWidth = 24;
+      ctx.strokeRect(24, 24, 464, 336);
+      ctx.lineWidth = 5;
+      ctx.strokeRect(52, 52, 408, 280);
+    } else if (pattern === 'jute') {
+      for (var jy = 0; jy < 384; jy += 8) {
+        ctx.fillStyle = (jy % 16 === 0) ? 'rgba(90,65,35,0.14)' : 'rgba(255,240,210,0.10)';
+        ctx.fillRect(0, jy, 512, 4);
+      }
+      ctx.strokeStyle = accent || '#8c6d4a';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(16, 16, 480, 352);
+    } else {
+      // solid subtle weave
+      for (var wy = 0; wy < 384; wy += 6) {
+        ctx.fillStyle = 'rgba(0,0,0,0.03)';
+        ctx.fillRect(0, wy, 512, 2);
+      }
+    }
+
+    var tex = new THREE.CanvasTexture(c);
+    texCache[key] = tex;
+    return tex;
+  }
+
+  function makeMat(hex, kind) {
+    var col = new THREE.Color(hex || '#d6cfc2');
+    if (kind === 'wood') {
+      return new THREE.MeshLambertMaterial({ color: col, map: getWoodTexture() });
+    } else if (kind === 'fabric') {
+      return new THREE.MeshLambertMaterial({ color: col, map: getFabricTexture() });
+    } else if (kind === 'metal') {
+      return new THREE.MeshStandardMaterial({ color: col, metalness: 0.65, roughness: 0.32 });
+    } else if (kind === 'glass') {
+      return new THREE.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.38, side: THREE.DoubleSide });
+    } else if (kind === 'gloss') {
+      return new THREE.MeshStandardMaterial({ color: col, metalness: 0.08, roughness: 0.25 });
+    } else if (kind === 'emissive') {
+      return new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.45, roughness: 0.6 });
+    }
+    return new THREE.MeshLambertMaterial({ color: col });
+  }
+
+  function box(g, w, h, d, x, y, z, mat, rx, ry, rz) {
+    var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    if (rx) m.rotation.x = rx;
+    if (ry) m.rotation.y = ry;
+    if (rz) m.rotation.z = rz;
+    g.add(m);
+    return m;
+  }
+
+  function cyl(g, rTop, rBot, h, segs, x, y, z, mat, rx, ry, rz) {
+    var m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs || 16), mat);
+    m.position.set(x, y, z);
+    if (rx) m.rotation.x = rx;
+    if (ry) m.rotation.y = ry;
+    if (rz) m.rotation.z = rz;
+    g.add(m);
+    return m;
+  }
+
+  function sph(g, r, x, y, z, mat, sx, sy, sz) {
+    var m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 12), mat);
+    m.position.set(x, y, z);
+    if (sx || sy || sz) m.scale.set(sx || 1, sy || 1, sz || 1);
+    g.add(m);
+    return m;
+  }
+
+  function disposeGroup(group) {
+    if (!group) return;
+    group.traverse(function(obj) {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        var mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach(function(mat) {
+          if (mat && mat.dispose) {
+            // Only dispose non-cached textures (e.g., data URL photos)
+            if (mat.map && mat.userData && mat.userData.disposeMap) mat.map.dispose();
+            mat.dispose();
+          }
+        });
+      }
+    });
+  }
+
+  // ---- Shared Reusable Sub-Builders ----
+
+  function addChair(g, x, z, rotY, seatW, seatD, seatH, backH, mWood, mSeat) {
+    var cg = new THREE.Group();
+    var legT = Math.max(0.85, seatW * 0.085);
+    var lx = seatW / 2 - legT * 0.7;
+    var lz = seatD / 2 - legT * 0.7;
+    box(cg, legT, seatH, legT, -lx, seatH / 2, -lz, mWood);
+    box(cg, legT, seatH, legT, lx, seatH / 2, -lz, mWood);
+    box(cg, legT, seatH, legT, -lx, seatH / 2, lz, mWood);
+    box(cg, legT, seatH, legT, lx, seatH / 2, lz, mWood);
+    box(cg, seatW, 1.3, seatD, 0, seatH + 0.65, 0, mSeat);
+    // Backrest posts + slats
+    box(cg, legT, backH - seatH, legT, -lx, seatH + (backH - seatH) / 2, -lz, mWood);
+    box(cg, legT, backH - seatH, legT, lx, seatH + (backH - seatH) / 2, -lz, mWood);
+    box(cg, seatW, Math.max(2.6, (backH - seatH) * 0.28), legT * 0.9, 0, backH - Math.max(1.5, (backH - seatH) * 0.16), -lz, mWood);
+    box(cg, seatW - legT * 2, 1.1, legT * 0.7, 0, seatH + (backH - seatH) * 0.45, -lz, mWood);
+    cg.position.set(x, 0, z);
+    cg.rotation.y = rotY;
+    g.add(cg);
+  }
+
+  function addBookRow(g, xStart, xEnd, yFloor, zBack, depth, hMin, hMax) {
+    var bookPalette = ['#c0392b', '#2980b9', '#27ae60', '#d4a017', '#8e44ad', '#e67e22', '#34495e', '#16a085'];
+    var cx = xStart;
+    var i = 0;
+    while (cx + 1.4 < xEnd) {
+      var bt = 1.0 + ((i * 37) % 10) * 0.09;
+      var bh = hMin + ((i * 53) % 100) / 100 * (hMax - hMin);
+      var bd = Math.min(depth - 1.0, 5.8 + ((i * 19) % 20) * 0.08);
+      if (cx + bt > xEnd) break;
+      box(g, bt, bh, bd, cx + bt / 2, yFloor + bh / 2, zBack + bd / 2, makeMat(bookPalette[i % bookPalette.length], 'matte'));
+      cx += bt + 0.15;
+      i++;
+    }
+  }
+
+  function addShakerDoors(g, w, h, zFace, yBot, doors, mBody, mKnob) {
+    var gap = 0.28;
+    var dw = (w - gap * (doors + 1)) / doors;
+    var rail = Math.min(2.2, dw * 0.18, h * 0.14);
+    for (var i = 0; i < doors; i++) {
+      var cx = -w / 2 + gap + dw / 2 + i * (dw + gap);
+      // Outer stiles/rails
+      box(g, dw, h, 0.72, cx, yBot + h / 2, zFace, mBody);
+      // Inner recessed shading via thin offset frame
+      box(g, dw - rail * 2, h - rail * 2, 0.22, cx, yBot + h / 2, zFace + 0.30, makeMat('#cbd5e1', 'matte'));
+      box(g, dw - rail * 2 - 0.5, h - rail * 2 - 0.5, 0.28, cx, yBot + h / 2, zFace + 0.28, mBody);
+      // Knob
+      var kx = doors === 1 ? cx + dw / 2 - 1.8 : (i % 2 === 0 ? cx + dw / 2 - 1.7 : cx - dw / 2 + 1.7);
+      cyl(g, 0.45, 0.3, 0.7, 10, kx, yBot + Math.min(h - 3.5, h * 0.78), zFace + 0.65, mKnob, Math.PI / 2, 0, 0);
+    }
+  }
+
+  // ---- Parameterized Archetype Builders ----
+
+  function buildShakerCabinet(w, d, h, c, opts) {
+    var g = new THREE.Group();
+    opts = opts || {};
+    var mBody = makeMat(c.primary, 'matte');
+    var mTop = makeMat(c.accent, 'gloss');
+    var mWood = makeMat(c.wood, 'wood');
+    var mKnob = makeMat('#b89b5e', 'metal');
+
+    if (opts.isUpper) {
+      box(g, w, h, d, 0, h / 2, 0, mBody);
+      var doors = w >= 28 ? 2 : 1;
+      addShakerDoors(g, w - 0.4, h - 1.2, d / 2 + 0.32, 0.6, doors, mBody, mKnob);
+      box(g, w + 1.0, 1.4, d + 0.8, 0, h - 0.7, 0.2, mTop);
+      return g;
+    }
+
+    var kickH = opts.isTall ? 4.0 : 4.0;
+    var topH = opts.isTall ? 2.2 : 1.5;
+    var bodyH = h - kickH - topH;
+
+    // Toe kick
+    box(g, w - 0.4, kickH, d - 3.0, 0, kickH / 2, -1.5, mBody);
+    // Main carcass
+    box(g, w, bodyH, d - 0.6, 0, kickH + bodyH / 2, -0.3, mBody);
+    // Countertop / Crown
+    if (opts.isTall) {
+      box(g, w + 1.6, topH, d + 1.0, 0, h - topH / 2, 0.3, mBody);
+      var uH = bodyH * 0.56, lH = bodyH * 0.42;
+      var tDoors = w >= 24 ? 2 : 1;
+      addShakerDoors(g, w - 0.4, lH, d / 2 - 0.2, kickH + 0.4, tDoors, mBody, mKnob);
+      addShakerDoors(g, w - 0.4, uH - 0.6, d / 2 - 0.2, kickH + lH + 0.8, tDoors, mBody, mKnob);
+    } else {
+      // Countertop overhang
+      box(g, w + 1.0, topH, d + 1.2, 0, h - topH / 2, 0.4, mTop);
+      var drwH = Math.min(6.2, bodyH * 0.22);
+      var drH = bodyH - drwH - 1.2;
+      var doorCount = w >= 26 ? 2 : 1;
+      // Top drawer
+      box(g, w - 0.8, drwH, 0.72, 0, kickH + drH + 0.8 + drwH / 2, d / 2 - 0.2, mBody);
+      box(g, Math.min(5.0, w * 0.22), 0.45, 0.65, 0, kickH + drH + 0.8 + drwH / 2, d / 2 + 0.45, mKnob);
+      addShakerDoors(g, w - 0.4, drH, d / 2 - 0.2, kickH + 0.4, doorCount, mBody, mKnob);
+    }
+    return g;
+  }
+
+  function buildCubby(w, d, h, c, cols, rows, binPalette) {
+    var g = new THREE.Group();
+    var mFrame = makeMat(c.primary, 'wood');
+    var t = 0.85;
+    // Outer shell
+    box(g, w, t, d, 0, t / 2, 0, mFrame);
+    box(g, w, t, d, 0, h - t / 2, 0, mFrame);
+    box(g, t, h - t * 2, d, -w / 2 + t / 2, h / 2, 0, mFrame);
+    box(g, t, h - t * 2, d, w / 2 - t / 2, h / 2, 0, mFrame);
+    box(g, w - t * 2, h - t * 2, 0.35, 0, h / 2, -d / 2 + 0.18, mFrame);
+
+    var innerW = w - t * 2;
+    var innerH = h - t * 2;
+    var cellW = (innerW - t * (cols - 1)) / cols;
+    var cellH = (innerH - t * (rows - 1)) / rows;
+
+    for (var cc = 1; cc < cols; cc++) {
+      box(g, t, innerH, d - 0.35, -innerW / 2 + cc * cellW + (cc - 0.5) * t, h / 2, 0.15, mFrame);
+    }
+    for (var rr = 1; rr < rows; rr++) {
+      box(g, innerW, t, d - 0.35, 0, t + rr * cellH + (rr - 0.5) * t, 0.15, mFrame);
+    }
+    // Fabric bins in alternating/configured slots
+    var palette = binPalette || [c.accent, '#e2e8f0', '#94a3b8', '#f59e0b'];
+    var bi = 0;
+    for (var r = 0; r < rows; r++) {
+      for (var k = 0; k < cols; k++) {
+        if ((r + k) % 2 === 0 || (rows === 2 && cols === 3)) {
+          var bx = -innerW / 2 + cellW / 2 + k * (cellW + t);
+          var by = t + r * (cellH + t);
+          var bh = cellH - 1.4;
+          var bm = makeMat(palette[bi % palette.length], 'fabric');
+          box(g, cellW - 1.0, bh, d - 1.5, bx, by + bh / 2, 0.25, bm);
+          cyl(g, 0.75, 0.75, 0.3, 10, bx, by + bh * 0.55, d / 2 - 0.4, makeMat('#cbd5e1', 'metal'), Math.PI / 2, 0, 0);
+          bi++;
+        }
+      }
+    }
+    return g;
+  }
+
+  function buildBookcase(w, d, h, c, shelves) {
+    var g = new THREE.Group();
+    var mWood = makeMat(c.primary, 'wood');
+    var t = 0.9;
+    box(g, w, t, d, 0, 2.2, 0, mWood);
+    box(g, w, t + 0.5, d + 0.5, 0, h - (t + 0.5) / 2, 0.25, mWood);
+    box(g, t, h - 2.0, d, -w / 2 + t / 2, h / 2, 0, mWood);
+    box(g, t, h - 2.0, d, w / 2 - t / 2, h / 2, 0, mWood);
+    box(g, w - t * 2, h - 2.8, 0.4, 0, h / 2 + 0.4, -d / 2 + 0.2, mWood);
+    box(g, w - t * 2, 2.2, 0.8, 0, 1.1, d / 2 - 1.0, mWood);
+    var usable = h - 4.0;
+    var step = usable / shelves;
+    for (var s = 0; s < shelves; s++) {
+      var sy = 2.6 + s * step;
+      if (s > 0) box(g, w - t * 2, 0.8, d - 0.6, 0, sy, 0.1, mWood);
+      addBookRow(g, -w / 2 + t + 1.0, w / 2 - t - 1.0, sy + (s > 0 ? 0.4 : 0.0), -d / 2 + 0.8, d, Math.min(8, step * 0.65), Math.min(11, step * 0.82));
+    }
+    return g;
+  }
+
+  function buildSofa(w, d, h, c, seats, isSectional) {
+    var g = new THREE.Group();
+    var mFab = makeMat(c.primary, 'fabric');
+    var mAcc = makeMat(c.accent, 'fabric');
+    var mLeg = makeMat(c.wood, 'wood');
+    var legH = 4.5, armW = 5.5, backT = 6.5, seatH = 17.5;
+    var baseH = 7.5;
+
+    function buildSection(sx, sd, cx, cz) {
+      box(g, sx, baseH, sd, cx, legH + baseH / 2, cz, mFab);
+      var lx = sx / 2 - 2.5, lz = sd / 2 - 2.5;
+      cyl(g, 1.2, 0.8, legH, 8, cx - lx, legH / 2, cz - lz, mLeg);
+      cyl(g, 1.2, 0.8, legH, 8, cx + lx, legH / 2, cz - lz, mLeg);
+      cyl(g, 1.2, 0.8, legH, 8, cx - lx, legH / 2, cz + lz, mLeg);
+      cyl(g, 1.2, 0.8, legH, 8, cx + lx, legH / 2, cz + lz, mLeg);
+    }
+
+    if (isSectional) {
+      var mainD = Math.min(35, d * 0.56);
+      var chaiseW = Math.min(32, w * 0.38);
+      var mainZ = -d / 2 + mainD / 2;
+      buildSection(w, mainD, 0, mainZ);
+      // Chaise on right side
+      var chD = d - mainD;
+      buildSection(chaiseW, chD, w / 2 - chaiseW / 2, mainZ + mainD / 2 + chD / 2);
+      // Arms & back
+      box(g, w, h - legH - 4, backT, 0, legH + (h - legH - 4) / 2, -d / 2 + backT / 2, mFab);
+      box(g, armW, 19, mainD, -w / 2 + armW / 2, legH + 9.5, mainZ, mFab);
+      box(g, armW, 19, mainD, w / 2 - armW / 2, legH + 9.5, mainZ, mFab);
+      // Seat cushions
+      var sW = (w - armW * 2) / 3;
+      for (var i = 0; i < 3; i++) {
+        var cx = -w / 2 + armW + sW * (i + 0.5);
+        var cD = (i === 2) ? (d - backT - 1.0) : (mainD - backT - 0.5);
+        var cZ = -d / 2 + backT + cD / 2;
+        box(g, sW - 0.6, seatH - legH - baseH, cD, cx, legH + baseH + (seatH - legH - baseH) / 2, cZ, mFab);
+        box(g, sW - 0.8, h - seatH + 1.0, 6.2, cx, seatH + (h - seatH) / 2 - 0.3, -d / 2 + backT + 2.8, mFab, -0.14, 0, 0);
+      }
+      // Throw pillows
+      box(g, 14, 13, 4.0, -w / 2 + armW + 6, seatH + 6.5, -d / 2 + backT + 7.5, mAcc, -0.25, 0.35, 0.12);
+      box(g, 14, 13, 4.0, w / 2 - armW - 6, seatH + 6.5, -d / 2 + backT + 7.5, mAcc, -0.25, -0.35, -0.12);
+      return g;
+    }
+
+    buildSection(w, d, 0, 0);
+    box(g, w, h - legH - 4.5, backT, 0, legH + (h - legH - 4.5) / 2, -d / 2 + backT / 2, mFab);
+    box(g, armW, 19.5, d - 0.4, -w / 2 + armW / 2, legH + 9.75, 0, mFab);
+    box(g, armW, 19.5, d - 0.4, w / 2 - armW / 2, legH + 9.75, 0, mFab);
+    var innerW = w - armW * 2;
+    var cw = innerW / seats;
+    var cushH = seatH - legH - baseH;
+    var cushD = d - backT - 0.5;
+    for (var s = 0; s < seats; s++) {
+      var sx = -innerW / 2 + cw * (s + 0.5);
+      box(g, cw - 0.6, cushH, cushD, sx, legH + baseH + cushH / 2, backT / 2 + 0.25, mFab);
+      box(g, cw - 0.8, h - seatH + 0.8, 6.0, sx, seatH + (h - seatH) / 2 - 0.4, -d / 2 + backT + 2.8, mFab, -0.14, 0, 0);
+    }
+    if (seats >= 2) {
+      box(g, 13, 12, 3.8, -innerW / 2 + 5.5, seatH + 6, -d / 2 + backT + 7.5, mAcc, -0.22, 0.38, 0.1);
+      box(g, 13, 12, 3.8, innerW / 2 - 5.5, seatH + 6, -d / 2 + backT + 7.5, mAcc, -0.22, -0.38, -0.1);
+    } else {
+      box(g, 14, 9.5, 3.6, 0, seatH + 4.8, -d / 2 + backT + 7.0, mAcc, -0.22, 0, 0);
+    }
+    return g;
+  }
+
+  function buildPlant(w, d, h, c, style) {
+    var g = new THREE.Group();
+    var mPot = makeMat(c.accent, 'matte');
+    var mSoil = makeMat('#3b2a1a', 'matte');
+    var mStem = makeMat('#5b4631', 'wood');
+    var mLeaf = makeMat(c.primary, 'matte');
+    var mLeaf2 = makeMat('#2e6f40', 'matte');
+
+    if (style === 'hanging') {
+      // Hanging basket (local bottom at 0, hangs down from top h)
+      cyl(g, 0.8, 0.8, 1.0, 10, 0, h - 0.5, 0, makeMat('#334155', 'metal'));
+      var potY = h * 0.42;
+      var potH = h * 0.24;
+      cyl(g, w * 0.36, w * 0.24, potH, 16, 0, potY, 0, mPot);
+      // 3 hanging ropes
+      for (var ri = 0; ri < 3; ri++) {
+        var ang = (ri / 3) * Math.PI * 2;
+        var rope = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, h - potY, 6), mStem);
+        rope.position.set(Math.cos(ang) * w * 0.16, potY + (h - potY) / 2, Math.sin(ang) * w * 0.16);
+        rope.rotation.z = Math.cos(ang) * 0.25;
+        rope.rotation.x = -Math.sin(ang) * 0.25;
+        g.add(rope);
+      }
+      // Trailing vines & leaves
+      for (var vi = 0; vi < 14; vi++) {
+        var a = (vi / 14) * Math.PI * 2;
+        var rad = w * (0.28 + (vi % 3) * 0.08);
+        var ly = potY + potH * 0.4 - (vi % 4) * (h * 0.12);
+        sph(g, 2.2, Math.cos(a) * rad, Math.max(2.0, ly), Math.sin(a) * rad, vi % 2 === 0 ? mLeaf : mLeaf2, 1.3, 0.5, 0.9);
+      }
+      return g;
+    }
+
+    var potH2 = Math.min(18, h * 0.32);
+    var potR = Math.min(w, d) * 0.34;
+    cyl(g, potR, potR * 0.78, potH2, 16, 0, potH2 / 2, 0, mPot);
+    cyl(g, potR * 0.92, potR * 0.92, 0.5, 16, 0, potH2 - 0.15, 0, mSoil);
+
+    if (style === 'snake') {
+      for (var bi = 0; bi < 10; bi++) {
+        var ba = (bi / 10) * Math.PI * 2;
+        var br = potR * 0.35 * ((bi % 2 === 0) ? 0.6 : 1.0);
+        var bh = (h - potH2) * (0.68 + ((bi * 17) % 30) / 100);
+        box(g, 1.8, bh, 0.35, Math.cos(ba) * br, potH2 + bh / 2 - 0.5, Math.sin(ba) * br, bi % 2 === 0 ? mLeaf : mLeaf2, (Math.sin(ba) * 0.08), ba, (Math.cos(ba) * 0.08));
+      }
+    } else if (style === 'fiddle') {
+      cyl(g, 0.55, 0.85, h * 0.58, 8, 0, potH2 + h * 0.27, 0, mStem);
+      for (var fi = 0; fi < 16; fi++) {
+        var fa = fi * 2.39996;
+        var fy = potH2 + h * 0.30 + (fi / 16) * (h * 0.42);
+        var fr = (w * 0.26) * (1.0 - Math.abs((fi / 15) - 0.5) * 0.9);
+        sph(g, Math.max(2.2, w * 0.16), Math.cos(fa) * fr, Math.min(h - 2, fy), Math.sin(fa) * fr, fi % 2 === 0 ? mLeaf : mLeaf2, 1.35, 0.32, 0.9);
+      }
+    } else {
+      // Monstera
+      for (var mi = 0; mi < 11; mi++) {
+        var ma = (mi / 11) * Math.PI * 2;
+        var mr = w * (0.24 + (mi % 2) * 0.11);
+        var mh = potH2 + (h - potH2) * (0.42 + ((mi * 29) % 50) / 100);
+        cyl(g, 0.2, 0.28, mh - potH2, 6, Math.cos(ma) * mr * 0.45, potH2 + (mh - potH2) / 2, Math.sin(ma) * mr * 0.45, mStem, Math.sin(ma) * 0.38, 0, -Math.cos(ma) * 0.38);
+        sph(g, Math.max(2.5, w * 0.18), Math.cos(ma) * mr, Math.min(h - 2, mh), Math.sin(ma) * mr, mi % 2 === 0 ? mLeaf : mLeaf2, 1.4, 0.22, 1.05);
+      }
+    }
+    return g;
+  }
+
+  function buildRug(w, d, h, c, isRound) {
+    var g = new THREE.Group();
+    var tex = getRugTexture(c.pattern || 'geometric', c.primary, c.accent);
+    var mat = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+    if (isRound) {
+      var m = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, d / 2, Math.max(0.28, h), 36), mat);
+      m.position.y = Math.max(0.28, h) / 2;
+      g.add(m);
+    } else {
+      box(g, w, Math.max(0.28, h), d, 0, Math.max(0.28, h) / 2, 0, mat);
+    }
+    return g;
+  }
+
+  // ---- Catalog Definition (~48 Items Across 4 Categories) ----
+  var ITEMS = [
+    // ===== KIDS & PLAY =====
+    {
+      id: 'art-easel', name: 'Kids Art Easel', cat: 'kids', w: 24, d: 20, h: 46,
+      colors: { primary: '#d8b482', accent: '#334155', wood: '#b88c5a' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mW = makeMat(c.primary, 'wood');
+        var mChalk = makeMat(c.accent, 'matte');
+        var mWhite = makeMat('#f8fafc', 'gloss');
+        // A-frame legs
+        box(g, 1.3, h, 1.3, -w / 2 + 1.2, h / 2 - 0.5, d * 0.22, mW, -0.17);
+        box(g, 1.3, h, 1.3, w / 2 - 1.2, h / 2 - 0.5, d * 0.22, mW, -0.17);
+        box(g, 1.3, h, 1.3, -w / 2 + 1.2, h / 2 - 0.5, -d * 0.22, mW, 0.17);
+        box(g, 1.3, h, 1.3, w / 2 - 1.2, h / 2 - 0.5, -d * 0.22, mW, 0.17);
+        // Chalkboard front & whiteboard back
+        var bw = w - 2.6, bh = h * 0.45, by = h * 0.62;
+        box(g, bw, bh, 0.8, 0, by, d * 0.12, mChalk, -0.17);
+        box(g, bw, bh, 0.8, 0, by, -d * 0.12, mWhite, 0.17);
+        // Top paper roll + hanging sheet
+        cyl(g, 1.9, 1.9, w - 3.5, 16, 0, h - 1.8, 0, mWhite, 0, 0, Math.PI / 2);
+        box(g, w - 6.0, bh * 0.65, 0.12, 0, by + 2.0, d * 0.18, mWhite, -0.17);
+        // Supply tray & colorful paint cups
+        box(g, w - 1.5, 1.2, d * 0.55, 0, h * 0.36, 0, mW);
+        var cupCols = ['#ef4444', '#3b82f6', '#eab308', '#22c55e'];
+        for (var i = 0; i < 4; i++) {
+          cyl(g, 1.0, 0.85, 2.4, 10, -w * 0.27 + i * (w * 0.18), h * 0.36 + 1.8, d * 0.16, makeMat(cupCols[i], 'gloss'));
+        }
+        return g;
+      }
+    },
+    {
+      id: 'play-kitchen', name: 'Kids Play Kitchen', cat: 'kids', w: 34, d: 14, h: 38,
+      colors: { primary: '#f8fafc', accent: '#64748b', wood: '#c8a274' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mBody = makeMat(c.primary, 'matte');
+        var mAcc = makeMat(c.accent, 'matte');
+        var mWood = makeMat(c.wood, 'wood');
+        var mGlass = makeMat('#334155', 'glass');
+        var mMetal = makeMat('#cbd5e1', 'metal');
+        var counterH = h * 0.54;
+        // Base cabinet + countertop
+        box(g, w, counterH - 1.0, d, 0, (counterH - 1.0) / 2, 0, mBody);
+        box(g, w + 0.6, 1.2, d + 0.8, 0, counterH - 0.5, 0.2, mWood);
+        // Oven door & window (left half)
+        box(g, w * 0.43, counterH * 0.62, 0.6, -w * 0.25, counterH * 0.42, d / 2 + 0.2, mAcc);
+        box(g, w * 0.28, counterH * 0.28, 0.35, -w * 0.25, counterH * 0.45, d / 2 + 0.4, mGlass);
+        // Right cabinet door
+        box(g, w * 0.43, counterH * 0.72, 0.6, w * 0.25, counterH * 0.42, d / 2 + 0.2, mBody);
+        cyl(g, 0.45, 0.45, 0.7, 8, w * 0.08, counterH * 0.56, d / 2 + 0.55, mMetal, Math.PI / 2);
+        // 4 stove knobs
+        for (var k = 0; k < 4; k++) {
+          cyl(g, 0.65, 0.65, 0.8, 10, -w * 0.40 + k * (w * 0.095), counterH - 2.3, d / 2 + 0.45, mMetal, Math.PI / 2);
+        }
+        // Two burners (left)
+        cyl(g, 2.3, 2.3, 0.3, 16, -w * 0.32, counterH + 0.15, 0.5, mAcc);
+        cyl(g, 2.0, 2.0, 0.3, 16, -w * 0.15, counterH + 0.15, -1.5, mAcc);
+        // Sink & curved faucet (right)
+        box(g, w * 0.30, 0.35, d * 0.56, w * 0.24, counterH + 0.12, 0, mMetal);
+        cyl(g, 0.4, 0.4, 4.5, 8, w * 0.24, counterH + 2.3, -d * 0.30, mMetal);
+        box(g, 0.8, 0.8, 3.0, w * 0.24, counterH + 4.4, -d * 0.19, mMetal);
+        // Backboard + upper microwave + shelf
+        box(g, w, h - counterH, 1.2, 0, counterH + (h - counterH) / 2, -d / 2 + 0.6, mBody);
+        box(g, w * 0.48, h * 0.26, d * 0.55, -w * 0.24, h - h * 0.15, -d * 0.20, mAcc);
+        box(g, w * 0.28, h * 0.14, 0.3, -w * 0.26, h - h * 0.15, d * 0.08, mGlass);
+        box(g, w * 0.44, 1.0, d * 0.48, w * 0.26, h - h * 0.20, -d * 0.24, mWood);
+        return g;
+      }
+    },
+    {
+      id: 'montessori-cubby', name: 'Montessori Toy Cubby', cat: 'kids', w: 44, d: 13, h: 32,
+      colors: { primary: '#d9b98c', accent: '#60a5fa', wood: '#d9b98c' },
+      build: function(w, d, h, c) {
+        return buildCubby(w, d, h, c, 3, 2, [c.accent, '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#38bdf8']);
+      }
+    },
+    {
+      id: 'play-couch', name: 'Play Couch (Modular)', cat: 'kids', w: 66, d: 33, h: 22,
+      colors: { primary: '#5b8ea8', accent: '#8cb4c7', wood: '#b89468' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mMain = makeMat(c.primary, 'fabric');
+        var mAcc = makeMat(c.accent, 'fabric');
+        var bH = h * 0.34, tH = h * 0.22;
+        box(g, w, bH, d, 0, bH / 2, 0, mMain);
+        box(g, w - 0.6, tH, d - 0.8, 0, bH + tH / 2, 0, mAcc);
+        // Two triangular back wedges
+        var triShape = new THREE.Shape();
+        triShape.moveTo(0, 0);
+        triShape.lineTo(d * 0.46, 0);
+        triShape.lineTo(0, h - bH - tH + 1.5);
+        triShape.closePath();
+        var extrude = new THREE.ExtrudeGeometry(triShape, { depth: (w / 2) - 1.5, bevelEnabled: false });
+        var w1 = new THREE.Mesh(extrude, mMain);
+        w1.rotation.y = Math.PI / 2;
+        w1.position.set(-w / 2 + 0.8, bH + tH, -d / 2 + 0.8);
+        w1.rotation.z = 0;
+        // Re-orient properly so triangle stands on back facing forward
+        extrude.dispose();
+        box(g, w / 2 - 1.4, h - bH - tH + 1, d * 0.34, -w / 4, bH + tH + (h - bH - tH) / 2, -d / 2 + d * 0.20, mMain, -0.35);
+        box(g, w / 2 - 1.4, h - bH - tH + 1, d * 0.34, w / 4, bH + tH + (h - bH - tH) / 2, -d / 2 + d * 0.20, mMain, -0.35);
+        return g;
+      }
+    },
+    {
+      id: 'craft-table-set', name: 'Kids Craft Table + 4 Chairs', cat: 'kids', w: 46, d: 38, h: 21,
+      colors: { primary: '#f8fafc', accent: '#60a5fa', wood: '#c9a06c' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mTop = makeMat(c.primary, 'gloss');
+        var mWood = makeMat(c.wood, 'wood');
+        var mChair = makeMat(c.accent, 'matte');
+        var tw = w * 0.72, td = d * 0.62;
+        box(g, tw, 1.4, td, 0, h - 0.7, 0, mTop);
+        var lx = tw / 2 - 2.2, lz = td / 2 - 2.2;
+        cyl(g, 1.0, 0.75, h - 1.4, 8, -lx, (h - 1.4) / 2, -lz, mWood);
+        cyl(g, 1.0, 0.75, h - 1.4, 8, lx, (h - 1.4) / 2, -lz, mWood);
+        cyl(g, 1.0, 0.75, h - 1.4, 8, -lx, (h - 1.4) / 2, lz, mWood);
+        cyl(g, 1.0, 0.75, h - 1.4, 8, lx, (h - 1.4) / 2, lz, mWood);
+        // 4 small kid chairs
+        addChair(g, -tw * 0.24, -td * 0.56, 0, 10, 10, 11, 21, mWood, mChair);
+        addChair(g, tw * 0.24, -td * 0.56, 0, 10, 10, 11, 21, mWood, mChair);
+        addChair(g, -tw * 0.24, td * 0.56, Math.PI, 10, 10, 11, 21, mWood, mChair);
+        addChair(g, tw * 0.24, td * 0.56, Math.PI, 10, 10, 11, 21, mWood, mChair);
+        return g;
+      }
+    },
+    {
+      id: 'reading-teepee', name: 'Reading Teepee Tent', cat: 'kids', w: 46, d: 46, h: 58,
+      colors: { primary: '#f4efe4', accent: '#64748b', wood: '#c7a170' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mFab = makeMat(c.primary, 'fabric');
+        var mAcc = makeMat(c.accent, 'fabric');
+        var mWood = makeMat(c.wood, 'wood');
+        var r = Math.min(w, d) * 0.46;
+        // Quilted floor mat
+        box(g, w * 0.9, 1.6, d * 0.9, 0, 0.8, 0, mAcc);
+        // Tent pyramid (3-panel open look via 4-sided cone)
+        var tent = new THREE.Mesh(new THREE.ConeGeometry(r, h * 0.82, 4), mFab);
+        tent.rotation.y = Math.PI / 4;
+        tent.position.y = h * 0.42;
+        g.add(tent);
+        // Darkened interior opening doorway
+        var door = new THREE.Mesh(new THREE.ConeGeometry(r * 0.34, h * 0.44, 3), makeMat('#334155', 'matte'));
+        door.position.set(0, h * 0.23, r * 0.48);
+        door.rotation.x = -0.35;
+        g.add(door);
+        // 4 wood poles crossing at top
+        for (var i = 0; i < 4; i++) {
+          var ang = Math.PI / 4 + i * Math.PI / 2;
+          var pole = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.75, h * 1.04, 8), mWood);
+          pole.position.set(Math.cos(ang) * r * 0.42, h * 0.50, Math.sin(ang) * r * 0.42);
+          pole.rotation.z = Math.cos(ang) * 0.34;
+          pole.rotation.x = -Math.sin(ang) * 0.34;
+          g.add(pole);
+        }
+        // Floor pillow inside
+        sph(g, 6.5, 0, 3.8, -4, mAcc, 1.25, 0.55, 1.0);
+        return g;
+      }
+    },
+    {
+      id: 'kids-bookshelf', name: 'Forward-Facing Bookshelf', cat: 'kids', w: 30, d: 12, h: 32,
+      colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#c9a370' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mSide = makeMat(c.primary, 'matte');
+        var mSling = makeMat(c.accent, 'fabric');
+        box(g, 1.0, h, d, -w / 2 + 0.5, h / 2, 0, mSide);
+        box(g, 1.0, h, d, w / 2 - 0.5, h / 2, 0, mSide);
+        box(g, w - 2.0, h - 2.0, 0.5, 0, h / 2, -d / 2 + 0.25, mSide);
+        var tiers = 4;
+        var bookCols = ['#ef4444', '#3b82f6', '#eab308', '#22c55e', '#f97316', '#8b5cf6', '#ec4899', '#14b8a6'];
+        for (var t = 0; t < tiers; t++) {
+          var ty = 4.5 + t * ((h - 7.5) / (tiers - 1));
+          box(g, w - 2.0, 4.2, 0.6, 0, ty, d * 0.22 - t * 0.35, mSling);
+          cyl(g, 0.55, 0.55, w - 2.0, 8, 0, ty + 2.1, d * 0.22 - t * 0.35, makeMat(c.wood, 'wood'), 0, 0, Math.PI / 2);
+          for (var b = 0; b < 4; b++) {
+            var bx = -w * 0.34 + b * (w * 0.225);
+            box(g, w * 0.19, 6.2, 0.45, bx, ty + 1.8, d * 0.12 - t * 0.35, makeMat(bookCols[(t * 4 + b) % bookCols.length], 'matte'), -0.18);
+          }
+        }
+        return g;
+      }
+    },
+    {
+      id: 'lego-table', name: 'Train / LEGO Play Table', cat: 'kids', w: 48, d: 32, h: 18,
+      colors: { primary: '#d2ad7c', accent: '#4ade80', wood: '#b88d59' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mW = makeMat(c.primary, 'wood');
+        var mMat = makeMat(c.accent, 'matte');
+        var mWater = makeMat('#60a5fa', 'matte');
+        box(g, w, 1.5, d, 0, h - 2.4, 0, mW);
+        // Play surface (grass + blue pond)
+        box(g, w - 3.0, 0.35, d - 3.0, 0, h - 1.55, 0, mMat);
+        box(g, w * 0.32, 0.4, d * 0.36, -w * 0.18, h - 1.52, -d * 0.08, mWater);
+        // Lipped rim
+        box(g, w, 2.2, 1.2, 0, h - 1.1, d / 2 - 0.6, mW);
+        box(g, w, 2.2, 1.2, 0, h - 1.1, -d / 2 + 0.6, mW);
+        box(g, 1.2, 2.2, d - 2.4, -w / 2 + 0.6, h - 1.1, 0, mW);
+        box(g, 1.2, 2.2, d - 2.4, w / 2 - 0.6, h - 1.1, 0, mW);
+        // Drawer front
+        box(g, w * 0.56, 4.2, d - 3.0, 0, h - 5.2, 0.5, makeMat('#e2e8f0', 'matte'));
+        // Legs
+        var lx = w / 2 - 2.2, lz = d / 2 - 2.2;
+        box(g, 2.0, h - 2.4, 2.0, -lx, (h - 2.4) / 2, -lz, mW);
+        box(g, 2.0, h - 2.4, 2.0, lx, (h - 2.4) / 2, -lz, mW);
+        box(g, 2.0, h - 2.4, 2.0, -lx, (h - 2.4) / 2, lz, mW);
+        box(g, 2.0, h - 2.4, 2.0, lx, (h - 2.4) / 2, lz, mW);
+        return g;
+      }
+    },
+    {
+      id: 'dollhouse', name: 'Wooden Dollhouse', cat: 'kids', w: 26, d: 14, h: 34,
+      colors: { primary: '#fdf2f8', accent: '#f472b6', wood: '#d6b48c' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mBody = makeMat(c.primary, 'matte');
+        var mRoof = makeMat(c.accent, 'matte');
+        var mWood = makeMat(c.wood, 'wood');
+        var wallH = h * 0.72;
+        box(g, w, 0.9, d, 0, 0.45, 0, mWood);
+        box(g, 0.9, wallH, d, -w / 2 + 0.45, wallH / 2, 0, mBody);
+        box(g, 0.9, wallH, d, w / 2 - 0.45, wallH / 2, 0, mBody);
+        box(g, w, wallH, 0.6, 0, wallH / 2, -d / 2 + 0.3, mBody);
+        // Floors
+        box(g, w - 1.4, 0.7, d - 0.6, 0, wallH * 0.36, 0, mWood);
+        box(g, w - 1.4, 0.7, d - 0.6, 0, wallH * 0.70, 0, mWood);
+        box(g, w - 1.4, 0.7, d - 0.6, 0, wallH, 0, mWood);
+        box(g, 0.6, wallH * 0.70, d - 1.0, 0, wallH * 0.35, 0, mBody);
+        // Pitched roof
+        box(g, w * 0.58, 1.0, d + 1.4, -w * 0.23, wallH + h * 0.14, 0.3, mRoof, 0, 0, 0.58);
+        box(g, w * 0.58, 1.0, d + 1.4, w * 0.23, wallH + h * 0.14, 0.3, mRoof, 0, 0, -0.58);
+        // Mini furniture accents
+        box(g, 5.5, 3.0, 6.5, -w * 0.25, wallH * 0.36 + 1.8, -1.0, makeMat('#93c5fd', 'fabric'));
+        box(g, 6.0, 3.2, 4.0, w * 0.22, 2.5, -1.5, makeMat('#fca5a5', 'fabric'));
+        return g;
+      }
+    },
+    {
+      id: 'toy-chest', name: 'Toy Chest / Bench', cat: 'kids', w: 34, d: 16, h: 20,
+      colors: { primary: '#f8fafc', accent: '#94a3b8', wood: '#c8a274' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mBody = makeMat(c.primary, 'matte');
+        var mCush = makeMat(c.accent, 'fabric');
+        box(g, w, h - 3.0, d, 0, (h - 3.0) / 2, 0, mBody);
+        box(g, w + 0.8, 1.0, d + 0.8, 0, h - 2.6, 0.2, makeMat(c.wood, 'wood'));
+        box(g, w - 0.6, 2.2, d - 0.6, 0, h - 1.1, 0, mCush);
+        // Front panels
+        box(g, w * 0.40, h * 0.46, 0.4, -w * 0.24, h * 0.42, d / 2 + 0.12, makeMat('#e2e8f0', 'matte'));
+        box(g, w * 0.40, h * 0.46, 0.4, w * 0.24, h * 0.42, d / 2 + 0.12, makeMat('#e2e8f0', 'matte'));
+        return g;
+      }
+    },
+
+    // ===== CABINETS, BUILT-INS & STORAGE =====
+    {
+      id: 'base-cab-24', name: 'Base Cabinet (24")', cat: 'storage', w: 24, d: 24, h: 36,
+      colors: { primary: '#f1f5f9', accent: '#e2e8f0', wood: '#b89468' },
+      build: function(w, d, h, c) { return buildShakerCabinet(w, d, h, c); }
+    },
+    {
+      id: 'base-cab-30', name: 'Base Cabinet (30")', cat: 'storage', w: 30, d: 24, h: 36,
+      colors: { primary: '#f1f5f9', accent: '#e2e8f0', wood: '#b89468' },
+      build: function(w, d, h, c) { return buildShakerCabinet(w, d, h, c); }
+    },
+    {
+      id: 'base-cab-36', name: 'Base Cabinet (36")', cat: 'storage', w: 36, d: 24, h: 36,
+      colors: { primary: '#f1f5f9', accent: '#e2e8f0', wood: '#b89468' },
+      build: function(w, d, h, c) { return buildShakerCabinet(w, d, h, c); }
+    },
+    {
+      id: 'tall-pantry', name: 'Tall Pantry / Locker', cat: 'storage', w: 30, d: 22, h: 78,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#a67c52' },
+      build: function(w, d, h, c) { return buildShakerCabinet(w, d, h, c, { isTall: true }); }
+    },
+    {
+      id: 'hall-tree', name: 'Mudroom Hall Tree', cat: 'storage', w: 40, d: 18, h: 72,
+      colors: { primary: '#f1f5f9', accent: '#64748b', wood: '#b89468' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mBody = makeMat(c.primary, 'matte');
+        var mWood = makeMat(c.wood, 'wood');
+        var mCush = makeMat(c.accent, 'fabric');
+        var mBrass = makeMat('#b89b5e', 'metal');
+        // Bench base with cubbies
+        box(g, w, 17, d, 0, 8.5, 0, mBody);
+        box(g, w - 0.8, 1.5, d + 0.6, 0, 17.75, 0.2, mWood);
+        box(g, w - 2.0, 2.0, d - 1.5, 0, 19.5, 0.2, mCush);
+        // Back beadboard panel
+        box(g, w, h - 18, 1.2, 0, 18 + (h - 18) / 2, -d / 2 + 0.6, mBody);
+        // Top shelf + crown + side cheeks
+        box(g, w, 1.6, 11, 0, h - 10, -d / 2 + 5.5, mBody);
+        box(g, w + 1.2, 2.0, 11.8, 0, h - 1.0, -d / 2 + 5.9, mBody);
+        box(g, 1.2, 10, 11, -w / 2 + 0.6, h - 6, -d / 2 + 5.5, mBody);
+        box(g, 1.2, 10, 11, w / 2 - 0.6, h - 6, -d / 2 + 5.5, mBody);
+        // Coat hooks
+        for (var i = 0; i < 4; i++) {
+          var hx = -w * 0.34 + i * (w * 0.227);
+          cyl(g, 0.45, 0.35, 2.2, 8, hx, h * 0.66, -d / 2 + 1.9, mBrass, Math.PI / 2);
+        }
+        return g;
+      }
+    },
+    {
+      id: 'cube-6', name: '6-Cube Organizer', cat: 'storage', w: 36, d: 13, h: 24,
+      colors: { primary: '#f8fafc', accent: '#64748b', wood: '#c8a274' },
+      build: function(w, d, h, c) { return buildCubby(w, d, h, c, 3, 2, [c.accent, '#cbd5e1', '#94a3b8']); }
+    },
+    {
+      id: 'cube-9', name: '9-Cube Organizer', cat: 'storage', w: 36, d: 13, h: 36,
+      colors: { primary: '#f8fafc', accent: '#64748b', wood: '#c8a274' },
+      build: function(w, d, h, c) { return buildCubby(w, d, h, c, 3, 3, [c.accent, '#cbd5e1', '#94a3b8']); }
+    },
+    {
+      id: 'credenza', name: 'Low Credenza / Sideboard', cat: 'storage', w: 58, d: 17, h: 30,
+      colors: { primary: '#b98d5c', accent: '#e2e8f0', wood: '#8f673c' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mWood = makeMat(c.primary, 'wood');
+        var mLeg = makeMat(c.wood, 'wood');
+        var mBrass = makeMat('#c5a35a', 'metal');
+        var legH = 6.0;
+        var lx = w / 2 - 3.5, lz = d / 2 - 2.5;
+        cyl(g, 1.0, 0.65, legH, 8, -lx, legH / 2, -lz, mLeg);
+        cyl(g, 1.0, 0.65, legH, 8, lx, legH / 2, -lz, mLeg);
+        cyl(g, 1.0, 0.65, legH, 8, -lx, legH / 2, lz, mLeg);
+        cyl(g, 1.0, 0.65, legH, 8, lx, legH / 2, lz, mLeg);
+        box(g, w, h - legH, d, 0, legH + (h - legH) / 2, 0, mWood);
+        addShakerDoors(g, w - 1.0, h - legH - 2.0, d / 2 + 0.15, legH + 1.0, 3, mWood, mBrass);
+        return g;
+      }
+    },
+    {
+      id: 'floating-shelf', name: 'Floating Wall Shelf', cat: 'storage', w: 36, d: 10, h: 8,
+      mount: 'wall', defaultY: 56,
+      colors: { primary: '#b98d5c', accent: '#334155', wood: '#8f673c' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        box(g, w, 2.2, d, 0, 1.1, 0, makeMat(c.primary, 'wood'));
+        addBookRow(g, -w / 2 + 2.5, -w * 0.05, 2.2, -d / 2 + 1.0, d - 1.0, 5.2, 6.2);
+        cyl(g, 2.2, 1.7, 3.6, 12, w * 0.25, 4.0, 0, makeMat('#f1f5f9', 'matte'));
+        sph(g, 2.4, w * 0.25, 6.5, 0, makeMat('#3f7d4c', 'matte'), 1.1, 0.85, 1.1);
+        return g;
+      }
+    },
+    {
+      id: 'upper-cabinet', name: 'Upper Wall Cabinet', cat: 'storage', w: 30, d: 13, h: 30,
+      mount: 'wall', defaultY: 54,
+      colors: { primary: '#f1f5f9', accent: '#e2e8f0', wood: '#b89468' },
+      build: function(w, d, h, c) { return buildShakerCabinet(w, d, h, c, { isUpper: true }); }
+    },
+    {
+      id: 'bookcase-tall', name: 'Tall Bookcase', cat: 'storage', w: 32, d: 12, h: 72,
+      colors: { primary: '#b89060', accent: '#cbd5e1', wood: '#8c663c' },
+      build: function(w, d, h, c) { return buildBookcase(w, d, h, c, 5); }
+    },
+    {
+      id: 'bookcase-low', name: 'Low Bookcase', cat: 'storage', w: 36, d: 12, h: 30,
+      colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#b89468' },
+      build: function(w, d, h, c) { return buildBookcase(w, d, h, c, 2); }
+    },
+
+    // ===== SEATING & TABLES =====
+    {
+      id: 'sofa-3seat', name: '3-Seat Sofa', cat: 'seating', w: 80, d: 35, h: 33,
+      colors: { primary: '#e2ddd3', accent: '#607d8b', wood: '#8c6239' },
+      build: function(w, d, h, c) { return buildSofa(w, d, h, c, 3, false); }
+    },
+    {
+      id: 'loveseat', name: 'Loveseat (60")', cat: 'seating', w: 60, d: 34, h: 33,
+      colors: { primary: '#d5dce3', accent: '#475569', wood: '#8c6239' },
+      build: function(w, d, h, c) { return buildSofa(w, d, h, c, 2, false); }
+    },
+    {
+      id: 'sectional-l', name: 'Compact L-Sectional', cat: 'seating', w: 84, d: 62, h: 33,
+      colors: { primary: '#d8d4cc', accent: '#6b8e78', wood: '#7a5430' },
+      build: function(w, d, h, c) { return buildSofa(w, d, h, c, 3, true); }
+    },
+    {
+      id: 'armchair', name: 'Accent Armchair', cat: 'seating', w: 32, d: 33, h: 33,
+      colors: { primary: '#8c9ea8', accent: '#f4efe4', wood: '#8c6239' },
+      build: function(w, d, h, c) { return buildSofa(w, d, h, c, 1, false); }
+    },
+    {
+      id: 'swivel-glider', name: 'Swivel Glider / Rocker', cat: 'seating', w: 32, d: 34, h: 37,
+      colors: { primary: '#ebe6dc', accent: '#64748b', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mFab = makeMat(c.primary, 'fabric');
+        var mAcc = makeMat(c.accent, 'fabric');
+        cyl(g, w * 0.34, w * 0.36, 3.0, 20, 0, 1.5, 0, makeMat(c.wood, 'wood'));
+        cyl(g, w * 0.45, w * 0.42, 13.5, 22, 0, 9.7, 0, mFab);
+        // Curved back + winged sides
+        var back = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.46, w * 0.44, h - 10, 22, 1, true, Math.PI * 0.58, Math.PI * 0.84), makeMat(c.primary, 'fabric'));
+        back.material.side = THREE.DoubleSide;
+        back.position.set(0, 10 + (h - 10) / 2, 0);
+        g.add(back);
+        box(g, w - 7, h - 14, 6.2, 0, 14 + (h - 14) / 2, -d / 2 + 5.0, mFab, -0.14);
+        box(g, 5.2, 14, d * 0.72, -w / 2 + 3.0, 17, 0.5, mFab);
+        box(g, 5.2, 14, d * 0.72, w / 2 - 3.0, 17, 0.5, mFab);
+        box(g, 13, 8.5, 3.5, 0, 20.5, -d / 2 + 9.0, mAcc, -0.2);
+        return g;
+      }
+    },
+    {
+      id: 'storage-ottoman', name: 'Storage Ottoman', cat: 'seating', w: 30, d: 20, h: 17,
+      colors: { primary: '#9ca3af', accent: '#cbd5e1', wood: '#7c5330' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mFab = makeMat(c.primary, 'fabric');
+        var mLeg = makeMat(c.wood, 'wood');
+        var lx = w / 2 - 2.2, lz = d / 2 - 2.2;
+        box(g, 2, 2.5, 2, -lx, 1.25, -lz, mLeg);
+        box(g, 2, 2.5, 2, lx, 1.25, -lz, mLeg);
+        box(g, 2, 2.5, 2, -lx, 1.25, lz, mLeg);
+        box(g, 2, 2.5, 2, lx, 1.25, lz, mLeg);
+        box(g, w, h - 5.5, d, 0, 2.5 + (h - 5.5) / 2, 0, mFab);
+        box(g, w + 0.6, 3.2, d + 0.6, 0, h - 1.6, 0, makeMat(c.accent, 'fabric'));
+        return g;
+      }
+    },
+    {
+      id: 'pouf', name: 'Pouf / Beanbag', cat: 'seating', w: 22, d: 22, h: 15,
+      colors: { primary: '#c8b8a6', accent: '#9a7b5b', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        sph(g, 1.0, 0, h / 2, 0, makeMat(c.primary, 'fabric'), w / 2, h / 2, d / 2);
+        return g;
+      }
+    },
+    {
+      id: 'coffee-rect', name: 'Coffee Table (Rect)', cat: 'seating', w: 46, d: 24, h: 17,
+      colors: { primary: '#b58a57', accent: '#334155', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mTop = makeMat(c.primary, 'wood');
+        var mLeg = makeMat(c.accent, 'metal');
+        box(g, w, 1.6, d, 0, h - 0.8, 0, mTop);
+        box(g, w - 4, 1.0, d - 4, 0, 4.5, 0, mTop);
+        var lx = w / 2 - 2.5, lz = d / 2 - 2.5;
+        box(g, 1.6, h - 1.6, 1.6, -lx, (h - 1.6) / 2, -lz, mLeg);
+        box(g, 1.6, h - 1.6, 1.6, lx, (h - 1.6) / 2, -lz, mLeg);
+        box(g, 1.6, h - 1.6, 1.6, -lx, (h - 1.6) / 2, lz, mLeg);
+        box(g, 1.6, h - 1.6, 1.6, lx, (h - 1.6) / 2, lz, mLeg);
+        return g;
+      }
+    },
+    {
+      id: 'coffee-round', name: 'Coffee Table (Round)', cat: 'seating', w: 34, d: 34, h: 17,
+      colors: { primary: '#c49a6c', accent: '#334155', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var r = Math.min(w, d) / 2;
+        cyl(g, r, r, 1.5, 28, 0, h - 0.75, 0, makeMat(c.primary, 'wood'));
+        var mLeg = makeMat(c.accent, 'metal');
+        for (var i = 0; i < 4; i++) {
+          var a = Math.PI / 4 + i * Math.PI / 2;
+          cyl(g, 0.75, 0.65, h - 1.5, 8, Math.cos(a) * r * 0.62, (h - 1.5) / 2, Math.sin(a) * r * 0.62, mLeg);
+        }
+        return g;
+      }
+    },
+    {
+      id: 'side-table', name: 'End / Side Table', cat: 'seating', w: 20, d: 20, h: 23,
+      colors: { primary: '#c49a6c', accent: '#f1f5f9', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        cyl(g, w / 2, w / 2, 1.3, 24, 0, h - 0.65, 0, makeMat(c.primary, 'wood'));
+        var mLeg = makeMat(c.wood, 'wood');
+        for (var i = 0; i < 3; i++) {
+          var a = (i / 3) * Math.PI * 2;
+          cyl(g, 0.75, 0.5, h - 1.3, 8, Math.cos(a) * w * 0.32, (h - 1.3) / 2, Math.sin(a) * d * 0.32, mLeg, -Math.sin(a) * 0.14, 0, Math.cos(a) * 0.14);
+        }
+        return g;
+      }
+    },
+    {
+      id: 'console-table', name: 'Console Table', cat: 'seating', w: 46, d: 14, h: 30,
+      colors: { primary: '#b58a57', accent: '#334155', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mTop = makeMat(c.primary, 'wood');
+        var mLeg = makeMat(c.accent, 'metal');
+        box(g, w, 1.5, d, 0, h - 0.75, 0, mTop);
+        box(g, w - 3, 1.0, d - 3, 0, 7.0, 0, mTop);
+        var lx = w / 2 - 1.8, lz = d / 2 - 1.8;
+        box(g, 1.2, h - 1.5, 1.2, -lx, (h - 1.5) / 2, -lz, mLeg);
+        box(g, 1.2, h - 1.5, 1.2, lx, (h - 1.5) / 2, -lz, mLeg);
+        box(g, 1.2, h - 1.5, 1.2, -lx, (h - 1.5) / 2, lz, mLeg);
+        box(g, 1.2, h - 1.5, 1.2, lx, (h - 1.5) / 2, lz, mLeg);
+        return g;
+      }
+    },
+    {
+      id: 'bistro-set', name: 'Bistro / Dining Set (4)', cat: 'seating', w: 54, d: 54, h: 30,
+      colors: { primary: '#c49a6c', accent: '#f8fafc', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var r = Math.min(w, d) * 0.34;
+        cyl(g, r, r, 1.5, 28, 0, h - 0.75, 0, makeMat(c.primary, 'wood'));
+        cyl(g, 2.2, 2.8, h - 2.5, 14, 0, (h - 2.5) / 2 + 1.0, 0, makeMat(c.wood, 'wood'));
+        cyl(g, r * 0.55, r * 0.58, 1.4, 18, 0, 0.7, 0, makeMat(c.wood, 'wood'));
+        var mWood = makeMat(c.wood, 'wood');
+        var mSeat = makeMat(c.accent, 'fabric');
+        var dist = r + 5.0;
+        addChair(g, 0, -dist, 0, 15, 15, 17, 32, mWood, mSeat);
+        addChair(g, 0, dist, Math.PI, 15, 15, 17, 32, mWood, mSeat);
+        addChair(g, -dist, 0, Math.PI / 2, 15, 15, 17, 32, mWood, mSeat);
+        addChair(g, dist, 0, -Math.PI / 2, 15, 15, 17, 32, mWood, mSeat);
+        return g;
+      }
+    },
+    {
+      id: 'writing-desk', name: 'Compact Desk + Chair', cat: 'seating', w: 44, d: 28, h: 30,
+      colors: { primary: '#c8a06e', accent: '#475569', wood: '#9e7448' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mWood = makeMat(c.primary, 'wood');
+        var mLeg = makeMat(c.wood, 'wood');
+        var td = d * 0.78;
+        var tz = -d / 2 + td / 2;
+        box(g, w, 1.3, td, 0, h - 0.65, tz, mWood);
+        box(g, w - 2.0, 4.2, td - 2.0, 0, h - 3.4, tz, makeMat('#f8fafc', 'matte'));
+        var lx = w / 2 - 2.0, lz = td / 2 - 2.0;
+        box(g, 1.6, h - 1.3, 1.6, -lx, (h - 1.3) / 2, tz - lz, mLeg);
+        box(g, 1.6, h - 1.3, 1.6, lx, (h - 1.3) / 2, tz - lz, mLeg);
+        box(g, 1.6, h - 1.3, 1.6, -lx, (h - 1.3) / 2, tz + lz, mLeg);
+        box(g, 1.6, h - 1.3, 1.6, lx, (h - 1.3) / 2, tz + lz, mLeg);
+        addChair(g, 0, d / 2 - 6.5, Math.PI, 16, 15, 17.5, 32, mLeg, makeMat(c.accent, 'fabric'));
+        return g;
+      }
+    },
+
+    // ===== RUGS, DECOR & SUNROOM ESSENTIALS =====
+    {
+      id: 'rug-5x7', name: "Area Rug 5'×7'", cat: 'decor', w: 84, d: 60, h: 0.35, isRug: true,
+      colors: { primary: '#ebe3d5', accent: '#64748b', wood: '#8c6239', pattern: 'geometric' },
+      build: function(w, d, h, c) { return buildRug(w, d, h, c, false); }
+    },
+    {
+      id: 'rug-6x9', name: "Area Rug 6'×9'", cat: 'decor', w: 108, d: 72, h: 0.35, isRug: true,
+      colors: { primary: '#ebe3d5', accent: '#5b7083', wood: '#8c6239', pattern: 'border' },
+      build: function(w, d, h, c) { return buildRug(w, d, h, c, false); }
+    },
+    {
+      id: 'rug-8x10', name: "Area Rug 8'×10'", cat: 'decor', w: 120, d: 96, h: 0.35, isRug: true,
+      colors: { primary: '#e6ded0', accent: '#6d7f74', wood: '#8c6239', pattern: 'striped' },
+      build: function(w, d, h, c) { return buildRug(w, d, h, c, false); }
+    },
+    {
+      id: 'rug-round-6', name: "Round Rug 6'", cat: 'decor', w: 72, d: 72, h: 0.35, isRug: true, isRound: true,
+      colors: { primary: '#d8c3a5', accent: '#8c6d4a', wood: '#8c6239', pattern: 'jute' },
+      build: function(w, d, h, c) { return buildRug(w, d, h, c, true); }
+    },
+    {
+      id: 'plant-fiddle', name: 'Fiddle Leaf Fig', cat: 'decor', w: 20, d: 20, h: 58,
+      colors: { primary: '#3d7c47', accent: '#e7e2d7', wood: '#6d4c32' },
+      build: function(w, d, h, c) { return buildPlant(w, d, h, c, 'fiddle'); }
+    },
+    {
+      id: 'plant-monstera', name: 'Monstera Plant', cat: 'decor', w: 22, d: 22, h: 38,
+      colors: { primary: '#2d7a47', accent: '#d6a47c', wood: '#6d4c32' },
+      build: function(w, d, h, c) { return buildPlant(w, d, h, c, 'monstera'); }
+    },
+    {
+      id: 'plant-snake', name: 'Snake Plant', cat: 'decor', w: 13, d: 13, h: 30,
+      colors: { primary: '#3a7a4f', accent: '#f1f5f9', wood: '#6d4c32' },
+      build: function(w, d, h, c) { return buildPlant(w, d, h, c, 'snake'); }
+    },
+    {
+      id: 'plant-hanging', name: 'Hanging Basket Plant', cat: 'decor', w: 16, d: 16, h: 28,
+      mount: 'ceiling',
+      colors: { primary: '#3f8a4e', accent: '#d6cfc2', wood: '#a3805c' },
+      build: function(w, d, h, c) { return buildPlant(w, d, h, c, 'hanging'); }
+    },
+    {
+      id: 'floor-lamp', name: 'Floor Lamp', cat: 'decor', w: 16, d: 16, h: 62,
+      colors: { primary: '#f6eedc', accent: '#c5a35a', wood: '#334155' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mMet = makeMat(c.accent, 'metal');
+        cyl(g, w * 0.36, w * 0.40, 1.4, 20, 0, 0.7, 0, mMet);
+        cyl(g, 0.55, 0.65, h - 13, 10, 0, (h - 13) / 2 + 1.4, 0, mMet);
+        var shade = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.48, 12.5, 20, 1, true), makeMat(c.primary, 'emissive'));
+        shade.material.side = THREE.DoubleSide;
+        shade.position.y = h - 6.25;
+        g.add(shade);
+        return g;
+      }
+    },
+    {
+      id: 'woven-basket', name: 'Woven Toy Basket', cat: 'decor', w: 16, d: 16, h: 15,
+      colors: { primary: '#d2b48c', accent: '#8c6a43', wood: '#8c6a43' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var r = Math.min(w, d) / 2;
+        cyl(g, r, r * 0.80, h, 18, 0, h / 2, 0, makeMat(c.primary, 'wood'));
+        cyl(g, r * 0.88, r * 0.88, 0.6, 16, 0, h - 1.2, 0, makeMat('#5a4228', 'matte'));
+        // Rolled rim
+        var rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.96, 0.75, 8, 22), makeMat(c.accent, 'fabric'));
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = h - 0.5;
+        g.add(rim);
+        return g;
+      }
+    },
+    {
+      id: 'wall-art', name: 'Wall Art Frame', cat: 'decor', w: 28, d: 1.5, h: 22,
+      mount: 'wall', defaultY: 54,
+      colors: { primary: '#b58d5c', accent: '#60a5fa', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        box(g, w, h, d, 0, h / 2, 0, makeMat(c.primary, 'wood'));
+        box(g, w - 2.4, h - 2.4, 0.4, 0, h / 2, d / 2 - 0.1, makeMat('#f8fafc', 'matte'));
+        box(g, w - 6.0, h - 6.0, 0.45, 0, h / 2, d / 2 - 0.02, makeMat(c.accent, 'matte'));
+        sph(g, Math.min(w, h) * 0.16, -w * 0.08, h * 0.58, d / 2 + 0.1, makeMat('#fde68a', 'matte'), 1, 1, 0.15);
+        return g;
+      }
+    },
+    {
+      id: 'pet-bed', name: 'Cozy Pet Bed', cat: 'decor', w: 32, d: 24, h: 8,
+      colors: { primary: '#8b9ba8', accent: '#ebe6dc', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        box(g, w, h * 0.45, d, 0, h * 0.225, 0, makeMat(c.accent, 'fabric'));
+        var mRim = makeMat(c.primary, 'fabric');
+        box(g, w, h, 3.8, 0, h / 2, -d / 2 + 1.9, mRim);
+        box(g, 3.8, h, d - 3.8, -w / 2 + 1.9, h / 2, 1.9, mRim);
+        box(g, 3.8, h, d - 3.8, w / 2 - 1.9, h / 2, 1.9, mRim);
+        return g;
+      }
+    },
+    {
+      id: 'ceiling-fan', name: 'Ceiling Fan / Light', cat: 'decor', w: 48, d: 48, h: 15,
+      mount: 'ceiling',
+      colors: { primary: '#c8a06c', accent: '#334155', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mMet = makeMat(c.accent, 'metal');
+        var mBlade = makeMat(c.primary, 'wood');
+        cyl(g, 3.2, 3.2, 1.5, 16, 0, h - 0.75, 0, mMet);
+        cyl(g, 0.75, 0.75, h - 7, 10, 0, (h - 7) / 2 + 5.5, 0, mMet);
+        cyl(g, 5.2, 5.2, 3.5, 18, 0, 5.0, 0, mMet);
+        sph(g, 3.8, 0, 2.6, 0, makeMat('#fff7dc', 'emissive'), 1, 0.58, 1);
+        for (var i = 0; i < 5; i++) {
+          var ang = (i / 5) * Math.PI * 2;
+          var blade = new THREE.Group();
+          box(blade, w * 0.43, 0.45, 5.2, w * 0.25, 0, 0, mBlade);
+          blade.position.y = 5.0;
+          blade.rotation.y = ang;
+          g.add(blade);
+        }
+        return g;
+      }
+    }
+  ];
+
+  var itemMap = {};
+  ITEMS.forEach(function(it) { itemMap[it.id] = it; });
+
+  // ---- Safe Procedural Blueprint Builder (for AI-synthesized & photo-imported items) ----
+  function buildBlueprint(blueprint, w, d, h, colors) {
+    var g = new THREE.Group();
+    var parts = (blueprint && Array.isArray(blueprint.parts)) ? blueprint.parts : [];
+    var photoUrl = (blueprint && blueprint.photoDataUrl) || null;
+    var photoTex = null;
+    if (photoUrl) {
+      var img = new Image();
+      photoTex = new THREE.Texture(img);
+      img.onload = function() { photoTex.needsUpdate = true; };
+      img.src = photoUrl;
+    }
+
+    if (parts.length === 0) {
+      // Fallback: sleek scaled body with optional photo-mapped front face
+      var mBody = makeMat((colors && colors.primary) || '#cbd5e1', 'wood');
+      box(g, w, h, d, 0, h / 2, 0, mBody);
+      if (photoTex) {
+        var mPhoto = new THREE.MeshBasicMaterial({ map: photoTex, side: THREE.DoubleSide });
+        mPhoto.userData = { disposeMap: true };
+        var pf = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.94, h * 0.94), mPhoto);
+        pf.position.set(0, h / 2, d / 2 + 0.12);
+        g.add(pf);
+        var pb = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.94, h * 0.94), mPhoto);
+        pb.rotation.y = Math.PI;
+        pb.position.set(0, h / 2, -d / 2 - 0.12);
+        g.add(pb);
+      }
+      return g;
+    }
+
+    // Build parts safely, then normalize bounding box to match target w x d x h
+    var inner = new THREE.Group();
+    parts.slice(0, 64).forEach(function(p) {
+      var col = p.color || (colors && colors.primary) || '#d6cfc2';
+      var mat = makeMat(col, p.material || 'matte');
+      var mesh = null;
+      var pw = Math.max(0.2, Number(p.w) || 4);
+      var ph = Math.max(0.2, Number(p.h) || 4);
+      var pd = Math.max(0.2, Number(p.d) || 4);
+      var pr = Math.max(0.15, Number(p.r) || pw / 2);
+
+      if (p.shape === 'cylinder') {
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(pr, Number(p.rBot) || pr, ph, 16), mat);
+      } else if (p.shape === 'sphere') {
+        mesh = new THREE.Mesh(new THREE.SphereGeometry(pr, 14, 12), mat);
+        mesh.scale.set(pw / (pr * 2), ph / (pr * 2), pd / (pr * 2));
+      } else if (p.shape === 'cone') {
+        mesh = new THREE.Mesh(new THREE.ConeGeometry(pr, ph, 14), mat);
+      } else if (p.shape === 'plane') {
+        var pm = mat;
+        if (p.photoFace && photoTex) {
+          pm = new THREE.MeshBasicMaterial({ map: photoTex, side: THREE.DoubleSide });
+          pm.userData = { disposeMap: true };
+        }
+        mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), pm);
+      } else {
+        mesh = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), mat);
+      }
+      mesh.position.set(Number(p.x) || 0, Number(p.y) || ph / 2, Number(p.z) || 0);
+      if (p.rx) mesh.rotation.x = Number(p.rx) * Math.PI / 180;
+      if (p.ry) mesh.rotation.y = Number(p.ry) * Math.PI / 180;
+      if (p.rz) mesh.rotation.z = Number(p.rz) * Math.PI / 180;
+      inner.add(mesh);
+    });
+
+    // Normalize inner group to exact w × h × d resting at y = 0
+    inner.updateMatrixWorld(true);
+    var bb = new THREE.Box3().setFromObject(inner);
+    var sz = new THREE.Vector3();
+    var ctr = new THREE.Vector3();
+    bb.getSize(sz);
+    bb.getCenter(ctr);
+    if (sz.x > 0.01 && sz.y > 0.01 && sz.z > 0.01) {
+      var sx = w / sz.x, sy = h / sz.y, szScale = d / sz.z;
+      inner.scale.set(sx, sy, szScale);
+      inner.position.set(-ctr.x * sx, -bb.min.y * sy, -ctr.z * szScale);
+    }
+    g.add(inner);
+
+    if (photoTex && !parts.some(function(p) { return p.photoFace; })) {
+      var mPh = new THREE.MeshBasicMaterial({ map: photoTex, side: THREE.DoubleSide });
+      mPh.userData = { disposeMap: true };
+      var overlay = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.88, h * 0.88), mPh);
+      overlay.position.set(0, h / 2, d / 2 + 0.18);
+      g.add(overlay);
+    }
+    return g;
+  }
+
+  // ---- Custom Items Storage ("My Custom Items") ----
+  function loadCustomItems() {
+    try {
+      var raw = localStorage.getItem(CUSTOM_STORAGE_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveCustomItems(list) {
+    try {
+      localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(list));
+      return true;
+    } catch (e) {
+      if (TV.showToast) TV.showToast('Storage full — could not save custom item.');
+      return false;
+    }
+  }
+
+  function addCustomItem(def) {
+    var list = loadCustomItems();
+    var item = {
+      id: def.id || ('custom-' + Date.now() + '-' + Math.floor(Math.random() * 1000)),
+      name: def.name || 'Custom Item',
+      cat: 'custom',
+      isCustom: true,
+      w: Math.max(2, Number(def.w) || 24),
+      d: Math.max(1, Number(def.d) || 18),
+      h: Math.max(1, Number(def.h) || 30),
+      mount: def.mount || 'floor',
+      defaultY: Number(def.defaultY) || 54,
+      isRug: !!def.isRug,
+      colors: Object.assign({ primary: '#cbd5e1', accent: '#64748b', wood: '#9e7448' }, def.colors || {}),
+      blueprint: def.blueprint || null,
+      sourceUrl: def.sourceUrl || ''
+    };
+    list.unshift(item);
+    saveCustomItems(list);
+    return item;
+  }
+
+  function removeCustomItem(id) {
+    var list = loadCustomItems().filter(function(it) { return it.id !== id; });
+    saveCustomItems(list);
+  }
+
+  function getDef(id) {
+    if (itemMap[id]) return itemMap[id];
+    var custom = loadCustomItems();
+    for (var i = 0; i < custom.length; i++) {
+      if (custom[i].id === id) return custom[i];
+    }
+    return null;
+  }
+
+  function getAllItems() {
+    return ITEMS.concat(loadCustomItems());
+  }
+
+  function buildMesh(def, w, d, h, colors) {
+    if (!def) return new THREE.Group();
+    var c = Object.assign({}, def.colors || {}, colors || {});
+    if (def.isCustom || def.blueprint || typeof def.build !== 'function') {
+      return buildBlueprint(def.blueprint || null, w, d, h, c);
+    }
+    return def.build(w, d, h, c);
+  }
+
+  function getCatalogSummary() {
+    return ITEMS.map(function(it) {
+      return {
+        id: it.id,
+        name: it.name,
+        cat: it.cat,
+        w: it.w, d: it.d, h: it.h,
+        mount: it.mount || 'floor',
+        isRug: !!it.isRug
+      };
+    });
+  }
+
+  TV.Catalog = {
+    CATEGORIES: [
+      { id: 'all', label: 'All' },
+      { id: 'kids', label: 'Kids & Play' },
+      { id: 'storage', label: 'Cabinets' },
+      { id: 'seating', label: 'Seating' },
+      { id: 'decor', label: 'Decor' },
+      { id: 'custom', label: 'Custom' }
+    ],
+    ITEMS: ITEMS,
+    getDef: getDef,
+    getAllItems: getAllItems,
+    buildMesh: buildMesh,
+    buildBlueprint: buildBlueprint,
+    disposeGroup: disposeGroup,
+    loadCustomItems: loadCustomItems,
+    addCustomItem: addCustomItem,
+    removeCustomItem: removeCustomItem,
+    getCatalogSummary: getCatalogSummary
+  };
+})();

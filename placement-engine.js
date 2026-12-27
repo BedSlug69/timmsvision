@@ -1,0 +1,1195 @@
+(function() {
+  'use strict';
+
+  var TV = window.TimmsVision;
+  if (!TV || !TV.Catalog) return;
+  var THREE = TV.THREE;
+  var Catalog = TV.Catalog;
+  var room = TV.room;
+
+  var LAYOUTS_KEY = 'timms_vision_layouts_v1';
+  var PREFS_KEY = 'timms_vision_planner_prefs_v1';
+
+  // ---- State ----
+  var items = [];            // Array of placed item records
+  var meshMap = {};          // id -> { wrapper: Group, inner: Group }
+  var selectedId = null;
+  var selectionHelper = null;
+  var undoStack = [];
+  var redoStack = [];
+  var nextUid = 1;
+
+  var activeCat = 'all';
+  var searchTerm = '';
+  var aspectLocked = true;
+
+  var prefs = {
+    snapWall: true,
+    snapGrid: false,
+    angleSnap: 15,         // 0, 15, 45
+    showDoorSwings: true,
+    showSillWarnings: true,
+    frenchSwing: 'inswing',    // 'inswing' (default into house) | 'outswing-left' | 'outswing-both'
+    masoniteSwing: 'inswing'   // 'inswing' (default onto porch) | 'outswing'
+  };
+
+  try {
+    var savedPrefs = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+    if (savedPrefs && typeof savedPrefs === 'object') {
+      Object.assign(prefs, savedPrefs);
+    }
+  } catch (e) {}
+
+  function savePrefs() {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+  }
+
+  function cloneItemsState() {
+    return JSON.parse(JSON.stringify(items));
+  }
+
+  function pushUndo() {
+    undoStack.push(cloneItemsState());
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function updateHistoryButtons() {
+    var u1 = document.getElementById('btn-undo');
+    var r1 = document.getElementById('btn-redo');
+    var u2 = document.getElementById('insp-undo');
+    var r2 = document.getElementById('insp-redo');
+    if (u1) u1.disabled = undoStack.length === 0;
+    if (r1) r1.disabled = redoStack.length === 0;
+    if (u2) u2.disabled = undoStack.length === 0;
+    if (r2) r2.disabled = redoStack.length === 0;
+  }
+
+  function getItemById(id) {
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].id === id) return items[i];
+    }
+    return null;
+  }
+
+  function getDefForItem(item) {
+    if (item.customDef) return item.customDef;
+    return Catalog.getDef(item.catalogId);
+  }
+
+  // ---- Geometry / Rotation / Clearance Math ----
+  function getRotatedHalfExtents(w, d, rotDeg) {
+    var rad = (rotDeg || 0) * Math.PI / 180;
+    var c = Math.abs(Math.cos(rad));
+    var s = Math.abs(Math.sin(rad));
+    return {
+      hx: (w * c + d * s) / 2,
+      hz: (w * s + d * c) / 2
+    };
+  }
+
+  function getItemAABB(item) {
+    var ext = getRotatedHalfExtents(item.w, item.d, item.rotY);
+    var baseY = item.mount === 'wall' ? (item.wallY || 54) :
+                item.mount === 'ceiling' ? (room.WALL_TOP_Y - item.h) :
+                room.floorY(item.x);
+    return {
+      xMin: item.x - ext.hx,
+      xMax: item.x + ext.hx,
+      zMin: item.z - ext.hz,
+      zMax: item.z + ext.hz,
+      yMin: baseY,
+      yMax: baseY + item.h
+    };
+  }
+
+  function rectOverlap(a, b) {
+    return a.xMin < b.xMax && a.xMax > b.xMin && a.zMin < b.zMax && a.zMax > b.zMin;
+  }
+
+  function circleIntersectsRect(cx, cz, r, rect) {
+    var closestX = Math.max(rect.xMin, Math.min(cx, rect.xMax));
+    var closestZ = Math.max(rect.zMin, Math.min(cz, rect.zMax));
+    var dx = cx - closestX;
+    var dz = cz - closestZ;
+    return (dx * dx + dz * dz) < (r * r - 0.5);
+  }
+
+  function getActiveDoorZones() {
+    var b = room.getBounds();
+    var zones = [];
+    var f = room.doors.french;
+    if (prefs.frenchSwing === 'inswing') {
+      // Swings into house: porch side only needs a subtle walk-through zone (24" deep in front of active left leaf)
+      zones.push({
+        id: 'french-walk',
+        label: 'French door entry path',
+        kind: 'walk',
+        rect: { xMin: f.xLeft + 2, xMax: f.xLeft + f.leafW + 6, zMin: b.zHouse, zMax: b.zHouse + 26 }
+      });
+    } else if (prefs.frenchSwing === 'outswing-left') {
+      zones.push({
+        id: 'french-left',
+        label: 'French door swing (left leaf)',
+        kind: 'arc',
+        cx: f.xLeft + 1, cz: b.zHouse, r: f.leafW - 1,
+        rect: { xMin: f.xLeft, xMax: f.xLeft + f.leafW, zMin: b.zHouse, zMax: b.zHouse + f.leafW }
+      });
+    } else {
+      zones.push({
+        id: 'french-left',
+        label: 'French door swing (left leaf)',
+        kind: 'arc',
+        cx: f.xLeft + 1, cz: b.zHouse, r: f.leafW - 1,
+        rect: { xMin: f.xLeft, xMax: f.xLeft + f.leafW, zMin: b.zHouse, zMax: b.zHouse + f.leafW }
+      });
+      zones.push({
+        id: 'french-right',
+        label: 'French door swing (right leaf)',
+        kind: 'arc',
+        cx: f.xRight - 1, cz: b.zHouse, r: f.leafW - 1,
+        rect: { xMin: f.xRight - f.leafW, xMax: f.xRight, zMin: b.zHouse, zMax: b.zHouse + f.leafW }
+      });
+    }
+
+    var m = room.doors.masonite;
+    if (prefs.masoniteSwing === 'inswing') {
+      // Right-hand inswing onto porch (hinged on -Z side of door opening, swings inward -X)
+      zones.push({
+        id: 'masonite-in',
+        label: 'Masonite exterior door swing',
+        kind: 'arc',
+        cx: b.xRight, cz: m.zMin + 1, r: m.leafW,
+        rect: { xMin: b.xRight - m.leafW, xMax: b.xRight, zMin: m.zMin, zMax: m.zMin + m.leafW }
+      });
+    } else {
+      zones.push({
+        id: 'masonite-walk',
+        label: 'Masonite exterior door entry path',
+        kind: 'walk',
+        rect: { xMin: b.xRight - 28, xMax: b.xRight, zMin: m.zMin + 1, zMax: m.zMax - 1 }
+      });
+    }
+    return zones;
+  }
+
+  function evaluateItemWarnings(item, zones) {
+    var warnings = [];
+    if (item.isRug || item.mount === 'ceiling') return warnings;
+    var box = getItemAABB(item);
+    var b = room.getBounds();
+
+    // 1. Door-swing / walk-through conflicts
+    if (prefs.showDoorSwings && item.mount !== 'wall') {
+      for (var i = 0; i < zones.length; i++) {
+        var z = zones[i];
+        var hit = z.kind === 'arc'
+          ? (rectOverlap(box, z.rect) && circleIntersectsRect(z.cx, z.cz, z.r, box))
+          : rectOverlap(box, z.rect);
+        if (hit) {
+          warnings.push({
+            type: 'door',
+            severe: z.kind === 'arc',
+            zoneId: z.id,
+            text: (z.kind === 'arc' ? 'Blocks ' : 'In ') + z.label
+          });
+        }
+      }
+    }
+
+    // 2. Window-sill height conflicts
+    if (prefs.showSillWarnings && item.mount !== 'wall') {
+      var topY = box.yMax;
+      var tol = 6.0;
+      // Main Wall (+Z): sill top = 36.5"
+      if (Math.abs(box.zMax - b.zFront) < tol && topY > room.sills.main + 0.25) {
+        warnings.push({
+          type: 'sill', severe: false,
+          text: 'Above Main Wall window sill (' + room.sills.main + '" — item top ' + topY.toFixed(1) + '")'
+        });
+      }
+      // Smaller Wall (-X): sill top = 36.25"
+      if (Math.abs(box.xMin - b.xLeft) < tol && topY > room.sills.smaller + 0.25) {
+        warnings.push({
+          type: 'sill', severe: false,
+          text: 'Above Smaller Wall window sill (' + room.sills.smaller + '" — item top ' + topY.toFixed(1) + '")'
+        });
+      }
+      // Door Wall (+X): left/right window bays only (exclude solid 24-3/4" jut-out & door opening)
+      var lb = room.landmarks.doorLeftBay;
+      var rb = room.landmarks.doorRightBay;
+      var overlapsDoorWin = (box.zMax > lb.zMin + 1 && box.zMin < lb.zMax - 1) ||
+                            (box.zMax > rb.zMin + 1 && box.zMin < rb.zMax - 1);
+      if (Math.abs(box.xMax - b.xRight) < tol && overlapsDoorWin && topY > room.sills.door + 0.25) {
+        warnings.push({
+          type: 'sill', severe: false,
+          text: 'Above Door Wall window sill (' + room.sills.door + '" — item top ' + topY.toFixed(1) + '")'
+        });
+      }
+    }
+
+    return warnings;
+  }
+
+  // ---- Build Door Swing Overlay (groups.doorSwings) ----
+  function makeSectorShape(r, startAng, endAng) {
+    var s = new THREE.Shape();
+    s.moveTo(0, 0);
+    s.absarc(0, 0, r, startAng, endAng, false);
+    s.lineTo(0, 0);
+    return new THREE.ShapeGeometry(s, 28);
+  }
+
+  function makeArcLine(r, startAng, endAng, color) {
+    var pts = [];
+    var segs = 28;
+    for (var i = 0; i <= segs; i++) {
+      var a = startAng + (endAng - startAng) * (i / segs);
+      pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0));
+    }
+    pts.push(new THREE.Vector3(0, 0, 0));
+    pts.push(pts[0].clone());
+    var geo = new THREE.BufferGeometry().setFromPoints(pts);
+    return new THREE.Line(geo, new THREE.LineBasicMaterial({ color: color }));
+  }
+
+  function rebuildDoorSwings() {
+    var grp = TV.groups.doorSwings;
+    while (grp.children.length > 0) {
+      var child = grp.children.pop();
+      Catalog.disposeGroup(child);
+    }
+    if (!prefs.showDoorSwings) return;
+
+    var zones = getActiveDoorZones();
+    var blockedMap = {};
+    items.forEach(function(it) {
+      evaluateItemWarnings(it, zones).forEach(function(w) {
+        if (w.zoneId) blockedMap[w.zoneId] = true;
+      });
+    });
+
+    var b = room.getBounds();
+    var f = room.doors.french;
+    var m = room.doors.masonite;
+
+    function addFloorSector(cx, cz, r, startA, endA, colorHex, opacity, isDashed) {
+      var mat = new THREE.MeshBasicMaterial({
+        color: colorHex, transparent: true, opacity: opacity, side: THREE.DoubleSide, depthWrite: false
+      });
+      var mesh = new THREE.Mesh(makeSectorShape(r, startA, endA), mat);
+      // Orient shape onto floor plane (rotateX(-PI/2) maps local +Y -> world -Z)
+      mesh.rotation.x = -Math.PI / 2;
+      var line = makeArcLine(r, startA, endA, colorHex);
+      line.rotation.x = -Math.PI / 2;
+      var holder = new THREE.Group();
+      holder.add(mesh);
+      holder.add(line);
+      holder.rotation.z = room.slopeAngle;
+      holder.position.set(cx, room.floorY(cx) + 0.55, cz);
+      if (isDashed) {
+        mesh.material.opacity = opacity * 0.7;
+      }
+      grp.add(holder);
+    }
+
+    function addFloorRect(xMin, xMax, zMin, zMax, colorHex, opacity) {
+      var w = xMax - xMin, d = zMax - zMin;
+      var cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
+      var mat = new THREE.MeshBasicMaterial({
+        color: colorHex, transparent: true, opacity: opacity, side: THREE.DoubleSide, depthWrite: false
+      });
+      var planeGeo = new THREE.PlaneGeometry(w, d);
+      var mesh = new THREE.Mesh(planeGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      var edges = new THREE.EdgesGeometry(planeGeo);
+      var line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: colorHex }));
+      line.rotation.x = -Math.PI / 2;
+      var holder = new THREE.Group();
+      holder.add(mesh);
+      holder.add(line);
+      holder.rotation.z = room.slopeAngle;
+      holder.position.set(cx, room.floorY(cx) + 0.52, cz);
+      grp.add(holder);
+    }
+
+    // French Doors (-Z)
+    if (prefs.frenchSwing === 'inswing') {
+      // House-side subtle swing arc behind wall + porch-side walk-through strip
+      addFloorSector(f.xLeft + 1, room.HALF_D * -1 - 2.5, f.leafW - 1, 0, Math.PI / 2, 0x38bdf8, 0.18, true);
+      var fWalkHit = !!blockedMap['french-walk'];
+      addFloorRect(f.xLeft + 2, f.xLeft + f.leafW + 6, b.zHouse, b.zHouse + 26, fWalkHit ? 0xf59e0b : 0x38bdf8, fWalkHit ? 0.28 : 0.10);
+    } else {
+      // Outswing onto porch
+      var lHit = !!blockedMap['french-left'];
+      addFloorSector(f.xLeft + 1, b.zHouse, f.leafW - 1, -Math.PI / 2, 0, lHit ? 0xef4444 : 0x38bdf8, lHit ? 0.34 : 0.20);
+      if (prefs.frenchSwing === 'outswing-both') {
+        var rHit = !!blockedMap['french-right'];
+        addFloorSector(f.xRight - 1, b.zHouse, f.leafW - 1, Math.PI, Math.PI * 1.5, rHit ? 0xef4444 : 0x38bdf8, rHit ? 0.34 : 0.20);
+      }
+    }
+
+    // Masonite Door (+X)
+    if (prefs.masoniteSwing === 'inswing') {
+      // Right-hand inswing onto porch (hinged on -Z side, sweeps -X and +Z -> shape angles PI to 3*PI/2)
+      var mHit = !!blockedMap['masonite-in'];
+      addFloorSector(b.xRight, m.zMin + 1, m.leafW, Math.PI, Math.PI * 1.5, mHit ? 0xef4444 : 0x22c55e, mHit ? 0.34 : 0.20);
+    } else {
+      // Outswing outside porch
+      addFloorSector(room.HALF_W + 2.5, m.zMin + 1, m.leafW, -Math.PI / 2, 0, 0x22c55e, 0.18, true);
+      var mWalkHit = !!blockedMap['masonite-walk'];
+      addFloorRect(b.xRight - 28, b.xRight, m.zMin + 1, m.zMax - 1, mWalkHit ? 0xf59e0b : 0x22c55e, mWalkHit ? 0.28 : 0.10);
+    }
+  }
+
+  // ---- Build / Sync Placed 3D Item Meshes ----
+  function syncItemTransform(item) {
+    var rec = meshMap[item.id];
+    if (!rec) return;
+    var w = rec.wrapper;
+    var y = 0;
+    if (item.mount === 'wall') {
+      y = Number(item.wallY) || 54;
+      w.rotation.set(0, (item.rotY || 0) * Math.PI / 180, 0);
+    } else if (item.mount === 'ceiling') {
+      y = room.WALL_TOP_Y - item.h;
+      w.rotation.set(0, (item.rotY || 0) * Math.PI / 180, 0);
+    } else {
+      y = room.floorY(item.x);
+      if (item.isRug) {
+        w.rotation.set(0, (item.rotY || 0) * Math.PI / 180, 0);
+        // Wrap rug tilt in world Z using quaternion so rotated rugs still match deck slope
+        var qSlope = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), room.slopeAngle);
+        var qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (item.rotY || 0) * Math.PI / 180);
+        w.quaternion.multiplyQuaternions(qSlope, qYaw);
+      } else {
+        w.rotation.set(0, (item.rotY || 0) * Math.PI / 180, 0);
+      }
+    }
+    w.position.set(item.x, y, item.z);
+  }
+
+  function rebuildItemMesh(item) {
+    var existing = meshMap[item.id];
+    if (existing) {
+      TV.groups.furniture.remove(existing.wrapper);
+      Catalog.disposeGroup(existing.wrapper);
+      delete meshMap[item.id];
+    }
+    var def = getDefForItem(item);
+    if (!def) return;
+    var inner = Catalog.buildMesh(def, item.w, item.d, item.h, item.colors);
+    inner.traverse(function(obj) {
+      if (obj.isMesh) {
+        obj.userData.furnId = item.id;
+        obj.userData.isRug = !!item.isRug;
+      }
+    });
+    var wrapper = new THREE.Group();
+    wrapper.userData.furnId = item.id;
+    wrapper.add(inner);
+    TV.groups.furniture.add(wrapper);
+    meshMap[item.id] = { wrapper: wrapper, inner: inner };
+    syncItemTransform(item);
+  }
+
+  function syncAllTransforms() {
+    items.forEach(syncItemTransform);
+    updateSelectionHelper();
+    rebuildDoorSwings();
+    if (selectedId) renderInspector();
+  }
+
+  function rebuildAllMeshes() {
+    // Clear existing
+    for (var id in meshMap) {
+      if (meshMap.hasOwnProperty(id)) {
+        TV.groups.furniture.remove(meshMap[id].wrapper);
+        Catalog.disposeGroup(meshMap[id].wrapper);
+      }
+    }
+    meshMap = {};
+    items.forEach(rebuildItemMesh);
+    updateSelectionHelper();
+    rebuildDoorSwings();
+    renderInspector();
+    updateHistoryButtons();
+  }
+
+  function updateSelectionHelper() {
+    if (selectionHelper) {
+      TV.scene.remove(selectionHelper);
+      if (selectionHelper.geometry) selectionHelper.geometry.dispose();
+      if (selectionHelper.material) selectionHelper.material.dispose();
+      selectionHelper = null;
+    }
+    if (!selectedId || !meshMap[selectedId]) return;
+    var item = getItemById(selectedId);
+    if (!item) return;
+    var warnings = evaluateItemWarnings(item, getActiveDoorZones());
+    var hasSevere = warnings.some(function(w) { return w.severe; });
+    var col = hasSevere ? 0xef4444 : (warnings.length > 0 ? 0xf59e0b : 0x38bdf8);
+    selectionHelper = new THREE.BoxHelper(meshMap[selectedId].wrapper, col);
+    TV.scene.add(selectionHelper);
+  }
+
+  // ---- Snapping & Clamping ----
+  function snapValue(v, step) {
+    return step > 0 ? Math.round(v / step) * step : v;
+  }
+
+  function clampAndSnapItem(item, tx, tz) {
+    var b = room.getBounds();
+    var ext = getRotatedHalfExtents(item.w, item.d, item.rotY);
+
+    if (item.mount === 'wall') {
+      // Snap strictly to nearest interior wall plane & face inward
+      var dists = [
+        { wall: 'house', dist: Math.abs(tz - b.zHouse) },
+        { wall: 'front', dist: Math.abs(tz - b.zFront) },
+        { wall: 'left', dist: Math.abs(tx - b.xLeft) },
+        { wall: 'right', dist: Math.abs(tx - b.xRight) }
+      ];
+      dists.sort(function(a, c) { return a.dist - c.dist; });
+      var wName = dists[0].wall;
+      var hw = item.w / 2, hd = item.d / 2;
+      if (wName === 'house') {
+        item.rotY = 0;
+        item.z = b.zHouse + hd + 0.1;
+        item.x = Math.max(b.xLeft + hw, Math.min(b.xRight - hw, prefs.snapGrid ? snapValue(tx, 1) : tx));
+      } else if (wName === 'front') {
+        item.rotY = 180;
+        item.z = b.zFront - hd - 0.1;
+        item.x = Math.max(b.xLeft + hw, Math.min(b.xRight - hw, prefs.snapGrid ? snapValue(tx, 1) : tx));
+      } else if (wName === 'left') {
+        item.rotY = 90;
+        item.x = b.xLeft + hd + 0.1;
+        item.z = Math.max(b.zHouse + hw, Math.min(b.zFront - hw, prefs.snapGrid ? snapValue(tz, 1) : tz));
+      } else {
+        item.rotY = -90;
+        item.x = b.xRight - hd - 0.1;
+        item.z = Math.max(b.zHouse + hw, Math.min(b.zFront - hw, prefs.snapGrid ? snapValue(tz, 1) : tz));
+      }
+      return;
+    }
+
+    var nx = prefs.snapGrid ? snapValue(tx, 1) : tx;
+    var nz = prefs.snapGrid ? snapValue(tz, 1) : tz;
+
+    // Wall snap within 6"
+    if (prefs.snapWall && !item.isRug) {
+      var snapTol = 6.0;
+      if (Math.abs((nx - ext.hx) - b.xLeft) < snapTol) nx = b.xLeft + ext.hx + 0.15;
+      if (Math.abs((nx + ext.hx) - b.xRight) < snapTol) nx = b.xRight - ext.hx - 0.15;
+      if (Math.abs((nz - ext.hz) - b.zHouse) < snapTol) nz = b.zHouse + ext.hz + 0.15;
+      if (Math.abs((nz + ext.hz) - b.zFront) < snapTol) nz = b.zFront - ext.hz - 0.15;
+    }
+
+    // Clamp cleanly inside room bounds
+    item.x = Math.max(b.xLeft + ext.hx, Math.min(b.xRight - ext.hx, nx));
+    item.z = Math.max(b.zHouse + ext.hz, Math.min(b.zFront - ext.hz, nz));
+  }
+
+  // ---- Selection & Drag Hook ----
+  var raycaster = new THREE.Raycaster();
+  var ndc = new THREE.Vector2();
+  var dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  var dragOffset = new THREE.Vector3();
+  var dragHit = new THREE.Vector3();
+  var dragItem = null;
+  var dragMoved = false;
+  var dragStartSnapshot = null;
+
+  function pickFurniture(cx, cy) {
+    var rect = TV.dom.getBoundingClientRect();
+    ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, TV.camera);
+    var hits = raycaster.intersectObjects(TV.groups.furniture.children, true);
+    if (!hits.length) return null;
+    // Prefer non-rug items over flat rugs along the same ray!
+    var fallbackRug = null;
+    for (var i = 0; i < hits.length; i++) {
+      var obj = hits[i].object;
+      if (obj.userData && obj.userData.furnId) {
+        if (!obj.userData.isRug) return obj.userData.furnId;
+        if (!fallbackRug) fallbackRug = obj.userData.furnId;
+      }
+    }
+    return fallbackRug;
+  }
+
+  TV.pointerHooks.push({
+    onDown: function(cx, cy) {
+      var hitId = pickFurniture(cx, cy);
+      if (!hitId) {
+        // Clicking empty room deselects furniture
+        if (selectedId) selectItem(null);
+        return false;
+      }
+      var item = getItemById(hitId);
+      if (!item) return false;
+      selectItem(hitId);
+      dragItem = item;
+      dragMoved = false;
+      dragStartSnapshot = cloneItemsState();
+      var planeY = item.mount === 'wall' ? (item.wallY || 54) :
+                   item.mount === 'ceiling' ? (room.WALL_TOP_Y - item.h / 2) :
+                   room.floorY(item.x);
+      dragPlane.set(new THREE.Vector3(0, 1, 0), -planeY);
+      if (raycaster.ray.intersectPlane(dragPlane, dragHit)) {
+        dragOffset.set(item.x - dragHit.x, 0, item.z - dragHit.z);
+      } else {
+        dragOffset.set(0, 0, 0);
+      }
+      return true;
+    },
+    onMove: function(cx, cy) {
+      if (!dragItem) return;
+      var rect = TV.dom.getBoundingClientRect();
+      ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, TV.camera);
+      if (raycaster.ray.intersectPlane(dragPlane, dragHit)) {
+        dragMoved = true;
+        clampAndSnapItem(dragItem, dragHit.x + dragOffset.x, dragHit.z + dragOffset.z);
+        syncItemTransform(dragItem);
+        updateSelectionHelper();
+        rebuildDoorSwings();
+        renderInspector();
+      }
+    },
+    onUp: function() {
+      if (dragItem && dragMoved && dragStartSnapshot) {
+        undoStack.push(dragStartSnapshot);
+        if (undoStack.length > 40) undoStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      }
+      dragItem = null;
+      dragStartSnapshot = null;
+    },
+    onCancel: function() {
+      dragItem = null;
+      dragStartSnapshot = null;
+    }
+  });
+
+  if (TV.setOnFramingSelect) {
+    TV.setOnFramingSelect(function() {
+      if (selectedId) selectItem(null);
+    });
+  }
+
+  TV.onVisibilityChange.push(function() {
+    syncAllTransforms();
+  });
+
+  function selectItem(id) {
+    selectedId = id;
+    if (id && TV.hideFramingInspector) TV.hideFramingInspector();
+    updateSelectionHelper();
+    renderInspector();
+  }
+
+  // ---- Add / Move / Remove / Clear / Undo / Redo ----
+  function addItem(opts) {
+    opts = opts || {};
+    var def = opts.customDef || Catalog.getDef(opts.catalogId);
+    if (!def) return null;
+
+    if (!opts.skipUndo) pushUndo();
+
+    var id = 'f-' + (nextUid++);
+    var colors = Object.assign({}, def.colors || {}, opts.colors || {});
+    var w = Math.max(2, Number(opts.w) || def.w);
+    var d = Math.max(0.25, Number(opts.d) || def.d);
+    var h = Math.max(0.25, Number(opts.h) || def.h);
+    var mount = opts.mount || def.mount || 'floor';
+
+    // Smart non-stacking default placement offset
+    var countOffset = (items.length % 5) * 6 - 12;
+    var tx = (opts.x !== undefined) ? Number(opts.x) : (def.isRug ? 0 : countOffset);
+    var tz = (opts.z !== undefined) ? Number(opts.z) : (mount === 'wall' ? -room.HALF_D + d / 2 : (def.isRug ? 0 : countOffset * 0.7));
+
+    var item = {
+      id: id,
+      catalogId: def.id,
+      name: opts.name || def.name,
+      customDef: opts.customDef || null,
+      w: w, d: d, h: h,
+      baseW: def.w, baseD: def.d, baseH: def.h,
+      mount: mount,
+      isRug: !!(opts.isRug !== undefined ? opts.isRug : def.isRug),
+      wallY: Number(opts.wallY !== undefined ? opts.wallY : (def.defaultY || 54)),
+      x: tx, z: tz,
+      rotY: Number(opts.rotY) || 0,
+      colors: colors
+    };
+
+    if (opts.noClamp) {
+      item.x = tx; item.z = tz;
+    } else {
+      clampAndSnapItem(item, tx, tz);
+    }
+
+    items.push(item);
+    rebuildItemMesh(item);
+    rebuildDoorSwings();
+    if (opts.select !== false) selectItem(item.id);
+    else updateSelectionHelper();
+    return item;
+  }
+
+  function findItemByMatch(idOrMatch) {
+    if (!idOrMatch) return null;
+    var byId = getItemById(idOrMatch);
+    if (byId) return byId;
+    var q = String(idOrMatch).toLowerCase();
+    for (var i = items.length - 1; i >= 0; i--) {
+      if (items[i].name.toLowerCase().indexOf(q) !== -1 ||
+          String(items[i].catalogId).toLowerCase().indexOf(q) !== -1) {
+        return items[i];
+      }
+    }
+    return null;
+  }
+
+  function moveItem(idOrMatch, opts) {
+    var item = findItemByMatch(idOrMatch);
+    if (!item) return null;
+    if (!opts.skipUndo) pushUndo();
+    if (opts.rotY !== undefined) item.rotY = ((Number(opts.rotY) % 360) + 360) % 360;
+    if (opts.wallY !== undefined) item.wallY = Number(opts.wallY);
+    if (opts.colors) item.colors = Object.assign({}, item.colors, opts.colors);
+    if (opts.w || opts.d || opts.h) {
+      if (opts.w) item.w = Math.max(2, Number(opts.w));
+      if (opts.d) item.d = Math.max(0.25, Number(opts.d));
+      if (opts.h) item.h = Math.max(0.25, Number(opts.h));
+      rebuildItemMesh(item);
+    }
+    clampAndSnapItem(item, opts.x !== undefined ? Number(opts.x) : item.x, opts.z !== undefined ? Number(opts.z) : item.z);
+    syncItemTransform(item);
+    rebuildDoorSwings();
+    if (opts.select !== false) selectItem(item.id);
+    return item;
+  }
+
+  function removeItem(idOrMatch, skipUndo) {
+    var item = findItemByMatch(idOrMatch);
+    if (!item) return false;
+    if (!skipUndo) pushUndo();
+    items = items.filter(function(it) { return it.id !== item.id; });
+    if (meshMap[item.id]) {
+      TV.groups.furniture.remove(meshMap[item.id].wrapper);
+      Catalog.disposeGroup(meshMap[item.id].wrapper);
+      delete meshMap[item.id];
+    }
+    if (selectedId === item.id) selectItem(null);
+    rebuildDoorSwings();
+    return true;
+  }
+
+  function duplicateItem(id) {
+    var src = getItemById(id);
+    if (!src) return null;
+    var copy = JSON.parse(JSON.stringify(src));
+    delete copy.id;
+    copy.x = src.x + 8;
+    copy.z = src.z + 8;
+    return addItem(copy);
+  }
+
+  function clearAll(skipUndo) {
+    if (items.length === 0) return;
+    if (!skipUndo) pushUndo();
+    items = [];
+    selectedId = null;
+    rebuildAllMeshes();
+  }
+
+  function undo() {
+    if (!undoStack.length) return;
+    redoStack.push(cloneItemsState());
+    items = undoStack.pop();
+    if (selectedId && !getItemById(selectedId)) selectedId = null;
+    rebuildAllMeshes();
+    if (TV.showToast) TV.showToast('Undid last change');
+  }
+
+  function redo() {
+    if (!redoStack.length) return;
+    undoStack.push(cloneItemsState());
+    items = redoStack.pop();
+    if (selectedId && !getItemById(selectedId)) selectedId = null;
+    rebuildAllMeshes();
+    if (TV.showToast) TV.showToast('Redid change');
+  }
+
+  // ---- Save / Load Layouts (localStorage + JSON Export/Import) ----
+  function loadLayoutsDict() {
+    try {
+      var d = JSON.parse(localStorage.getItem(LAYOUTS_KEY) || '{}');
+      return (d && typeof d === 'object') ? d : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveLayoutsDict(d) {
+    try {
+      localStorage.setItem(LAYOUTS_KEY, JSON.stringify(d));
+      return true;
+    } catch (e) {
+      if (TV.showToast) TV.showToast('Storage full — export layout JSON instead.');
+      return false;
+    }
+  }
+
+  function saveNamedLayout(name) {
+    var n = (name || '').trim();
+    if (!n) {
+      if (TV.showToast) TV.showToast('Enter a layout name first.');
+      return;
+    }
+    var dict = loadLayoutsDict();
+    dict[n] = {
+      name: n,
+      savedAt: new Date().toISOString(),
+      prefs: { frenchSwing: prefs.frenchSwing, masoniteSwing: prefs.masoniteSwing },
+      items: cloneItemsState()
+    };
+    if (saveLayoutsDict(dict)) {
+      renderLayoutList();
+      if (TV.showToast) TV.showToast('Saved layout "' + n + '"');
+    }
+  }
+
+  function loadLayoutObj(obj) {
+    if (!obj || !Array.isArray(obj.items)) return false;
+    pushUndo();
+    items = JSON.parse(JSON.stringify(obj.items));
+    // Bump nextUid past any loaded IDs
+    items.forEach(function(it) {
+      var m = String(it.id || '').match(/(\d+)$/);
+      if (m) nextUid = Math.max(nextUid, parseInt(m[1], 10) + 1);
+    });
+    if (obj.prefs) {
+      if (obj.prefs.frenchSwing) prefs.frenchSwing = obj.prefs.frenchSwing;
+      if (obj.prefs.masoniteSwing) prefs.masoniteSwing = obj.prefs.masoniteSwing;
+      savePrefs();
+      syncPrefControls();
+    }
+    selectedId = null;
+    rebuildAllMeshes();
+    return true;
+  }
+
+  // ---- Floating Furniture Inspector (#furn-inspector) ----
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function renderInspector() {
+    var el = document.getElementById('furn-inspector');
+    if (!el) return;
+    if (!selectedId) {
+      el.classList.remove('show');
+      return;
+    }
+    var item = getItemById(selectedId);
+    if (!item) {
+      el.classList.remove('show');
+      return;
+    }
+    el.classList.add('show');
+    var warnings = evaluateItemWarnings(item, getActiveDoorZones());
+    var warnHtml = warnings.map(function(w) {
+      return '<div class="warn-pill' + (w.severe ? ' severe' : '') + '">⚠ ' + escHtml(w.text) + '</div>';
+    }).join('');
+
+    var wallRow = item.mount === 'wall' ? (
+      '<div class="slider-row" style="margin:6px 0;">Wall Height (bottom Y): <span id="insp-wy-val">' + Math.round(item.wallY || 54) + '"</span>' +
+      '<input type="range" id="insp-wy" min="18" max="82" value="' + Math.round(item.wallY || 54) + '" /></div>'
+    ) : '';
+
+    var rugRow = item.isRug ? (
+      '<div class="door-cfg-row"><label>Rug Pattern</label><select class="select-input" id="insp-pattern">' +
+      ['geometric', 'border', 'striped', 'jute', 'solid'].map(function(p) {
+        return '<option value="' + p + '"' + ((item.colors.pattern || 'geometric') === p ? ' selected' : '') + '>' + p.charAt(0).toUpperCase() + p.slice(1) + '</option>';
+      }).join('') + '</select></div>'
+    ) : '';
+
+    el.innerHTML =
+      '<button class="close-ins" id="insp-close" title="Deselect">×</button>' +
+      '<h4>' + escHtml(item.name) + '</h4>' +
+      '<div style="font-size:10px;color:var(--muted);">Drag on floor to move • ' +
+        (item.mount === 'wall' ? 'Wall-mounted' : item.mount === 'ceiling' ? 'Ceiling-mounted' : (item.isRug ? 'Floor rug' : 'Floor item')) +
+      '</div>' +
+      warnHtml +
+      '<div class="mini-row">' +
+        '<button class="mini-btn" id="insp-rot-l">⟲ -90°</button>' +
+        '<button class="mini-btn" id="insp-rot-r">⟳ +90°</button>' +
+      '</div>' +
+      '<div class="slider-row" style="margin:5px 0;">Rotate: <span id="insp-rot-val">' + Math.round(item.rotY || 0) + '°</span>' +
+        '<input type="range" id="insp-rot" min="0" max="359" value="' + Math.round(item.rotY || 0) + '" />' +
+      '</div>' +
+      wallRow +
+      '<div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;color:var(--muted);margin-top:4px;">' +
+        '<span>Size (inches)</span>' +
+        '<label style="display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" id="insp-lock"' + (aspectLocked ? ' checked' : '') + ' />Lock</label>' +
+      '</div>' +
+      '<div class="dim-grid">' +
+        '<div class="dim-field">W"<input type="number" id="insp-w" min="2" max="160" step="0.5" value="' + Number(item.w).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
+        '<div class="dim-field">D"<input type="number" id="insp-d" min="0.25" max="140" step="0.5" value="' + Number(item.d).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
+        '<div class="dim-field">H"<input type="number" id="insp-h" min="0.25" max="90" step="0.5" value="' + Number(item.h).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
+      '</div>' +
+      rugRow +
+      '<div class="insp-colors">' +
+        '<label>Main<input type="color" id="insp-c1" value="' + (item.colors.primary || '#d6cfc2') + '" /></label>' +
+        '<label>Accent<input type="color" id="insp-c2" value="' + (item.colors.accent || '#64748b') + '" /></label>' +
+        '<label>Wood<input type="color" id="insp-c3" value="' + (item.colors.wood || '#8c6239') + '" /></label>' +
+      '</div>' +
+      '<div class="mini-row">' +
+        '<button class="mini-btn" id="insp-dup">Duplicate</button>' +
+        '<button class="mini-btn danger" id="insp-del">Delete</button>' +
+      '</div>' +
+      '<div class="mini-row">' +
+        '<button class="mini-btn" id="insp-undo"' + (undoStack.length ? '' : ' disabled') + '>Undo</button>' +
+        '<button class="mini-btn" id="insp-redo"' + (redoStack.length ? '' : ' disabled') + '>Redo</button>' +
+      '</div>';
+
+    document.getElementById('insp-close').onclick = function() { selectItem(null); };
+    document.getElementById('insp-rot-l').onclick = function() { rotateSelected(-90); };
+    document.getElementById('insp-rot-r').onclick = function() { rotateSelected(90); };
+    document.getElementById('insp-rot').oninput = function() {
+      var v = parseInt(this.value, 10) || 0;
+      if (prefs.angleSnap > 0) v = snapValue(v, prefs.angleSnap);
+      item.rotY = ((v % 360) + 360) % 360;
+      document.getElementById('insp-rot-val').textContent = Math.round(item.rotY) + '°';
+      clampAndSnapItem(item, item.x, item.z);
+      syncItemTransform(item);
+      updateSelectionHelper();
+      rebuildDoorSwings();
+    };
+
+    var wy = document.getElementById('insp-wy');
+    if (wy) {
+      wy.oninput = function() {
+        item.wallY = parseInt(this.value, 10) || 54;
+        document.getElementById('insp-wy-val').textContent = item.wallY + '"';
+        syncItemTransform(item);
+        updateSelectionHelper();
+      };
+    }
+
+    document.getElementById('insp-lock').onchange = function() { aspectLocked = this.checked; };
+
+    function applyDim(axis, newVal) {
+      var v = parseFloat(newVal);
+      if (!v || v <= 0) return;
+      pushUndo();
+      var oldVal = item[axis];
+      if (aspectLocked && oldVal > 0) {
+        var ratio = v / oldVal;
+        item.w = Math.max(2, Math.min(160, +(item.w * ratio).toFixed(2)));
+        item.d = Math.max(0.25, Math.min(140, +(item.d * ratio).toFixed(2)));
+        item.h = Math.max(0.25, Math.min(90, +(item.h * ratio).toFixed(2)));
+      } else {
+        item[axis] = v;
+      }
+      clampAndSnapItem(item, item.x, item.z);
+      rebuildItemMesh(item);
+      updateSelectionHelper();
+      rebuildDoorSwings();
+      renderInspector();
+    }
+    document.getElementById('insp-w').onchange = function() { applyDim('w', this.value); };
+    document.getElementById('insp-d').onchange = function() { applyDim('d', this.value); };
+    document.getElementById('insp-h').onchange = function() { applyDim('h', this.value); };
+
+    var pat = document.getElementById('insp-pattern');
+    if (pat) {
+      pat.onchange = function() {
+        pushUndo();
+        item.colors.pattern = this.value;
+        rebuildItemMesh(item);
+      };
+    }
+
+    ['insp-c1', 'insp-c2', 'insp-c3'].forEach(function(cid, idx) {
+      var key = idx === 0 ? 'primary' : idx === 1 ? 'accent' : 'wood';
+      document.getElementById(cid).oninput = function() {
+        item.colors[key] = this.value;
+        rebuildItemMesh(item);
+        updateSelectionHelper();
+      };
+    });
+
+    document.getElementById('insp-dup').onclick = function() { duplicateItem(item.id); };
+    document.getElementById('insp-del').onclick = function() { removeItem(item.id); };
+    document.getElementById('insp-undo').onclick = undo;
+    document.getElementById('insp-redo').onclick = redo;
+  }
+
+  function rotateSelected(deltaDeg) {
+    var item = getItemById(selectedId);
+    if (!item) return;
+    pushUndo();
+    item.rotY = (((item.rotY || 0) + deltaDeg) % 360 + 360) % 360;
+    clampAndSnapItem(item, item.x, item.z);
+    syncItemTransform(item);
+    updateSelectionHelper();
+    rebuildDoorSwings();
+    renderInspector();
+  }
+
+  // ---- Build Furnish Sidebar UI (#tab-furnish) ----
+  function renderCatalogGrid() {
+    var grid = document.getElementById('furnish-grid');
+    if (!grid) return;
+    var q = searchTerm.trim().toLowerCase();
+    var all = Catalog.getAllItems();
+    var filtered = all.filter(function(it) {
+      if (activeCat !== 'all' && it.cat !== activeCat) return false;
+      if (q && it.name.toLowerCase().indexOf(q) === -1 && it.cat.indexOf(q) === -1) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      grid.innerHTML = '<div style="grid-column:1/-1;font-size:11px;color:var(--muted);padding:10px 4px;text-align:center;">' +
+        (activeCat === 'custom' ? 'No custom items saved yet. Import a link or photo in AI Studio!' : 'No items match your search.') +
+      '</div>';
+      return;
+    }
+
+    grid.innerHTML = '';
+    filtered.forEach(function(it) {
+      var btn = document.createElement('button');
+      btn.className = 'catalog-card';
+      var tag = it.mount === 'wall' ? 'Wall' : it.mount === 'ceiling' ? 'Ceiling' : (it.isCustom ? 'Custom' : '');
+      btn.innerHTML =
+        (tag ? '<span class="cc-tag">' + escHtml(tag) + '</span>' : '') +
+        '<span class="cc-name">' + escHtml(it.name) + '</span>' +
+        '<span class="cc-dims">' + Math.round(it.w) + '"×' + Math.round(it.d) + '"×' + Math.round(it.h) + '"</span>';
+      btn.onclick = function() {
+        var added = addItem({ catalogId: it.id });
+        if (added && TV.showToast) TV.showToast('Placed ' + added.name + ' — drag to move');
+      };
+      grid.appendChild(btn);
+    });
+  }
+
+  function renderLayoutList() {
+    var wrap = document.getElementById('layout-list');
+    if (!wrap) return;
+    var dict = loadLayoutsDict();
+    var names = Object.keys(dict);
+    if (!names.length) {
+      wrap.innerHTML = '<div style="font-size:10.5px;color:var(--muted);padding:4px 0;">No saved layouts yet.</div>';
+      return;
+    }
+    wrap.innerHTML = '';
+    names.forEach(function(name) {
+      var row = document.createElement('div');
+      row.className = 'layout-item';
+      row.innerHTML = '<span class="li-name" title="' + escHtml(name) + '">' + escHtml(name) + '</span>';
+      var loadBtn = document.createElement('button');
+      loadBtn.textContent = 'Load';
+      loadBtn.onclick = function() {
+        if (loadLayoutObj(dict[name]) && TV.showToast) TV.showToast('Loaded "' + name + '"');
+      };
+      var delBtn = document.createElement('button');
+      delBtn.className = 'li-del';
+      delBtn.textContent = '×';
+      delBtn.onclick = function() {
+        delete dict[name];
+        saveLayoutsDict(dict);
+        renderLayoutList();
+      };
+      row.appendChild(loadBtn);
+      row.appendChild(delBtn);
+      wrap.appendChild(row);
+    });
+  }
+
+  function syncPrefControls() {
+    var s;
+    if ((s = document.getElementById('tg-snap-wall'))) s.checked = prefs.snapWall;
+    if ((s = document.getElementById('tg-snap-grid'))) s.checked = prefs.snapGrid;
+    if ((s = document.getElementById('tg-door-swings'))) s.checked = prefs.showDoorSwings;
+    if ((s = document.getElementById('tg-sill-warn'))) s.checked = prefs.showSillWarnings;
+    if ((s = document.getElementById('sel-angle-snap'))) s.value = String(prefs.angleSnap);
+    if ((s = document.getElementById('swing-french'))) s.value = prefs.frenchSwing;
+    if ((s = document.getElementById('swing-masonite'))) s.value = prefs.masoniteSwing;
+  }
+
+  function mountFurnishTab() {
+    var root = document.getElementById('tab-furnish');
+    if (!root) return;
+
+    var pillsHtml = Catalog.CATEGORIES.map(function(c) {
+      return '<button class="cat-pill' + (c.id === activeCat ? ' active' : '') + '" data-cat="' + c.id + '">' + escHtml(c.label) + '</button>';
+    }).join('');
+
+    root.innerHTML =
+      '<div class="section">' +
+        '<div class="section-title">3D Catalog (Exact Inches)</div>' +
+        '<input type="text" class="search-input" id="furnish-search" placeholder="Search sofa, kitchen, cabinet, rug..." />' +
+        '<div class="cat-pills" id="furnish-cats">' + pillsHtml + '</div>' +
+        '<div class="catalog-grid" id="furnish-grid"></div>' +
+      '</div>' +
+
+      '<div class="section">' +
+        '<div class="section-title">Snap &amp; Clearance Helpers</div>' +
+        '<label class="toggle-row"><input type="checkbox" id="tg-snap-wall" />Snap to Walls (6" pull)</label>' +
+        '<label class="toggle-row"><input type="checkbox" id="tg-snap-grid" />1" Grid Snap</label>' +
+        '<label class="toggle-row"><input type="checkbox" id="tg-door-swings" />Door Swing Arcs</label>' +
+        '<label class="toggle-row"><input type="checkbox" id="tg-sill-warn" />Window-Sill Warnings</label>' +
+        '<div class="door-cfg-row"><label>Rotation Snap</label>' +
+          '<select class="select-input" id="sel-angle-snap"><option value="0">Free (Off)</option><option value="15">15° Steps</option><option value="45">45° Steps</option></select>' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>French Doors (-Z) Swing</label>' +
+          '<select class="select-input" id="swing-french">' +
+            '<option value="inswing">Inswing into House (Default)</option>' +
+            '<option value="outswing-left">Outswing onto Porch (Left Leaf)</option>' +
+            '<option value="outswing-both">Outswing onto Porch (Both Leaves)</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>Masonite Door (+X) Swing</label>' +
+          '<select class="select-input" id="swing-masonite">' +
+            '<option value="inswing">Inswing onto Porch (Right-Hand Default)</option>' +
+            '<option value="outswing">Outswing Outside</option>' +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="section">' +
+        '<div class="section-title">Layouts &amp; History</div>' +
+        '<div class="mini-row">' +
+          '<button class="mini-btn" id="btn-undo" disabled>Undo</button>' +
+          '<button class="mini-btn" id="btn-redo" disabled>Redo</button>' +
+          '<button class="mini-btn danger" id="btn-clear-room">Clear</button>' +
+        '</div>' +
+        '<div class="mini-row" style="margin-top:8px;">' +
+          '<input type="text" class="text-input" id="layout-name" placeholder="Layout name..." />' +
+          '<button class="mini-btn primary" id="btn-save-layout" style="flex:0 0 auto;">Save</button>' +
+        '</div>' +
+        '<div class="layout-list" id="layout-list"></div>' +
+        '<div class="mini-row" style="margin-top:6px;">' +
+          '<button class="mini-btn" id="btn-export-json">Export JSON</button>' +
+          '<button class="mini-btn" id="btn-import-json">Import JSON</button>' +
+          '<input type="file" id="import-json-file" accept=".json,application/json" style="display:none;" />' +
+        '</div>' +
+      '</div>';
+
+    document.getElementById('furnish-search').addEventListener('input', function() {
+      searchTerm = this.value;
+      renderCatalogGrid();
+    });
+    document.getElementById('furnish-cats').addEventListener('click', function(e) {
+      var pill = e.target.closest('.cat-pill');
+      if (!pill) return;
+      activeCat = pill.getAttribute('data-cat');
+      var all = this.querySelectorAll('.cat-pill');
+      for (var i = 0; i < all.length; i++) all[i].classList.toggle('active', all[i] === pill);
+      renderCatalogGrid();
+    });
+
+    syncPrefControls();
+    document.getElementById('tg-snap-wall').addEventListener('change', function() { prefs.snapWall = this.checked; savePrefs(); });
+    document.getElementById('tg-snap-grid').addEventListener('change', function() { prefs.snapGrid = this.checked; savePrefs(); });
+    document.getElementById('tg-door-swings').addEventListener('change', function() {
+      prefs.showDoorSwings = this.checked; savePrefs(); rebuildDoorSwings(); updateSelectionHelper(); renderInspector();
+    });
+    document.getElementById('tg-sill-warn').addEventListener('change', function() {
+      prefs.showSillWarnings = this.checked; savePrefs(); updateSelectionHelper(); renderInspector();
+    });
+    document.getElementById('sel-angle-snap').addEventListener('change', function() {
+      prefs.angleSnap = parseInt(this.value, 10) || 0; savePrefs();
+    });
+    document.getElementById('swing-french').addEventListener('change', function() {
+      prefs.frenchSwing = this.value; savePrefs(); rebuildDoorSwings(); updateSelectionHelper(); renderInspector();
+    });
+    document.getElementById('swing-masonite').addEventListener('change', function() {
+      prefs.masoniteSwing = this.value; savePrefs(); rebuildDoorSwings(); updateSelectionHelper(); renderInspector();
+    });
+
+    document.getElementById('btn-undo').addEventListener('click', undo);
+    document.getElementById('btn-redo').addEventListener('click', redo);
+    document.getElementById('btn-clear-room').addEventListener('click', function() {
+      if (!items.length) return;
+      clearAll();
+      if (TV.showToast) TV.showToast('Cleared room (Undo available)');
+    });
+    document.getElementById('btn-save-layout').addEventListener('click', function() {
+      var inp = document.getElementById('layout-name');
+      saveNamedLayout(inp.value);
+      inp.value = '';
+    });
+    document.getElementById('btn-export-json').addEventListener('click', function() {
+      var data = JSON.stringify({
+        app: 'Timms Vision',
+        exportedAt: new Date().toISOString(),
+        prefs: { frenchSwing: prefs.frenchSwing, masoniteSwing: prefs.masoniteSwing },
+        items: cloneItemsState()
+      }, null, 2);
+      var blob = new Blob([data], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'timms-vision-layout.json';
+      a.click();
+      setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+    });
+    document.getElementById('btn-import-json').addEventListener('click', function() {
+      document.getElementById('import-json-file').click();
+    });
+    document.getElementById('import-json-file').addEventListener('change', function() {
+      var f = this.files && this.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function() {
+        try {
+          var obj = JSON.parse(String(reader.result));
+          if (loadLayoutObj(obj) && TV.showToast) TV.showToast('Imported layout JSON');
+        } catch (err) {
+          if (TV.showToast) TV.showToast('Invalid layout JSON file');
+        }
+      };
+      reader.readAsText(f);
+      this.value = '';
+    });
+
+    renderCatalogGrid();
+    renderLayoutList();
+  }
+
+  mountFurnishTab();
+  rebuildDoorSwings();
+
+  TV.Planner = {
+    addItem: addItem,
+    moveItem: moveItem,
+    removeItem: removeItem,
+    duplicateItem: duplicateItem,
+    clearAll: clearAll,
+    selectItem: selectItem,
+    getItems: cloneItemsState,
+    getSelectedId: function() { return selectedId; },
+    pushUndo: pushUndo,
+    undo: undo,
+    redo: redo,
+    refreshCatalog: renderCatalogGrid,
+    setDoorSwings: function(opts) {
+      if (opts && opts.french) prefs.frenchSwing = opts.french;
+      if (opts && opts.masonite) prefs.masoniteSwing = opts.masonite;
+      savePrefs();
+      syncPrefControls();
+      rebuildDoorSwings();
+      updateSelectionHelper();
+      renderInspector();
+    }
+  };
+})();
