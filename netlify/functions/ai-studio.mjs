@@ -203,7 +203,7 @@ export default async (req) => {
     }
 
     // mode === 'design'
-    const model = String(body.model || 'gemini-2.5-flash').replace(/[^a-zA-Z0-9._-]/g, '');
+    const model = String(body.model || 'gemini-3.5-flash-lite').replace(/[^a-zA-Z0-9._-]/g, '');
     const userText = [
       'USER REQUEST: ' + String(body.prompt || ''),
       'CURRENTLY PLACED ITEMS: ' + JSON.stringify(body.placedItems || []),

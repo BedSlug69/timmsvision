@@ -8,7 +8,7 @@
   var room = TV.room;
 
   var AI_SETTINGS_KEY = 'timms_vision_ai_settings_v1';
-  var DEFAULT_MODEL = 'gemini-2.5-flash';
+  var DEFAULT_MODEL = 'gemini-3.5-flash-lite';
   var DEFAULT_RENDER_MODEL = 'gemini-2.5-flash-image';
 
   var settings = {
@@ -24,7 +24,7 @@
       settings.apiKey = String(saved.apiKey || '').trim();
       settings.passcode = String(saved.passcode || '').trim();
       var savedModel = String(saved.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-      settings.model = (savedModel === 'gemini-3.8-flash') ? DEFAULT_MODEL : savedModel;
+      settings.model = (savedModel === 'gemini-3.8-flash' || savedModel === 'gemini-2.5-flash') ? DEFAULT_MODEL : savedModel;
       settings.renderModel = String(saved.renderModel || DEFAULT_RENDER_MODEL).trim() || DEFAULT_RENDER_MODEL;
     }
   } catch (e) {}
