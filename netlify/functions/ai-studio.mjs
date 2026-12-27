@@ -93,9 +93,8 @@ export default async (req) => {
     return respond(400, { ok: false, error: 'Invalid JSON body' });
   }
 
-  const envKey = getEnv('GEMINI_API_KEY');
-  const gatewayBase = getEnv('GOOGLE_GEMINI_BASE_URL');
-  const hasServerAI = Boolean(envKey || gatewayBase);
+  const serverKey = getEnv('USER_GEMINI_API_KEY');
+  const hasServerAI = Boolean(serverKey);
   const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const serverPasscode = getEnv('APP_PASSCODE');
   const providedPasscode = String(req.headers.get('x-app-passcode') || body.passcode || '').trim();
@@ -116,11 +115,12 @@ export default async (req) => {
       });
     }
     if (passcodeMatches(serverPasscode, providedPasscode)) {
+      const isVertexExpress = serverKey.startsWith('AQ.');
       return respond(200, {
         ok: true,
         serverConfigured: true,
         unlocked: true,
-        provider: gatewayBase ? 'netlify-ai-gateway' : 'netlify-env'
+        provider: isVertexExpress ? 'google-vertex-express' : 'google-gemini-direct'
       });
     }
     return respond(401, {
@@ -151,11 +151,17 @@ export default async (req) => {
     }
   }
 
-  if (!userKey && !hasServerAI) {
+  const activeKey = userKey || serverKey;
+  if (!activeKey) {
     return respond(200, { ok: false, noKey: true, message: 'No Gemini API key configured on server.' });
   }
 
-  const ai = userKey ? new GoogleGenAI({ apiKey: userKey }) : new GoogleGenAI({});
+  // Explicitly bind to direct Google Gemini or Vertex AI Express so Netlify AI Gateway is NEVER used
+  const isVertexExpress = activeKey.startsWith('AQ.');
+  const providerName = isVertexExpress ? 'google-vertex-express' : 'google-gemini-direct';
+  const ai = isVertexExpress
+    ? new GoogleGenAI({ vertexai: true, apiKey: activeKey })
+    : new GoogleGenAI({ apiKey: activeKey, httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com' } });
   const mode = body.mode === 'render' ? 'render' : 'design';
   const images = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
 
@@ -198,7 +204,7 @@ export default async (req) => {
     }
 
     // mode === 'design'
-    const model = String(body.model || 'gemini-3.8-flash').replace(/[^a-zA-Z0-9._-]/g, '');
+    const model = String(body.model || 'gemini-2.5-flash').replace(/[^a-zA-Z0-9._-]/g, '');
     const userText = [
       'USER REQUEST: ' + String(body.prompt || ''),
       'CURRENTLY PLACED ITEMS: ' + JSON.stringify(body.placedItems || []),
@@ -231,7 +237,7 @@ export default async (req) => {
     return respond(200, {
       ok: true,
       result,
-      provider: userKey ? 'user-key' : (gatewayBase ? 'netlify-ai-gateway' : 'netlify-env')
+      provider: providerName
     });
   } catch (err) {
     return respond(200, { ok: false, error: err && err.message ? err.message : 'AI request failed' });

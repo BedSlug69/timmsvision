@@ -8,7 +8,7 @@
   var room = TV.room;
 
   var AI_SETTINGS_KEY = 'timms_vision_ai_settings_v1';
-  var DEFAULT_MODEL = 'gemini-3.8-flash';
+  var DEFAULT_MODEL = 'gemini-2.5-flash';
   var DEFAULT_RENDER_MODEL = 'gemini-2.5-flash-image';
 
   var settings = {
@@ -23,7 +23,8 @@
     if (saved && typeof saved === 'object') {
       settings.apiKey = String(saved.apiKey || '').trim();
       settings.passcode = String(saved.passcode || '').trim();
-      settings.model = String(saved.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+      var savedModel = String(saved.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+      settings.model = (savedModel === 'gemini-3.8-flash') ? DEFAULT_MODEL : savedModel;
       settings.renderModel = String(saved.renderModel || DEFAULT_RENDER_MODEL).trim() || DEFAULT_RENDER_MODEL;
     }
   } catch (e) {}
@@ -881,8 +882,8 @@
         model: settings.model
       };
 
-      // Path 1: Personal API key in Settings -> call Gemini REST directly (works locally & on Netlify)
-      if (settings.apiKey) {
+      // Path 1: Personal AIza API key in Settings -> call Gemini REST directly (AQ. Vertex Express keys route via Netlify function)
+      if (settings.apiKey && settings.apiKey.indexOf('AQ.') !== 0) {
         return callGeminiDirectDesign(payload)
           .then(function(res) {
             if (res && res.ok && res.result) {
@@ -975,7 +976,7 @@
     var snapshot = TV.getSnapshotDataURL('image/png');
     var imgs = [snapshot].concat(attachments.map(function(a) { return a.dataUrl; }));
 
-    if (settings.apiKey) {
+    if (settings.apiKey && settings.apiKey.indexOf('AQ.') !== 0) {
       setBusy(true, 'Rendering...');
       callGeminiDirectRender(stylePrompt, imgs)
         .then(function(res) { showRenderModal(snapshot, res.imageDataUrl, ''); })
@@ -992,6 +993,7 @@
         mode: 'render',
         prompt: stylePrompt,
         images: imgs,
+        apiKey: settings.apiKey || '',
         renderModel: settings.renderModel,
         passcode: settings.passcode || ''
       })
