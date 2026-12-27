@@ -904,6 +904,7 @@
     var matSeal = new THREE.MeshLambertMaterial({ color: 0x2563eb });
     var matHeader = new THREE.MeshLambertMaterial({ color: 0xe5c590 });
     var matCripple = new THREE.MeshLambertMaterial({ color: 0xd9b37c });
+    var matBlocking = new THREE.MeshLambertMaterial({ color: 0xc29356 });
     var matFiller = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     var matHouse = new THREE.MeshLambertMaterial({ map: makeLapTex() });
     var matJutOut = new THREE.MeshLambertMaterial({ map: makeLapTex() });
@@ -1152,10 +1153,48 @@
       place(groups.fillers, fillerW, jackH, STUD_D, leftC, plateTop + jackH / 2, 0, matFiller, meta);
       place(groups.fillers, fillerW, jackH, STUD_D, rightC, plateTop + jackH / 2, 0, matFiller, meta);
 
-      // Lower Cripples (3 evenly spaced inside safeRoW between jack studs)
-      for (var ci = 1; ci <= 3; ci++) {
-        var cx = center - safeRoW / 2 + (safeRoW * ci) / 4;
-        place(groups.cripples, STUD_T, crippleH, STUD_D, cx, plateTop + crippleH / 2, 0, matCripple, meta);
+      // Lower Cripples (Evenly Spaced or 12"/16"/24" On-Center inside safeRoW between jack studs)
+      var roLeft = center - safeRoW / 2;
+      var roRight = center + safeRoW / 2;
+      var cMode = opts.crippleMode || 'even';
+      var cCountReq = (opts.crippleCount !== undefined && opts.crippleCount !== null) ? Math.max(0, Math.min(8, Math.round(Number(opts.crippleCount)))) : 3;
+      var crippleXs = [];
+      if (cMode === '16oc' || cMode === '12oc' || cMode === '24oc') {
+        var ocStep = cMode === '12oc' ? 12 : (cMode === '24oc' ? 24 : 16);
+        for (var pos = roLeft + ocStep; pos <= roRight - STUD_T * 1.5; pos += ocStep) {
+          crippleXs.push(pos);
+        }
+      } else {
+        for (var ci = 1; ci <= cCountReq; ci++) {
+          crippleXs.push(roLeft + (safeRoW * ci) / (cCountReq + 1));
+        }
+      }
+      for (var k = 0; k < crippleXs.length; k++) {
+        place(groups.cripples, STUD_T, crippleH, STUD_D, crippleXs[k], plateTop + crippleH / 2, 0, matCripple, meta);
+      }
+
+      // Compute exact clear stud cavities (for electrical boxes & horizontal 2x4 blocking cuts)
+      var cavities = [];
+      var prevRight = roLeft;
+      for (var kv = 0; kv < crippleXs.length; kv++) {
+        var cLeftFace = crippleXs[kv] - STUD_T / 2;
+        if (cLeftFace - prevRight > 0.25) {
+          cavities.push({ start: prevRight, end: cLeftFace, len: cLeftFace - prevRight });
+        }
+        prevRight = crippleXs[kv] + STUD_T / 2;
+      }
+      if (roRight - prevRight > 0.25) {
+        cavities.push({ start: prevRight, end: roRight, len: roRight - prevRight });
+      }
+
+      // Optional Horizontal 2x4 Blocking inside knee wall (for outlets, switches, cabinet cleats)
+      var hasBlocking = !!opts.hasBlocking;
+      var blkY = Math.max(plateTop + STUD_T / 2 + 0.4, Math.min(sillBot - STUD_T / 2 - 0.4, Number(opts.blockingY || 18)));
+      if (hasBlocking && crippleH > STUD_T + 1.5) {
+        for (var bk = 0; bk < cavities.length; bk++) {
+          var cav = cavities[bk];
+          place(groups.cripples, cav.len, STUD_T, STUD_D, (cav.start + cav.end) / 2, blkY, 0, matBlocking, meta);
+        }
       }
 
       // Window unit: non-overlapping perimeter vinyl frame + center meeting rail/stile + clear double-sided glass
@@ -1244,16 +1283,20 @@
       var pC = dPos(center, plateTop + crippleH / 2, 4.2);
       var pP = dPos(center, dy + 1.0, 4.2);
       var pF = dPos(leftC, sideMidY, 4.2);
+      var cBadgePrefix = (cMode === '16oc' ? '16"OC ' : cMode === '12oc' ? '12"OC ' : cMode === '24oc' ? '24"OC ' : '') + crippleXs.length + '× ';
       addDimLabel('H:' + fmtIn(dispHeader), pH[0], pH[1], pH[2], '#fde68a', '#0f172a', 'headers');
       addDimLabel('S:' + fmtIn(safeRoW) + ' RO', pS[0], pS[1], pS[2], '#fcd34d', '#0f172a', 'headers');
-      addDimLabel('C:~' + crippleH.toFixed(1) + '"', pC[0], pC[1], pC[2], '#fdba74', '#0f172a', 'cripples');
+      addDimLabel('C:' + cBadgePrefix + '~' + crippleH.toFixed(1) + '"', pC[0], pC[1], pC[2], '#fdba74', '#0f172a', 'cripples');
       addDimLabel('P:' + fmtIn(dispSpan), pP[0], pP[1], pP[2], '#86efac', '#0f172a', 'plates');
       addDimLabel('F:' + fillerW.toFixed(2) + '"', pF[0], pF[1], pF[2], '#fb923c', '#0f172a', 'fillers');
 
       return {
         bayId: opts.bayId, label: opts.label, wall: opts.wallName,
         plateLen: dispSpan, headerLen: dispHeader, sillLen: safeRoW,
-        roH: opts.roH, fillerW: fillerW, crippleH: crippleH, sillTop: sillTop
+        roH: opts.roH, fillerW: fillerW, crippleH: crippleH, sillTop: sillTop,
+        crippleMode: cMode, crippleCount: crippleXs.length,
+        hasBlocking: hasBlocking, blockingY: blkY,
+        cavities: cavities.map(function(cv) { return cv.len; })
       };
     }
 
@@ -1279,7 +1322,10 @@
       var out = {};
       for (var i = 0; i < BAY_DEFS.length; i++) {
         var d = BAY_DEFS[i].def;
-        out[BAY_DEFS[i].id] = { span: d.span, headerLen: d.headerLen, roW: d.roW, roH: d.roH, linked: d.linked };
+        out[BAY_DEFS[i].id] = {
+          span: d.span, headerLen: d.headerLen, roW: d.roW, roH: d.roH, linked: d.linked,
+          crippleMode: 'even', crippleCount: 3, hasBlocking: false, blockingY: 18
+        };
       }
       return out;
     }
@@ -1333,6 +1379,7 @@
           axis: 'z', fixedCoord: Z_FRONT, start: mx, span: mSpan, nominalSpan: mCfg.span,
           headerLen: mCfg.linked ? null : mCfg.headerLen,
           roW: mCfg.roW, roH: mCfg.roH, label: 'Main Wall Bay ' + (mi + 1) + ' (4040 Slider)', isSlider: true, outDir: 1,
+          crippleMode: mCfg.crippleMode, crippleCount: mCfg.crippleCount, hasBlocking: mCfg.hasBlocking, blockingY: mCfg.blockingY,
           trimStartBase: (mi === 0), trimEndBase: (mi === 2)
         });
         mx += mSpan;
@@ -1361,6 +1408,7 @@
           axis: 'x', fixedCoord: X_LEFT, start: sz, span: sSpan, nominalSpan: sCfg.span,
           headerLen: sCfg.linked ? null : sCfg.headerLen,
           roW: sCfg.roW, roH: sCfg.roH, label: 'Smaller Wall Bay ' + (si + 1) + ' (3040 SH)', isSlider: false, outDir: -1,
+          crippleMode: sCfg.crippleMode, crippleCount: sCfg.crippleCount, hasBlocking: sCfg.hasBlocking, blockingY: sCfg.blockingY,
           trimFrontBead: (si === 2)
         });
         sz += sSpan;
@@ -1392,7 +1440,8 @@
         bayId: 'door-left', wallName: 'Door Wall (+X)',
         axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dLeftSpan, nominalSpan: dlCfg.span,
         headerLen: dlCfg.linked ? null : dlCfg.headerLen,
-        roW: dlCfg.roW, roH: dlCfg.roH, label: 'Door Wall Left Bay (2844 SH)', isSlider: false, outDir: 1
+        roW: dlCfg.roW, roH: dlCfg.roH, label: 'Door Wall Left Bay (2844 SH)', isSlider: false, outDir: 1,
+        crippleMode: dlCfg.crippleMode, crippleCount: dlCfg.crippleCount, hasBlocking: dlCfg.hasBlocking, blockingY: dlCfg.blockingY
       });
       dz += dLeftSpan;
 
@@ -1485,6 +1534,7 @@
         axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dRightSpan, nominalSpan: drCfg.span,
         headerLen: drCfg.linked ? null : drCfg.headerLen,
         roW: drCfg.roW, roH: drCfg.roH, label: 'Door Wall Right Bay (2844 SH)', isSlider: false, outDir: 1,
+        crippleMode: drCfg.crippleMode, crippleCount: drCfg.crippleCount, hasBlocking: drCfg.hasBlocking, blockingY: drCfg.blockingY,
         trimFrontBead: true
       });
 
@@ -1552,6 +1602,18 @@
       if (patch.roH !== undefined) {
         cur.roH = Math.max(18, Math.min(83, Math.round(Number(patch.roH) * 16) / 16));
       }
+      if (patch.crippleMode !== undefined) {
+        cur.crippleMode = ['even', '16oc', '12oc', '24oc'].indexOf(patch.crippleMode) >= 0 ? patch.crippleMode : 'even';
+      }
+      if (patch.crippleCount !== undefined) {
+        cur.crippleCount = Math.max(0, Math.min(8, Math.round(Number(patch.crippleCount))));
+      }
+      if (patch.hasBlocking !== undefined) {
+        cur.hasBlocking = !!patch.hasBlocking;
+      }
+      if (patch.blockingY !== undefined) {
+        cur.blockingY = Math.max(8, Math.min(34, Math.round(Number(patch.blockingY) * 4) / 4));
+      }
 
       rebuildPorchFraming();
       if (!skipNotify) {
@@ -1582,6 +1644,55 @@
         ? ('Header: ' + formatFracInches(cut.headerLen) + ' (flush @ 84"). Fillers: ' + formatFracInches(cut.fillerW) + ' ×2.')
         : ('Header: ' + formatFracInches(cut.headerLen) + ' • Sill: ' + formatFracInches(cut.sillLen) + ' • Fillers: ' + formatFracInches(cut.fillerW) + ' ×2 • Cripples: ~' + cut.crippleH.toFixed(1) + '".');
 
+      var studSection = '';
+      if (!cut.isDoor) {
+        var cm = cfg.crippleMode || 'even';
+        var cc = cfg.crippleCount !== undefined ? cfg.crippleCount : 3;
+        var cavStr = (cut.cavities && cut.cavities.length)
+          ? cut.cavities.map(function(v) { return formatFracInches(v); }).join(' | ')
+          : '';
+        studSection =
+          '<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--panel-border);">' +
+            '<div style="font-size:10px;text-transform:uppercase;letter-spacing:0.6px;color:#fdba74;font-weight:700;margin-bottom:4px;">Cripple Studs &amp; Blocking</div>' +
+            '<div class="door-cfg-row">' +
+              '<label>Stud Layout (' + cut.crippleCount + ' cripple' + (cut.crippleCount === 1 ? '' : 's') + ')</label>' +
+              '<select class="select-input" id="be-cmode">' +
+                '<option value="even"' + (cm === 'even' ? ' selected' : '') + '>Evenly Spaced (Custom Count)</option>' +
+                '<option value="16oc"' + (cm === '16oc' ? ' selected' : '') + '>16" On-Center (Standard)</option>' +
+                '<option value="12oc"' + (cm === '12oc' ? ' selected' : '') + '>12" On-Center (Heavy / Cabinets)</option>' +
+                '<option value="24oc"' + (cm === '24oc' ? ' selected' : '') + '>24" On-Center (Wide Bays)</option>' +
+              '</select>' +
+            '</div>' +
+            (cm === 'even'
+              ? '<div class="mini-row" style="margin-top:4px;align-items:center;">' +
+                  '<span style="font-size:11px;color:var(--muted);flex:1;">Cripple Count: <strong>' + cc + '</strong></span>' +
+                  '<button class="mini-btn" id="be-cc-dec" style="flex:0 0 32px;">−</button>' +
+                  '<button class="mini-btn" id="be-cc-inc" style="flex:0 0 32px;">+</button>' +
+                '</div>'
+              : '') +
+            '<label class="toggle-row" style="font-size:11px;padding:4px 0 2px;">' +
+              '<input type="checkbox" id="be-blk"' + (cfg.hasBlocking ? ' checked' : '') + ' />Horizontal 2×4 Blocking (Outlets / Cleats)' +
+            '</label>' +
+            (cfg.hasBlocking
+              ? '<div class="slider-row" style="margin:3px 0 5px;">Blocking Height: <span id="be-blky-val">' + formatFracInches(cut.blockingY) + '</span> AFF' +
+                  '<input type="range" id="be-blky" min="10" max="' + Math.max(14, Math.floor(cut.sillTop - 4)) + '" step="0.5" value="' + Number(cut.blockingY.toFixed(2)) + '" />' +
+                  '<div class="mini-row" style="margin-top:3px;">' +
+                    '<button class="mini-btn" data-by="18">18" Outlet</button>' +
+                    '<button class="mini-btn" data-by="24">24" Mid</button>' +
+                    '<button class="mini-btn" data-by="28">28" High</button>' +
+                  '</div>' +
+                '</div>'
+              : '') +
+            '<div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.35;">' +
+              'Clear cavities: <strong style="color:#e2e8f0;">' + cavStr + '</strong>' +
+              (cfg.hasBlocking ? ('<br />Blocking cuts @ ' + formatFracInches(cut.blockingY) + ': <strong style="color:#fdba74;">' + cut.cavities.length + ' pcs</strong>') : '') +
+            '</div>' +
+            '<div class="mini-row" style="margin-top:5px;">' +
+              '<button class="mini-btn" id="be-apply-studs-all">Apply Studs/Blocking to All Bays</button>' +
+            '</div>' +
+          '</div>';
+      }
+
       host.innerHTML =
         '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--panel-border);">' +
           '<div style="font-size:10px;text-transform:uppercase;letter-spacing:0.6px;color:var(--accent);font-weight:700;margin-bottom:5px;">Edit Board Lengths (Live 3D)</div>' +
@@ -1611,9 +1722,10 @@
               '<input type="number" class="text-input" id="be-roh" step="0.125" min="18" max="83" value="' + Number(cfg.roH.toFixed(4)) + '" />' +
             '</div>' +
           '</div>' +
+          studSection +
           '<div style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.4;background:rgba(15,23,42,0.55);padding:5px 7px;border-radius:5px;">' +
             '<strong>Aligned Cuts:</strong> Plate ' + formatFracInches(cut.plateLen) + ' • Header ' + formatFracInches(cut.headerLen) + ' • ' +
-            (cut.isDoor ? ('Door RO ' + formatFracInches(cut.sillLen)) : ('Sill ' + formatFracInches(cut.sillLen) + ' • Cripples ~' + cut.crippleH.toFixed(1) + '"')) +
+            (cut.isDoor ? ('Door RO ' + formatFracInches(cut.sillLen)) : ('Sill ' + formatFracInches(cut.sillLen) + ' • ' + cut.crippleCount + '× Cripples ~' + cut.crippleH.toFixed(1) + '"')) +
             ' • Fillers ' + formatFracInches(cut.fillerW) + ' ×2' +
           '</div>' +
           '<div class="mini-row" style="margin-top:6px;">' +
@@ -1637,9 +1749,50 @@
       if (hdrInp) hdrInp.onchange = function() { updateBayBoard(bayId, { headerLen: parseFloat(this.value) }); };
       document.getElementById('be-row').onchange = function() { updateBayBoard(bayId, { roW: parseFloat(this.value) }); };
       document.getElementById('be-roh').onchange = function() { updateBayBoard(bayId, { roH: parseFloat(this.value) }); };
+      var cmSel = document.getElementById('be-cmode');
+      if (cmSel) cmSel.onchange = function() { updateBayBoard(bayId, { crippleMode: this.value }); };
+      var ccDec = document.getElementById('be-cc-dec');
+      if (ccDec) ccDec.onclick = function() { updateBayBoard(bayId, { crippleCount: (cfg.crippleCount !== undefined ? cfg.crippleCount : 3) - 1 }); };
+      var ccInc = document.getElementById('be-cc-inc');
+      if (ccInc) ccInc.onclick = function() { updateBayBoard(bayId, { crippleCount: (cfg.crippleCount !== undefined ? cfg.crippleCount : 3) + 1 }); };
+      var blkCb = document.getElementById('be-blk');
+      if (blkCb) blkCb.onchange = function() { updateBayBoard(bayId, { hasBlocking: this.checked }); };
+      var blkRng = document.getElementById('be-blky');
+      if (blkRng) {
+        blkRng.oninput = function() {
+          var vEl = document.getElementById('be-blky-val');
+          if (vEl) vEl.textContent = formatFracInches(parseFloat(this.value));
+        };
+        blkRng.onchange = function() { updateBayBoard(bayId, { blockingY: parseFloat(this.value) }); };
+      }
+      host.querySelectorAll('button[data-by]').forEach(function(btn) {
+        btn.onclick = function() { updateBayBoard(bayId, { blockingY: parseFloat(btn.getAttribute('data-by')) }); };
+      });
+      var applyAllBtn = document.getElementById('be-apply-studs-all');
+      if (applyAllBtn) {
+        applyAllBtn.onclick = function() {
+          for (var i = 0; i < BAY_DEFS.length; i++) {
+            var bd = BAY_DEFS[i];
+            if (!bd.isDoor && framingConfig[bd.id]) {
+              framingConfig[bd.id].crippleMode = cfg.crippleMode || 'even';
+              framingConfig[bd.id].crippleCount = cfg.crippleCount !== undefined ? cfg.crippleCount : 3;
+              framingConfig[bd.id].hasBlocking = !!cfg.hasBlocking;
+              framingConfig[bd.id].blockingY = cfg.blockingY || 18;
+            }
+          }
+          rebuildPorchFraming();
+          if (window.TimmsVision && window.TimmsVision.Projects && window.TimmsVision.Projects.scheduleAutoSave) {
+            window.TimmsVision.Projects.scheduleAutoSave();
+          }
+          showToast('Applied cripple spacing & blocking to all 8 window bays');
+        };
+      }
       document.getElementById('be-reset-bay').onclick = function() {
         if (!def) return;
-        framingConfig[bayId] = { span: def.def.span, headerLen: def.def.headerLen, roW: def.def.roW, roH: def.def.roH, linked: true };
+        framingConfig[bayId] = {
+          span: def.def.span, headerLen: def.def.headerLen, roW: def.def.roW, roH: def.def.roH, linked: true,
+          crippleMode: 'even', crippleCount: 3, hasBlocking: false, blockingY: 18
+        };
         rebuildPorchFraming();
         if (window.TimmsVision && window.TimmsVision.Projects && window.TimmsVision.Projects.scheduleAutoSave) {
           window.TimmsVision.Projects.scheduleAutoSave();
@@ -1681,12 +1834,20 @@
           var isMod = Math.abs(framingConfig[b.id].span - b.def.span) > 0.001 ||
                       Math.abs(framingConfig[b.id].roW - b.def.roW) > 0.001 ||
                       Math.abs(framingConfig[b.id].roH - b.def.roH) > 0.001 ||
-                      !framingConfig[b.id].linked;
+                      !framingConfig[b.id].linked ||
+                      (framingConfig[b.id].crippleMode && framingConfig[b.id].crippleMode !== 'even') ||
+                      (framingConfig[b.id].crippleCount !== undefined && framingConfig[b.id].crippleCount !== 3) ||
+                      !!framingConfig[b.id].hasBlocking;
+          var studTag = '';
+          if (!c.isDoor) {
+            var mLbl = c.crippleMode === '16oc' ? '16"OC' : c.crippleMode === '12oc' ? '12"OC' : c.crippleMode === '24oc' ? '24"OC' : (c.crippleCount + '×');
+            studTag = ' • Studs: <strong style="color:#fdba74;">' + mLbl + '</strong>' + (c.hasBlocking ? (' + Blk@' + Math.round(c.blockingY) + '"') : '');
+          }
           html +=
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 6px;margin-bottom:4px;background:rgba(15,23,42,0.62);border:1px solid ' + (isMod ? 'var(--accent)' : 'var(--panel-border)') + ';border-radius:5px;">' +
               '<div style="min-width:0;font-size:10.5px;line-height:1.3;">' +
                 '<div style="font-weight:700;color:var(--text);">' + b.label.replace(/\s*\([^)]*\)/, '') + (isMod ? ' <span style="color:var(--accent);">●</span>' : '') + '</div>' +
-                '<div style="color:var(--muted);">Plate: <strong style="color:#86efac;">' + formatFracInches(c.plateLen) + '</strong> • Hdr: <strong style="color:#fde68a;">' + formatFracInches(c.headerLen) + '</strong> • ' + (c.isDoor ? 'DR' : 'Sill') + ': ' + formatFracInches(c.sillLen) + ' • F: ' + c.fillerW.toFixed(2) + '"</div>' +
+                '<div style="color:var(--muted);">Plate: <strong style="color:#86efac;">' + formatFracInches(c.plateLen) + '</strong> • Hdr: <strong style="color:#fde68a;">' + formatFracInches(c.headerLen) + '</strong> • ' + (c.isDoor ? 'DR' : 'Sill') + ': ' + formatFracInches(c.sillLen) + studTag + '</div>' +
               '</div>' +
               '<button class="mini-btn primary" data-edit-bay="' + b.id + '" style="flex:0 0 auto;padding:4px 8px;font-size:10px;">Edit</button>' +
             '</div>';
@@ -2312,6 +2473,10 @@
               base[bid].roW = Number(cfg[bid].roW) || base[bid].roW;
               base[bid].roH = Number(cfg[bid].roH) || base[bid].roH;
               base[bid].linked = cfg[bid].linked !== false;
+              base[bid].crippleMode = ['even', '16oc', '12oc', '24oc'].indexOf(cfg[bid].crippleMode) >= 0 ? cfg[bid].crippleMode : 'even';
+              base[bid].crippleCount = (cfg[bid].crippleCount !== undefined && cfg[bid].crippleCount !== null) ? Math.max(0, Math.min(8, Math.round(Number(cfg[bid].crippleCount)))) : 3;
+              base[bid].hasBlocking = !!cfg[bid].hasBlocking;
+              base[bid].blockingY = Number(cfg[bid].blockingY) || 18;
             }
           }
         }
