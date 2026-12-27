@@ -62,8 +62,8 @@
   }
   .tabs { display: flex; border-bottom: 1px solid var(--panel-border); }
   .tab {
-    flex: 1; padding: 9px 2px; background: transparent; border: none; color: var(--muted);
-    font-size: 10.5px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent;
+    flex: 1; padding: 9px 1px; background: transparent; border: none; color: var(--muted);
+    font-size: 9.6px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent;
     white-space: nowrap;
   }
   .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
@@ -240,11 +240,11 @@
   .layout-item button:hover { border-color: var(--accent); }
   .layout-item button.li-del { color: #fca5a5; }
 
-  /* Floating Furniture Inspector */
-  #furn-inspector { display: none; width: 268px; max-height: calc(100vh - 150px); overflow-y: auto; }
-  #furn-inspector.show { display: block; }
-  #furn-inspector h4 { font-size: 12.5px; color: var(--accent); margin-bottom: 4px; padding-right: 18px; line-height: 1.25; }
-  #furn-inspector .close-ins {
+  /* Floating Furniture & Electrical Inspectors */
+  #furn-inspector, #elec-inspector { display: none; width: 268px; max-height: calc(100vh - 150px); overflow-y: auto; }
+  #furn-inspector.show, #elec-inspector.show { display: block; }
+  #furn-inspector h4, #elec-inspector h4 { font-size: 12.5px; color: var(--accent); margin-bottom: 4px; padding-right: 18px; line-height: 1.25; }
+  #furn-inspector .close-ins, #elec-inspector .close-ins {
     float: right; background: none; border: none; color: var(--muted); font-size: 15px; cursor: pointer;
   }
   .warn-pill {
@@ -418,7 +418,7 @@
     .cam-btn { padding: 6px 8px; font-size: 10.5px; }
     #hud-top-right { max-width: 235px; }
     #install-app-btn { padding: 6px 11px; font-size: 11.5px; }
-    #inspector, #furn-inspector { width: 230px; }
+    #inspector, #furn-inspector, #elec-inspector { width: 230px; }
   }
 </style>
 </head>
@@ -448,6 +448,7 @@
       <button class="tab" data-tab="projects">Projects</button>
       <button class="tab active" data-tab="layers">Layers</button>
       <button class="tab" data-tab="furnish">Furnish</button>
+      <button class="tab" data-tab="electric">Electric</button>
       <button class="tab" data-tab="ai">AI Studio</button>
       <button class="tab" data-tab="cutlist">Cut List</button>
     </div>
@@ -527,6 +528,7 @@
 
     <div class="sb-body" id="tab-furnish" style="display:none;"></div>
 
+    <div class="sb-body" id="tab-electric" style="display:none;"></div>
     <div class="sb-body" id="tab-ai" style="display:none;"></div>
 
     <div class="sb-body" id="tab-cutlist" style="display:none;">
@@ -583,6 +585,7 @@
       <p id="ins-detail"></p>
     </div>
     <div class="hud-pill" id="furn-inspector"></div>
+    <div class="hud-pill" id="elec-inspector"></div>
   </div>
   <div id="tv-toast"></div>
   <div class="modal-backdrop" id="ai-settings-modal"></div>
@@ -2050,6 +2053,7 @@
 <script src="./placement-engine.js"></script>
 <script src="./ai-studio.js"></script>
 <script src="./install-app.js"></script>
+<script src="./electrical-engine.js"></script>
 <script src="./profiles-projects.js"></script>
 <script>
 if ('serviceWorker' in navigator) {

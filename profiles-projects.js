@@ -86,6 +86,7 @@
       },
       doorSwings: { french: 'inswing', masonite: 'inswing' },
       items: [],
+      electrical: { devices: [], runs: [], showOverlay: true },
       createdAt: now,
       updatedAt: now
     };
@@ -97,6 +98,8 @@
       id: meta.id,
       name: meta.name,
       color: meta.color || '#38bdf8',
+      zipCode: String(meta.zipCode || '').replace(/\D/g, '').slice(0, 5),
+      jurisdiction: String(meta.jurisdiction || '').trim().slice(0, 80),
       activeProjectId: proj.id,
       projects: [proj],
       customItems: [],
@@ -174,6 +177,9 @@
     }
     proj.items = Planner.getItems();
     proj.doorSwings = Planner.getDoorSwings ? Planner.getDoorSwings() : proj.doorSwings;
+    if (TV.Electrical && TV.Electrical.exportState) {
+      proj.electrical = TV.Electrical.exportState();
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -246,6 +252,9 @@
       }
 
       Planner.loadProjectState(proj.items || [], proj.doorSwings || { french: 'inswing', masonite: 'inswing' });
+      if (TV.Electrical && TV.Electrical.loadState) {
+        TV.Electrical.loadState(proj.electrical || { devices: [], runs: [], showOverlay: true });
+      }
       persistActiveToLocal();
     } finally {
       isApplyingProject = false;
@@ -280,6 +289,9 @@
     Planner.refreshCatalog();
     updateProfilePill();
 
+    if (TV.Electrical && TV.Electrical.syncProfileZipUI) {
+      TV.Electrical.syncProfileZipUI();
+    }
     var targetProj = null;
     for (var i = 0; i < prof.projects.length; i++) {
       if (prof.projects[i].id === prof.activeProjectId) { targetProj = prof.projects[i]; break; }
@@ -385,6 +397,9 @@
         '<div class="door-cfg-row"><label>Your Name</label>' +
           '<input type="text" class="text-input" id="join-name" placeholder="e.g. Sarah, Jake..." autocomplete="given-name" />' +
         '</div>' +
+        '<div class="door-cfg-row"><label>ZIP Code <span style="opacity:0.7;">(optional — for local electrical codes)</span></label>' +
+          '<input type="text" class="text-input" id="join-zip" placeholder="e.g. 43215" maxlength="5" inputmode="numeric" />' +
+        '</div>' +
         '<div class="color-row" style="margin:6px 0 10px;"><span>Profile Color</span>' +
           '<input type="color" id="join-color" value="#34d399" />' +
         '</div>' +
@@ -412,6 +427,8 @@
     function doJoin() {
       var name = nameInp.value.trim();
       var color = document.getElementById('join-color').value || '#34d399';
+      var zipInp = document.getElementById('join-zip');
+      var zipCode = zipInp ? zipInp.value.replace(/\D/g, '').slice(0, 5) : '';
       var errEl = document.getElementById('join-err');
       if (!name) {
         errEl.textContent = 'Please enter your name to create your profile.';
@@ -426,7 +443,7 @@
       fetch('/.netlify/functions/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'join_profile', joinToken: joinToken, name: name, color: color })
+        body: JSON.stringify({ action: 'join_profile', joinToken: joinToken, name: name, color: color, zipCode: zipCode })
       }).then(function(r) {
         return r.json().catch(function() { return null; }).then(function(d) { return { ok: r.ok, data: d }; });
       }).then(function(res) {
@@ -513,7 +530,14 @@
             '</div>' +
           '</div>' +
           '<div style="font-size:11px;color:var(--muted);line-height:1.4;margin-bottom:10px;">' +
-            'Your projects, furniture layouts, and custom items are private to your profile.' +
+            'Your projects, furniture layouts, electrical plans, and custom items are private to your profile.' +
+          '</div>' +
+          '<div class="door-cfg-row" style="margin-bottom:10px;"><label>ZIP Code (for local electrical &amp; NEC codes)</label>' +
+            '<div class="mini-row" style="margin-top:2px;">' +
+              '<input type="text" class="text-input" id="prof-zip-inp" value="' + escHtml(activeProfile.zipCode || '') + '" placeholder="5-digit US ZIP (e.g. 43215)" maxlength="5" inputmode="numeric" />' +
+              '<button class="mini-btn" id="btn-save-zip" style="flex:0 0 auto;">Save ZIP</button>' +
+            '</div>' +
+            (activeProfile.jurisdiction ? '<div style="font-size:10px;color:var(--accent);margin-top:3px;">⚡ ' + escHtml(activeProfile.jurisdiction) + '</div>' : '') +
           '</div>' +
           '<div class="mini-row">' +
             '<button class="mini-btn primary" id="btn-rename-prof">Rename My Profile</button>' +
@@ -543,6 +567,17 @@
       document.getElementById('btn-sync-prof').onclick = function() {
         syncProfileToCloud(true);
       };
+      var saveZipBtn = document.getElementById('btn-save-zip');
+      if (saveZipBtn) {
+        saveZipBtn.onclick = function() {
+          var z = (document.getElementById('prof-zip-inp').value || '').replace(/\D/g, '').slice(0, 5);
+          activeProfile.zipCode = z;
+          if (!z) activeProfile.jurisdiction = '';
+          syncProfileToCloud(true);
+          if (TV.Electrical && TV.Electrical.syncProfileZipUI) TV.Electrical.syncProfileZipUI();
+          if (TV.showToast) TV.showToast(z ? ('Saved ZIP ' + z + ' to your profile') : 'Cleared ZIP code');
+        };
+      }
       var myLinkBtn = document.getElementById('btn-copy-my-link');
       if (myLinkBtn && myAuth.inviteToken) {
         myLinkBtn.onclick = function() {
@@ -604,7 +639,14 @@
           '<input type="color" id="new-prof-color" value="' + PROFILE_COLORS[profileIndex.length % PROFILE_COLORS.length] + '" style="width:34px;height:30px;border:1px solid var(--btn-border);border-radius:5px;background:none;cursor:pointer;" />' +
           '<button class="mini-btn primary" id="btn-add-prof" style="flex:0 0 auto;">Add</button>' +
         '</div>' +
-        '<div class="mini-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
+        '<div class="door-cfg-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);"><label>ZIP Code for "' + escHtml(activeProfile.name) + '" (Local Electrical Codes)</label>' +
+          '<div class="mini-row" style="margin-top:2px;">' +
+            '<input type="text" class="text-input" id="admin-zip-inp" value="' + escHtml(activeProfile.zipCode || '') + '" placeholder="5-digit US ZIP (e.g. 43215)" maxlength="5" inputmode="numeric" />' +
+            '<button class="mini-btn" id="btn-admin-save-zip" style="flex:0 0 auto;">Save ZIP</button>' +
+          '</div>' +
+          (activeProfile.jurisdiction ? '<div style="font-size:10px;color:var(--accent);margin-top:3px;">⚡ ' + escHtml(activeProfile.jurisdiction) + '</div>' : '') +
+        '</div>' +
+        '<div class="mini-row" style="margin-top:8px;">' +
           '<button class="mini-btn" id="btn-rename-prof">Rename "' + escHtml(activeProfile.name) + '"</button>' +
           (!(TV.Install && TV.Install.isInstalled && TV.Install.isInstalled()) ? '<button class="mini-btn" id="btn-admin-install">📲 Download App</button>' : '') +
         '</div>' +
@@ -614,6 +656,15 @@
     document.getElementById('prof-close').onclick = function() { modal.classList.remove('show'); };
     var signupBtn = document.getElementById('btn-copy-signup-link');
     if (signupBtn) signupBtn.onclick = copyShareableSignupLink;
+    var admZipBtn = document.getElementById('btn-admin-save-zip');
+    if (admZipBtn) admZipBtn.onclick = function() {
+      var z = (document.getElementById('admin-zip-inp').value || '').replace(/\D/g, '').slice(0, 5);
+      activeProfile.zipCode = z;
+      if (!z) activeProfile.jurisdiction = '';
+      syncProfileToCloud(true);
+      if (TV.Electrical && TV.Electrical.syncProfileZipUI) TV.Electrical.syncProfileZipUI();
+      if (TV.showToast) TV.showToast(z ? ('Saved ZIP ' + z + ' for ' + activeProfile.name) : 'Cleared ZIP code');
+    };
     var admInstBtn = document.getElementById('btn-admin-install');
     if (admInstBtn) admInstBtn.onclick = function() {
       modal.classList.remove('show');
@@ -975,8 +1026,19 @@
     openProfileModal: openProfileModal,
     switchProfile: switchProfile,
     syncNow: function() { return syncProfileToCloud(true); },
+    scheduleAutoSave: scheduleAutoSave,
     getActiveProfile: function() { return activeProfile; },
     getActiveProject: getActiveProject,
-    getRole: function() { return userRole; }
+    getRole: function() { return userRole; },
+    getZipCode: function() { return (activeProfile && activeProfile.zipCode) ? String(activeProfile.zipCode) : ''; },
+    getJurisdiction: function() { return (activeProfile && activeProfile.jurisdiction) ? String(activeProfile.jurisdiction) : ''; },
+    setZipCode: function(zip, jurisdiction) {
+      if (!activeProfile) return;
+      var clean = String(zip || '').replace(/\D/g, '').slice(0, 5);
+      activeProfile.zipCode = clean;
+      if (jurisdiction !== undefined) activeProfile.jurisdiction = String(jurisdiction || '').trim().slice(0, 80);
+      else if (!clean) activeProfile.jurisdiction = '';
+      scheduleAutoSave();
+    }
   };
 })();

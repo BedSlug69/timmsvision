@@ -36,6 +36,7 @@ function defaultPorchProject() {
     },
     doorSwings: { french: 'inswing', masonite: 'inswing' },
     items: [],
+    electrical: { devices: [], runs: [], showOverlay: true },
     createdAt: now,
     updatedAt: now
   };
@@ -50,10 +51,13 @@ function defaultProfileIndex() {
 
 function makeInitialProfile(meta) {
   const proj = defaultPorchProject();
+  const cleanZip = String(meta.zipCode || '').replace(/\D/g, '').slice(0, 5);
   return {
     id: meta.id,
     name: meta.name,
     color: meta.color || '#38bdf8',
+    zipCode: cleanZip,
+    jurisdiction: String(meta.jurisdiction || '').trim().slice(0, 80),
     activeProjectId: proj.id,
     projects: [proj],
     customItems: [],
@@ -103,8 +107,9 @@ export default async (req) => {
         pid = baseId.slice(0, 32) + '-' + Math.floor(100 + Math.random() * 900);
       }
       const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
+      const cleanZip = String(body.zipCode || '').replace(/\D/g, '').slice(0, 5);
       const meta = { id: pid, name: rawName, color: cleanColor };
-      const prof = makeInitialProfile(meta);
+      const prof = makeInitialProfile({ id: pid, name: rawName, color: cleanColor, zipCode: cleanZip });
       index.push(meta);
       await store.setJSON('profiles/' + pid + '.json', prof);
       await store.setJSON(INDEX_KEY, index);
@@ -245,10 +250,14 @@ export default async (req) => {
       const projects = Array.isArray(incoming.projects) && incoming.projects.length
         ? incoming.projects.slice(0, 30)
         : [defaultPorchProject()];
+      const cleanZip = String(incoming.zipCode || '').replace(/\D/g, '').slice(0, 5);
+      const cleanJuris = String(incoming.jurisdiction || '').trim().slice(0, 80);
       const cleanProfile = {
         id: pid,
         name: cleanName,
         color: cleanColor,
+        zipCode: cleanZip,
+        jurisdiction: cleanJuris,
         activeProjectId: String(incoming.activeProjectId || projects[0].id),
         projects,
         customItems: Array.isArray(incoming.customItems) ? incoming.customItems.slice(0, 40) : [],
