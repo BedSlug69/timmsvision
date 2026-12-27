@@ -144,7 +144,7 @@
     var headers = { 'Content-Type': 'application/json' };
     if (auth.passcode) headers['x-app-passcode'] = auth.passcode;
     if (auth.inviteToken) headers['x-invite-token'] = auth.inviteToken;
-    return fetch('/.netlify/functions/projects', {
+    return fetch('/api/projects', {
       method: 'POST',
       headers: headers,
       body: JSON.stringify(Object.assign({}, payload, {
@@ -368,7 +368,7 @@
         window.prompt('Send this link to anyone to create their own private profile:', url);
       }
     }).catch(function() {
-      if (TV.showToast) TV.showToast('Signup links require live Netlify deployment.');
+      if (TV.showToast) TV.showToast('Signup links require live cloud deployment.');
     });
   }
 
@@ -440,7 +440,7 @@
       btn.textContent = 'Creating profile...';
       errEl.style.display = 'none';
 
-      fetch('/.netlify/functions/projects', {
+      fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'join_profile', joinToken: joinToken, name: name, color: color, zipCode: zipCode })
@@ -495,7 +495,7 @@
         window.prompt('Send this private invite link to ' + (name || pid) + ':', url);
       }
     }).catch(function() {
-      if (TV.showToast) TV.showToast('Private invite links require live Netlify deployment.');
+      if (TV.showToast) TV.showToast('Private invite links require live cloud deployment.');
     });
   }
 
@@ -505,7 +505,7 @@
     if (!modal || !activeProfile) return;
 
     var syncLabel = cloudMode === 'cloud'
-      ? '<span style="color:#4ade80;">☁ Cloud Synced (Netlify)</span>'
+      ? '<span style="color:#4ade80;">☁ Cloud Synced</span>'
       : cloudMode === 'locked'
         ? '<span style="color:#fbbf24;">🔒 Local Only (Open your invite link for cloud sync)</span>'
         : '<span style="color:#38bdf8;">💾 Saved Locally</span>';

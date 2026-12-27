@@ -97,7 +97,7 @@
       updateStatusBadge();
       return Promise.resolve({ unlocked: true });
     }
-    return fetch('/.netlify/functions/ai-studio', {
+    return fetch('/api/ai-studio', {
       method: 'POST',
       headers: functionHeaders(),
       body: JSON.stringify({ mode: 'verify', passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' })
@@ -704,7 +704,7 @@
 
   // ---- Fetch Product URL via Netlify Function (with client-side slug fallback) ----
   function fetchProductInfo(url) {
-    return fetch('/.netlify/functions/fetch-product', {
+    return fetch('/api/fetch-product', {
       method: 'POST',
       headers: functionHeaders(),
       body: JSON.stringify({ url: url, passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' })
@@ -916,7 +916,7 @@
       }
 
       // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured & passcode/invite valid)
-      return fetch('/.netlify/functions/ai-studio', {
+      return fetch('/api/ai-studio', {
         method: 'POST',
         headers: functionHeaders(),
         body: JSON.stringify(Object.assign({}, payload, { passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' }))
@@ -1005,7 +1005,7 @@
     }
 
     setBusy(true, 'Checking AI...');
-    fetch('/.netlify/functions/ai-studio', {
+    fetch('/api/ai-studio', {
       method: 'POST',
       headers: functionHeaders(),
       body: JSON.stringify({
@@ -1040,12 +1040,12 @@
         updateStatusBadge();
         showRenderModal(snapshot, '', (data && data.message) || 'Enter the access passcode in AI Studio or Settings to unlock shared Gemini Concept Renders.');
       } else if (data && data.noKey) {
-        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or set GEMINI_API_KEY in Netlify.');
+        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or sign in with your invite link.');
       } else {
         showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.');
       }
     }).catch(function() {
-      showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or deploy to Netlify with GEMINI_API_KEY.');
+      showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or sign in with your invite link.');
     }).finally(function() {
       setBusy(false);
     });
@@ -1062,7 +1062,7 @@
           '<button class="icon-btn" id="set-close">✕</button>' +
         '</div>' +
         '<div style="font-size:11.5px;color:var(--muted);line-height:1.4;margin-bottom:10px;">' +
-          'Timms Vision works out of the box in <strong>Local Smart Mode</strong>. Enter the shared <strong>Access Passcode</strong> (or use an invite link) to unlock Netlify\'s shared Gemini AI, or enter your own personal Gemini API key below. Stored only in your browser\'s localStorage.' +
+          'Timms Vision works out of the box in <strong>Local Smart Mode</strong>. Enter the shared <strong>Access Passcode</strong> (or use an invite link) to unlock cloud Gemini AI, or enter your own personal Gemini API key below. Stored only in your browser\'s localStorage.' +
         '</div>' +
         '<div class="door-cfg-row"><label>Access Passcode (Shared AI)</label>' +
           '<input type="password" class="text-input" id="set-passcode" value="' + escHtml(settings.passcode) + '" placeholder="Enter access passcode..." />' +

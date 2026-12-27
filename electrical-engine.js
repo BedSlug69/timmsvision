@@ -1212,7 +1212,7 @@
     if (btn) { btn.disabled = true; btn.textContent = '⚡ Designing local-code plan...'; }
     if (statusEl) statusEl.textContent = zip ? ('Checking NEC & local codes for ZIP ' + zip + '...') : 'Generating NEC 2023 electrical plan...';
 
-    fetch('/.netlify/functions/electrical-ai', {
+    fetch('/api/electrical-ai', {
       method: 'POST',
       headers: headers,
       body: JSON.stringify(payload)
