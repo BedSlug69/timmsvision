@@ -1,0 +1,1032 @@
+(function() {
+  'use strict';
+
+  var TV = window.TimmsVision;
+  if (!TV || !TV.Catalog || !TV.Planner) return;
+  var Catalog = TV.Catalog;
+  var Planner = TV.Planner;
+  var room = TV.room;
+
+  var AI_SETTINGS_KEY = 'timms_vision_ai_settings_v1';
+  var DEFAULT_MODEL = 'gemini-2.5-flash';
+  var DEFAULT_RENDER_MODEL = 'gemini-2.5-flash-image';
+
+  var settings = {
+    apiKey: '',
+    model: DEFAULT_MODEL,
+    renderModel: DEFAULT_RENDER_MODEL
+  };
+
+  try {
+    var saved = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      settings.apiKey = String(saved.apiKey || '').trim();
+      settings.model = String(saved.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+      settings.renderModel = String(saved.renderModel || DEFAULT_RENDER_MODEL).trim() || DEFAULT_RENDER_MODEL;
+    }
+  } catch (e) {}
+
+  function saveSettings() {
+    try { localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+    updateStatusBadge();
+  }
+
+  var attachments = [];    // [{ id, name, dataUrl, w, h }]
+  var pendingImport = null; // { name, url, imageDataUrl, w, d, h, mount, isRug, catalogId, colors, note }
+  var isBusy = false;
+
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // ---- Color Dictionary for Local Smart Mode ----
+  var COLOR_WORDS = {
+    cream: '#f3ede0', ivory: '#f6f1e4', beige: '#dfd3bf', tan: '#d2b48c', sand: '#d8c5a8',
+    white: '#f8fafc', offwhite: '#f4f1ea', black: '#1e293b', charcoal: '#334155',
+    gray: '#94a3b8', grey: '#94a3b8', slate: '#64748b',
+    navy: '#1e3a5f', blue: '#60a5fa', sky: '#7dd3fc', teal: '#2a9d8f',
+    sage: '#8aa38c', green: '#5a8a62', olive: '#6b7b4e', forest: '#2d5a3d',
+    pink: '#f4a2b8', blush: '#efc2c8', rose: '#e08d9d', coral: '#e87a64',
+    terracotta: '#c46a4a', rust: '#b3593a', orange: '#e67e22',
+    yellow: '#eab308', mustard: '#d4a017', gold: '#c9a24b',
+    brown: '#7c5330', walnut: '#614027', oak: '#c49a6c', maple: '#d9b98c',
+    pine: '#cfa978', natural: '#d4b483', espresso: '#3b2618', wood: '#b88d59'
+  };
+
+  function detectColor(text) {
+    var lower = String(text || '').toLowerCase();
+    var keys = Object.keys(COLOR_WORDS);
+    for (var i = 0; i < keys.length; i++) {
+      var re = new RegExp('\\b' + keys[i] + '\\b', 'i');
+      if (re.test(lower)) return COLOR_WORDS[keys[i]];
+    }
+    return null;
+  }
+
+  // ---- Rich Synonym Dictionary for All ~48 Built-In Items ----
+  var SYNONYMS = [
+    { id: 'play-kitchen', terms: ['play kitchen', 'kids kitchen', 'toy kitchen', 'kitchenette', 'kitchen'] },
+    { id: 'art-easel', terms: ['art easel', 'kids easel', 'chalkboard easel', 'easel'] },
+    { id: 'montessori-cubby', terms: ['montessori cubby', 'montessori', 'toy organizer', 'toy cubby', 'cubby shelf', 'cubby'] },
+    { id: 'play-couch', terms: ['play couch', 'nugget', 'modular sofa', 'kids couch', 'play sofa'] },
+    { id: 'craft-table-set', terms: ['craft table', 'activity table', 'kids table', 'art table'] },
+    { id: 'reading-teepee', terms: ['teepee', 'play tent', 'reading tent', 'tent'] },
+    { id: 'kids-bookshelf', terms: ['kids bookshelf', 'forward facing bookshelf', 'sling bookshelf', 'children bookshelf'] },
+    { id: 'lego-table', terms: ['lego table', 'train table', 'block table', 'play table'] },
+    { id: 'dollhouse', terms: ['dollhouse', 'doll house', 'toy barn', 'miniature barn'] },
+    { id: 'toy-chest', terms: ['toy chest', 'toy box', 'storage bench'] },
+    { id: 'base-cab-24', terms: ['24 base cabinet', '24" base cabinet', '24 inch base cabinet', '24 inch cabinet', '24" cabinet'] },
+    { id: 'base-cab-30', terms: ['30 base cabinet', '30" base cabinet', '30 inch base cabinet', '30 inch cabinet', '30" cabinet'] },
+    { id: 'base-cab-36', terms: ['36 base cabinet', '36" base cabinet', '36 inch base cabinet', '36 inch cabinet', '36" cabinet', 'base cabinet', 'cabinet'] },
+    { id: 'tall-pantry', terms: ['tall pantry', 'pantry', 'linen cabinet', 'locker cabinet', 'tall cabinet'] },
+    { id: 'hall-tree', terms: ['hall tree', 'mudroom', 'coat rack bench', 'cubby bench'] },
+    { id: 'cube-9', terms: ['9 cube', '9-cube', 'nine cube'] },
+    { id: 'cube-6', terms: ['6 cube', '6-cube', 'six cube', 'cube organizer', 'cube shelf'] },
+    { id: 'credenza', terms: ['credenza', 'sideboard', 'media console', 'buffet', 'tv stand'] },
+    { id: 'floating-shelf', terms: ['floating shelf', 'floating shelves', 'wall shelf', 'wall shelves'] },
+    { id: 'upper-cabinet', terms: ['upper cabinet', 'wall cabinet', 'upper wall cabinet'] },
+    { id: 'bookcase-low', terms: ['low bookcase', 'short bookcase', 'low shelf'] },
+    { id: 'bookcase-tall', terms: ['tall bookcase', 'bookcase', 'bookshelf'] },
+    { id: 'sectional-l', terms: ['sectional', 'l-shaped', 'l shaped', 'chaise sofa'] },
+    { id: 'loveseat', terms: ['loveseat', 'love seat', '2-seat sofa', 'small sofa'] },
+    { id: 'sofa-3seat', terms: ['sofa', 'couch', '3-seat'] },
+    { id: 'swivel-glider', terms: ['swivel glider', 'swivel chair', 'swivel', 'glider', 'rocker', 'rocking chair'] },
+    { id: 'armchair', terms: ['armchair', 'accent chair', 'club chair', 'reading chair', 'lounge chair', 'chair'] },
+    { id: 'storage-ottoman', terms: ['storage ottoman', 'ottoman', 'footstool'] },
+    { id: 'pouf', terms: ['pouf', 'beanbag', 'bean bag', 'floor pillow'] },
+    { id: 'coffee-round', terms: ['round coffee table', 'round table'] },
+    { id: 'coffee-rect', terms: ['coffee table'] },
+    { id: 'side-table', terms: ['side table', 'end table', 'nightstand', 'accent table'] },
+    { id: 'console-table', terms: ['console table', 'sofa table', 'entry table'] },
+    { id: 'bistro-set', terms: ['bistro set', 'bistro table', 'dining set', 'dining table'] },
+    { id: 'writing-desk', terms: ['writing desk', 'compact desk', 'desk'] },
+    { id: 'rug-round-6', terms: ['round rug', 'circle rug', 'jute round'] },
+    { id: 'rug-8x10', terms: ['8x10 rug', "8'x10' rug", '8x10', "8'x10'", 'large rug'] },
+    { id: 'rug-6x9', terms: ['6x9 rug', "6'x9' rug", '6x9', "6'x9'", 'rug'] },
+    { id: 'rug-5x7', terms: ['5x7 rug', "5'x7' rug", '5x7', "5'x7'", 'small rug'] },
+    { id: 'plant-fiddle', terms: ['fiddle leaf', 'fiddle', 'tall plant', 'tree'] },
+    { id: 'plant-monstera', terms: ['monstera', 'potted plant', 'plant'] },
+    { id: 'plant-snake', terms: ['snake plant', 'small plant'] },
+    { id: 'plant-hanging', terms: ['hanging basket', 'hanging plant'] },
+    { id: 'floor-lamp', terms: ['floor lamp', 'lamp', 'standing lamp'] },
+    { id: 'woven-basket', terms: ['woven basket', 'toy basket', 'basket'] },
+    { id: 'wall-art', terms: ['wall art', 'picture frame', 'art frame', 'painting', 'poster'] },
+    { id: 'pet-bed', terms: ['pet bed', 'dog bed', 'cat bed'] },
+    { id: 'ceiling-fan', terms: ['ceiling fan', 'pendant light', 'fan'] }
+  ];
+
+  function matchCatalogId(text) {
+    var lower = String(text || '').toLowerCase();
+    for (var i = 0; i < SYNONYMS.length; i++) {
+      var entry = SYNONYMS[i];
+      for (var j = 0; j < entry.terms.length; j++) {
+        if (lower.indexOf(entry.terms[j]) !== -1) return entry.id;
+      }
+    }
+    return null;
+  }
+
+  function parseDims(text, isRug) {
+    var t = String(text || '');
+    var m = t.match(/(\d+(?:\.\d+)?)\s*(?:"|in\.?|inch(?:es)?)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:"|in\.?|inch(?:es)?)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:"|in\.?|inch(?:es)?)?/i);
+    if (m) return { w: Number(m[1]), d: Number(m[2]), h: Number(m[3]) };
+    var rm = t.match(/\b(3|4|5|6|7|8|9|10)\s*(?:'|ft\.?)?\s*[x×]\s*(5|6|7|8|9|10|11|12)\s*(?:'|ft\.?)?\b/i);
+    if (rm && (isRug || /rug|carpet/i.test(t))) {
+      return { w: Number(rm[2]) * 12, d: Number(rm[1]) * 12, h: 0.35 };
+    }
+    var singleW = t.match(/(\d+(?:\.\d+)?)\s*(?:"|in\.?|-?inch(?:es)?)\b/i);
+    if (singleW) {
+      return { w: Number(singleW[1]), d: null, h: null };
+    }
+    return null;
+  }
+
+  function parseCount(text) {
+    var t = String(text || '').toLowerCase();
+    if (/\btwo\b|\b2\b/.test(t) && !/\b24\b|\b2\s*-?\s*seat\b/.test(t)) return 2;
+    if (/\bthree\b|\b3\b/.test(t) && !/\b30\b|\b36\b|\b3\s*-?\s*seat\b/.test(t)) return 3;
+    if (/\bfour\b|\b4\b/.test(t) && !/\b44\b|\b48\b|\b46\b/.test(t)) return 4;
+    return 1;
+  }
+
+  function parseLocation(text, itemW, itemD, isRug) {
+    var t = String(text || '').toLowerCase();
+    var b = room.getBounds();
+    var lm = room.landmarks;
+
+    // House Wall (-Z)
+    if (/house wall|french door|back wall/.test(t)) {
+      var zH = b.zHouse + itemD / 2 + 0.15;
+      if (/left/.test(t)) {
+        return { x: (lm.houseLeftWall.xMin + lm.houseLeftWall.xMax) / 2, z: zH, rotY: 0, label: 'House Wall (left of French doors)' };
+      }
+      if (/right/.test(t)) {
+        return { x: (lm.houseRightWall.xMin + lm.houseRightWall.xMax) / 2, z: zH, rotY: 0, label: 'House Wall (right of French doors)' };
+      }
+      return { x: (lm.houseLeftWall.xMin + lm.houseLeftWall.xMax) / 2, z: zH, rotY: 0, label: 'House Wall' };
+    }
+
+    // Door Wall (+X)
+    if (/door wall|right wall|masonite|jut[- ]?out/.test(t)) {
+      var xR = b.xRight - itemD / 2 - 0.15;
+      if (/jut[- ]?out/.test(t)) {
+        return { x: xR, z: (lm.doorJutOut.zMin + lm.doorJutOut.zMax) / 2, rotY: -90, label: 'Door Wall jut-out' };
+      }
+      if (/left window|left bay|near house/.test(t)) {
+        return { x: xR, z: (lm.doorLeftBay.zMin + lm.doorLeftBay.zMax) / 2, rotY: -90, label: 'Door Wall (left window bay)' };
+      }
+      if (/right window|right bay|front/.test(t)) {
+        return { x: xR, z: (lm.doorRightBay.zMin + lm.doorRightBay.zMax) / 2, rotY: -90, label: 'Door Wall (right window bay)' };
+      }
+      return { x: xR, z: (lm.doorRightBay.zMin + lm.doorRightBay.zMax) / 2, rotY: -90, label: 'Door Wall' };
+    }
+
+    // Smaller Wall (-X)
+    if (/smaller wall|small wall|left wall/.test(t)) {
+      var xL = b.xLeft + itemD / 2 + 0.15;
+      var zS = /back|house/.test(t) ? -42 : (/front|main/.test(t) ? 42 : 0);
+      return { x: xL, z: zS, rotY: 90, label: 'Smaller Wall' };
+    }
+
+    // Main Wall (+Z)
+    if (/main wall|front wall|front window/.test(t)) {
+      var zF = b.zFront - itemD / 2 - 0.15;
+      var xM = /left/.test(t) ? -48 : (/right/.test(t) ? 48 : 0);
+      return { x: xM, z: zF, rotY: 180, label: 'Main Wall' };
+    }
+
+    // Corners
+    if (/front[- ]?left corner/.test(t)) return { x: b.xLeft + itemW / 2 + 1, z: b.zFront - itemD / 2 - 1, rotY: 135, label: 'Front-left corner' };
+    if (/front[- ]?right corner/.test(t)) return { x: b.xRight - itemW / 2 - 1, z: b.zFront - itemD / 2 - 1, rotY: -135, label: 'Front-right corner' };
+    if (/back[- ]?left corner/.test(t)) return { x: b.xLeft + itemW / 2 + 1, z: b.zHouse + itemD / 2 + 1, rotY: 45, label: 'Back-left corner' };
+
+    if (/center|middle/.test(t) || isRug) {
+      return { x: 0, z: 0, rotY: 0, label: 'center of room' };
+    }
+
+    return null;
+  }
+
+  function extractFirstUrl(text) {
+    var m = String(text || '').match(/https?:\/\/[^\s"'<>]+/i);
+    return m ? m[0].replace(/[),.;]+$/, '') : '';
+  }
+
+  function clientSlugParse(rawUrl) {
+    try {
+      var u = new URL(rawUrl);
+      var segs = u.pathname.split('/').filter(Boolean);
+      var best = segs[segs.length - 1] || u.hostname;
+      for (var i = segs.length - 1; i >= 0; i--) {
+        var s = segs[i].replace(/\.html?$/i, '');
+        if (s.indexOf('-') !== -1 && s.length > best.length && !/^(pdp|product|products|dp|gp|item|furniture|p)$/i.test(s)) {
+          best = s;
+        }
+      }
+      best = best
+        .replace(/\.html?$/i, '')
+        .replace(/[-_]?w\d{5,}$/i, '')
+        .replace(/[-_]?b0[a-z0-9]{8}$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      var title = best ? best.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); }) : 'Imported Product';
+      return { ok: true, blocked: true, url: rawUrl, title: title, dimensions: parseDims(title, /rug/i.test(title)), message: 'Parsed product details from link slug (offline/local mode). Edit W×D×H or drop a screenshot.' };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ---- Logging & UI Helpers ----
+  function addLog(msg, isWarn) {
+    var log = document.getElementById('ai-log');
+    if (!log) return;
+    var div = document.createElement('div');
+    div.className = 'ai-log-entry' + (isWarn ? ' warn' : '');
+    div.textContent = msg;
+    log.insertBefore(div, log.firstChild);
+    while (log.children.length > 14) log.removeChild(log.lastChild);
+  }
+
+  function setBusy(flag, label) {
+    isBusy = flag;
+    var b1 = document.getElementById('ai-apply-btn');
+    var b2 = document.getElementById('ai-render-btn');
+    if (b1) {
+      b1.disabled = flag;
+      b1.textContent = flag && label ? label : 'Apply to 3D Room';
+    }
+    if (b2) b2.disabled = flag;
+  }
+
+  function updateStatusBadge() {
+    var el = document.getElementById('ai-status-badge');
+    if (!el) return;
+    if (settings.apiKey) {
+      el.innerHTML = '<span class="ai-dot"></span>Gemini AI (Personal Key)';
+    } else {
+      el.innerHTML = '<span class="ai-dot local"></span>Local Smart Mode (Ready)';
+    }
+  }
+
+  function renderAttachments() {
+    var wrap = document.getElementById('ai-thumbs');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    attachments.forEach(function(att) {
+      var d = document.createElement('div');
+      d.className = 'ai-thumb';
+      d.innerHTML = '<img src="' + att.dataUrl + '" alt="' + escHtml(att.name) + '" />';
+      var btn = document.createElement('button');
+      btn.textContent = '×';
+      btn.title = 'Remove photo';
+      btn.onclick = function() {
+        attachments = attachments.filter(function(x) { return x.id !== att.id; });
+        renderAttachments();
+      };
+      d.appendChild(btn);
+      wrap.appendChild(d);
+    });
+  }
+
+  function downscaleImageFile(file, cb) {
+    var reader = new FileReader();
+    reader.onload = function() {
+      var img = new Image();
+      img.onload = function() {
+        var maxSide = 1024;
+        var w = img.width, h = img.height;
+        var scale = Math.min(1, maxSide / Math.max(w, h));
+        var cw = Math.max(1, Math.round(w * scale));
+        var ch = Math.max(1, Math.round(h * scale));
+        var c = document.createElement('canvas');
+        c.width = cw; c.height = ch;
+        var ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, cw, ch);
+        var dataUrl = c.toDataURL('image/jpeg', 0.86);
+        cb({
+          id: 'img-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+          name: file.name || 'photo.jpg',
+          dataUrl: dataUrl,
+          w: cw,
+          h: ch
+        });
+      };
+      img.onerror = function() {
+        if (TV.showToast) TV.showToast('Could not read image file');
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function ingestFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    Array.prototype.slice.call(fileList, 0, 4).forEach(function(file) {
+      if (!file.type || file.type.indexOf('image/') !== 0) return;
+      downscaleImageFile(file, function(att) {
+        attachments.push(att);
+        if (attachments.length > 4) attachments.shift();
+        renderAttachments();
+        // Prepare Imported Photo Card automatically so Local Mode works instantaneously
+        var ratio = att.w && att.h ? att.w / att.h : 1;
+        var defaultH = 36;
+        var defaultW = Math.max(12, Math.min(84, Math.round(defaultH * ratio)));
+        var cleanName = String(file.name || 'Custom Item').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+        cleanName = cleanName ? cleanName.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); }) : 'Photo Item';
+        pendingImport = {
+          name: cleanName,
+          url: '',
+          imageDataUrl: att.dataUrl,
+          w: defaultW,
+          d: 14,
+          h: defaultH,
+          mount: 'floor',
+          isRug: false,
+          catalogId: null,
+          colors: { primary: '#d4c8b8', accent: '#64748b', wood: '#9e7448' },
+          note: 'Photo ready! Adjust W×D×H below to place as a scaled 3D item or save to Custom.'
+        };
+        renderImportCard();
+        addLog('Attached photo "' + att.name + '" — ready to place or analyze.');
+      });
+    });
+  }
+
+  function renderImportCard() {
+    var host = document.getElementById('ai-import-host');
+    if (!host) return;
+    if (!pendingImport) {
+      host.innerHTML = '';
+      return;
+    }
+    var p = pendingImport;
+    host.innerHTML =
+      '<div class="ai-card">' +
+        '<button class="close-ins" id="imp-close" style="float:right;background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;">×</button>' +
+        '<h4>Imported Product / Photo</h4>' +
+        (p.imageDataUrl ? '<img src="' + p.imageDataUrl + '" alt="Imported preview" />' : '') +
+        '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">' + escHtml(p.note || '') + '</div>' +
+        '<input type="text" class="text-input" id="imp-name" value="' + escHtml(p.name) + '" placeholder="Item name..." />' +
+        '<div class="dim-grid" style="margin-top:6px;">' +
+          '<div class="dim-field">W"<input type="number" id="imp-w" min="2" max="160" step="0.5" value="' + p.w + '" /></div>' +
+          '<div class="dim-field">D"<input type="number" id="imp-d" min="0.25" max="140" step="0.5" value="' + p.d + '" /></div>' +
+          '<div class="dim-field">H"<input type="number" id="imp-h" min="0.25" max="90" step="0.5" value="' + p.h + '" /></div>' +
+        '</div>' +
+        '<div class="mini-row">' +
+          '<button class="mini-btn primary" id="imp-place">Place in Room</button>' +
+          '<button class="mini-btn" id="imp-save">Save Custom</button>' +
+        '</div>' +
+      '</div>';
+
+    document.getElementById('imp-close').onclick = function() { pendingImport = null; renderImportCard(); };
+
+    function readFormDef() {
+      var name = document.getElementById('imp-name').value.trim() || 'Custom Item';
+      var w = Math.max(2, parseFloat(document.getElementById('imp-w').value) || p.w);
+      var d = Math.max(0.25, parseFloat(document.getElementById('imp-d').value) || p.d);
+      var h = Math.max(0.25, parseFloat(document.getElementById('imp-h').value) || p.h);
+      p.name = name; p.w = w; p.d = d; p.h = h;
+      if (p.catalogId && !p.imageDataUrl) {
+        var base = Catalog.getDef(p.catalogId);
+        if (base) {
+          return {
+            useCatalog: true,
+            opts: { catalogId: base.id, name: name, w: w, d: d, h: h, colors: p.colors }
+          };
+        }
+      }
+      return {
+        useCatalog: false,
+        def: {
+          id: 'custom-' + Date.now() + '-' + Math.floor(Math.random() * 999),
+          name: name,
+          cat: 'custom',
+          isCustom: true,
+          w: w, d: d, h: h,
+          mount: p.mount || 'floor',
+          isRug: !!p.isRug,
+          colors: p.colors || { primary: '#d4c8b8', accent: '#64748b', wood: '#9e7448' },
+          blueprint: {
+            parts: [],
+            photoDataUrl: p.imageDataUrl || null
+          },
+          sourceUrl: p.url || ''
+        }
+      };
+    }
+
+    document.getElementById('imp-place').onclick = function() {
+      var data = readFormDef();
+      var added = data.useCatalog ? Planner.addItem(data.opts) : Planner.addItem({ customDef: data.def });
+      if (added) {
+        addLog('Placed "' + added.name + '" (' + added.w + '"×' + added.d + '"×' + added.h + '").');
+        if (TV.showToast) TV.showToast('Placed ' + added.name);
+      }
+    };
+
+    document.getElementById('imp-save').onclick = function() {
+      var data = readFormDef();
+      var saveDef = data.useCatalog ? Object.assign({}, Catalog.getDef(data.opts.catalogId), {
+        id: 'custom-' + Date.now(), name: data.opts.name, cat: 'custom', isCustom: true,
+        w: data.opts.w, d: data.opts.d, h: data.opts.h, colors: data.opts.colors,
+        blueprint: { parts: [{ shape: 'box', w: data.opts.w, h: data.opts.h, d: data.opts.d, x: 0, y: data.opts.h / 2, z: 0, color: (data.opts.colors && data.opts.colors.primary) || '#c49a6c', material: 'wood' }] }
+      }) : data.def;
+      var saved = Catalog.addCustomItem(saveDef);
+      if (saved) {
+        Planner.refreshCatalog();
+        addLog('Saved "' + saved.name + '" to Furnish → Custom.');
+        if (TV.showToast) TV.showToast('Saved to My Custom Items');
+      }
+    };
+  }
+
+  // ---- Apply Structured AI Actions Array ----
+  function applyActions(actions, summary) {
+    if (!Array.isArray(actions) || !actions.length) {
+      addLog(summary || 'No room changes were returned.', true);
+      return;
+    }
+    var count = 0;
+    actions.forEach(function(act) {
+      if (!act || !act.type) return;
+      if (act.type === 'clear') {
+        Planner.clearAll();
+        addLog('Cleared room.');
+        count++;
+      } else if (act.type === 'remove') {
+        if (Planner.removeItem(act.target || act.catalogId || act.name)) {
+          addLog('Removed "' + (act.target || act.name || act.catalogId) + '".');
+          count++;
+        }
+      } else if (act.type === 'move') {
+        if (Planner.moveItem(act.target || act.name || act.catalogId, act)) {
+          addLog('Moved "' + (act.target || act.name || act.catalogId) + '".');
+          count++;
+        }
+      } else if (act.type === 'custom') {
+        var cDef = {
+          id: 'custom-' + Date.now() + '-' + Math.floor(Math.random() * 999),
+          name: act.name || 'Custom AI Item',
+          cat: 'custom',
+          isCustom: true,
+          w: Number(act.w) || 30,
+          d: Number(act.d) || 16,
+          h: Number(act.h) || 30,
+          mount: act.mount || 'floor',
+          isRug: !!act.isRug,
+          colors: act.colors || { primary: '#d4c8b8', accent: '#64748b', wood: '#9e7448' },
+          blueprint: act.blueprint || { parts: [] }
+        };
+        if (attachments[0] && !cDef.blueprint.photoDataUrl) {
+          cDef.blueprint.photoDataUrl = attachments[0].dataUrl;
+        }
+        var addedC = Planner.addItem({
+          customDef: cDef,
+          x: act.x, z: act.z, rotY: act.rotY, wallY: act.wallY, select: true
+        });
+        if (addedC) {
+          addLog('Created custom 3D "' + addedC.name + '".');
+          count++;
+        }
+      } else if (act.type === 'add') {
+        var added = Planner.addItem({
+          catalogId: act.catalogId,
+          name: act.name,
+          x: act.x, z: act.z, rotY: act.rotY, wallY: act.wallY,
+          w: act.w, d: act.d, h: act.h,
+          colors: act.colors
+        });
+        if (added) {
+          addLog('Placed "' + added.name + '".');
+          count++;
+        }
+      }
+    });
+    if (summary) addLog(summary);
+    if (count > 0 && TV.showToast) TV.showToast('Applied ' + count + ' change' + (count === 1 ? '' : 's') + ' to 3D room');
+  }
+
+  // ---- Direct Browser Gemini Call (for personal API key) ----
+  function parseDataUrlParts(dataUrl) {
+    var m = String(dataUrl || '').match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    return m ? { mimeType: m[1], data: m[2] } : null;
+  }
+
+  function buildSystemPrompt(roomCtx, catSum) {
+    return [
+      'You are Timms Vision AI, a 3D sunroom/playroom planner and procedural furniture designer.',
+      'Respond ONLY with valid JSON: { "summary": "...", "actions": [ { "type": "add|move|remove|clear|custom", "catalogId": "...", "target": "...", "name": "...", "x": num, "z": num, "rotY": deg, "wallY": num, "w": num, "d": num, "h": num, "mount": "floor|wall|ceiling", "isRug": bool, "colors": { "primary": "#hex", "accent": "#hex", "wood": "#hex", "pattern": "geometric|border|striped|jute|solid" }, "blueprint": { "parts": [ { "shape": "box|cylinder|sphere|cone|plane", "w": num, "h": num, "d": num, "r": num, "x": num, "y": num, "z": num, "rx": deg, "ry": deg, "rz": deg, "color": "#hex", "material": "wood|fabric|matte|metal|glass|gloss", "photoFace": bool } ] } } ] }',
+      'ROOM: ' + JSON.stringify(roomCtx),
+      'House Wall (-Z) solid left: x -80.75..-32.375; French doors: -32.375..+33.125; solid right: +33.125..+80.75.',
+      'Door Wall (+X) jut-out: z -70.875..-46.125; left bay: -42.625..-8.25 (sill 32.25"); Masonite door: -4.75..+29.25 (swings into porch); right bay: +35.125..+70.875 (sill 32.25").',
+      'Front of items is +Z at rotY=0. House Wall rotY=0, Main Wall rotY=180, Smaller Wall rotY=90, Door Wall rotY=-90.',
+      'CATALOG: ' + JSON.stringify(catSum)
+    ].join('\n');
+  }
+
+  function callGeminiDirectDesign(payload) {
+    var parts = [{
+      text: 'USER REQUEST: ' + payload.prompt + '\nCURRENT ITEMS: ' + JSON.stringify(payload.placedItems) +
+            (payload.productInfo ? ('\nLINKED PRODUCT: ' + JSON.stringify(payload.productInfo)) : '')
+    }];
+    (payload.images || []).forEach(function(dUrl) {
+      var p = parseDataUrlParts(dUrl);
+      if (p) parts.push({ inlineData: p });
+    });
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(settings.model || DEFAULT_MODEL) + ':generateContent?key=' + encodeURIComponent(settings.apiKey);
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: buildSystemPrompt(payload.roomContext, payload.catalogSummary) }] },
+        contents: [{ role: 'user', parts: parts }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.4 }
+      })
+    }).then(function(r) { return r.json().then(function(j) { return { ok: r.ok, json: j }; }); })
+      .then(function(res) {
+        if (!res.ok) throw new Error((res.json && res.json.error && res.json.error.message) || 'Gemini API error');
+        var txt = res.json.candidates[0].content.parts[0].text;
+        return { ok: true, result: JSON.parse(txt) };
+      });
+  }
+
+  function callGeminiDirectRender(promptText, images) {
+    var parts = [{
+      text: 'Create a realistic warm daylight architectural interior photograph of this exact sunroom/playroom porch based on the attached 3D layout snapshot. Preserve exact windows, doors, wall layout, proportions, and furniture placement. Style notes: ' + (promptText || 'Clean warm family sunroom and playroom.')
+    }];
+    images.forEach(function(dUrl) {
+      var p = parseDataUrlParts(dUrl);
+      if (p) parts.push({ inlineData: p });
+    });
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(settings.renderModel || DEFAULT_RENDER_MODEL) + ':generateContent?key=' + encodeURIComponent(settings.apiKey);
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: parts }],
+        generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+      })
+    }).then(function(r) { return r.json().then(function(j) { return { ok: r.ok, json: j }; }); })
+      .then(function(res) {
+        if (!res.ok) throw new Error((res.json && res.json.error && res.json.error.message) || 'Gemini render error');
+        var cParts = (res.json.candidates && res.json.candidates[0] && res.json.candidates[0].content && res.json.candidates[0].content.parts) || [];
+        for (var i = 0; i < cParts.length; i++) {
+          if (cParts[i].inlineData && cParts[i].inlineData.data) {
+            return { ok: true, imageDataUrl: 'data:' + (cParts[i].inlineData.mimeType || 'image/png') + ';base64,' + cParts[i].inlineData.data };
+          }
+        }
+        throw new Error('No image returned by ' + settings.renderModel + '. Verify image generation model/quota in Settings.');
+      });
+  }
+
+  // ---- Fetch Product URL via Netlify Function (with client-side slug fallback) ----
+  function fetchProductInfo(url) {
+    return fetch('/.netlify/functions/fetch-product', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url })
+    }).then(function(r) {
+      if (!r.ok) throw new Error('status ' + r.status);
+      return r.json();
+    }).then(function(data) {
+      if (data && data.ok) return data;
+      return clientSlugParse(url);
+    }).catch(function() {
+      return clientSlugParse(url);
+    });
+  }
+
+  // ---- Local Smart Mode Natural-Language Engine ----
+  function runLocalSmartParser(promptText, productInfo) {
+    var actions = [];
+    var text = String(promptText || '').trim();
+
+    if (productInfo) {
+      var matchedId = matchCatalogId(productInfo.title || '');
+      var baseDef = matchedId ? Catalog.getDef(matchedId) : null;
+      var pd = productInfo.dimensions || {};
+      var w = pd.w || (baseDef ? baseDef.w : 36);
+      var d = pd.d || (baseDef ? baseDef.d : 18);
+      var h = pd.h || (baseDef ? baseDef.h : 30);
+      var col = detectColor(productInfo.title || '') || (baseDef ? baseDef.colors.primary : '#c49a6c');
+      pendingImport = {
+        name: productInfo.title || 'Imported Item',
+        url: productInfo.url || '',
+        imageDataUrl: (attachments[0] && attachments[0].dataUrl) || '',
+        w: w, d: d, h: h,
+        mount: baseDef ? (baseDef.mount || 'floor') : 'floor',
+        isRug: baseDef ? !!baseDef.isRug : /rug/i.test(productInfo.title || ''),
+        catalogId: matchedId,
+        colors: { primary: col, accent: baseDef ? baseDef.colors.accent : '#64748b', wood: '#9e7448' },
+        note: productInfo.message || (productInfo.blocked ? 'Site blocked fetch — parsed from link slug. Adjust W×D×H below.' : 'Fetched product details! Adjust W×D×H if needed.')
+      };
+      renderImportCard();
+      if (baseDef) {
+        addLog('Matched link to "' + baseDef.name + '" (' + w + '"×' + d + '"×' + h + '"). Click "Place in Room" or edit dimensions.');
+      } else {
+        addLog('Imported "' + pendingImport.name + '" (' + w + '"×' + d + '"×' + h + '"). Edit W×D×H below to place or save.');
+      }
+      // If user only pasted a URL, don't force-place blindly unless prompt asks to add
+      if (!/\b(add|put|place|center)\b/i.test(text.replace(productInfo.url, ''))) {
+        return;
+      }
+    }
+
+    // Strip URL from NL clause parsing
+    var nl = text.replace(/https?:\/\/[^\s"'<>]+/gi, '').trim();
+    if (!nl) {
+      if (pendingImport && attachments.length && !productInfo) {
+        addLog('Drop-in photo ready! Adjust W×D×H in the card above and click "Place in Room".');
+      }
+      return;
+    }
+
+    if (/\bclear(\s+the)?\s+room\b|\breset\s+room\b|\bremove\s+all\b/i.test(nl)) {
+      actions.push({ type: 'clear' });
+    }
+
+    var clauses = nl.split(/(?:\s*;\s*|\s*,\s*|\s+\band\b\s+|\s+\bthen\b\s+)/i)
+      .map(function(c) { return c.trim(); })
+      .filter(Boolean);
+
+    var placedCount = 0;
+    clauses.forEach(function(clause) {
+      var lc = clause.toLowerCase();
+
+      // Swap A for B
+      var sw = lc.match(/swap\s+(?:the\s+)?(.+?)\s+(?:for|with|to)\s+(?:a\s+|an\s+|the\s+)?(.+)/i);
+      if (sw) {
+        var oldId = matchCatalogId(sw[1]);
+        var newId = matchCatalogId(sw[2]);
+        var oldItems = Planner.getItems();
+        var matchOld = oldItems.find(function(it) {
+          return (oldId && it.catalogId === oldId) || it.name.toLowerCase().indexOf(sw[1].trim()) !== -1;
+        });
+        if (matchOld && newId) {
+          var newDef = Catalog.getDef(newId);
+          var qty = parseCount(sw[2]);
+          actions.push({ type: 'remove', target: matchOld.id });
+          for (var qi = 0; qi < qty; qi++) {
+            actions.push({
+              type: 'add',
+              catalogId: newId,
+              x: matchOld.x + (qty > 1 ? (qi - (qty - 1) / 2) * (newDef.w + 6) : 0),
+              z: matchOld.z,
+              rotY: matchOld.rotY
+            });
+          }
+          placedCount++;
+          return;
+        }
+      }
+
+      // Remove
+      if (/^(remove|delete|take out)\b/i.test(lc)) {
+        var rid = matchCatalogId(lc);
+        var remName = rid || lc.replace(/^(remove|delete|take out)\s+(the\s+|a\s+|an\s+)?/i, '').trim();
+        if (remName) {
+          actions.push({ type: 'remove', target: remName });
+          placedCount++;
+        }
+        return;
+      }
+
+      // Move
+      if (/^move\b/i.test(lc)) {
+        var mid = matchCatalogId(lc);
+        var defM = mid ? Catalog.getDef(mid) : null;
+        if (defM) {
+          var locM = parseLocation(lc, defM.w, defM.d, defM.isRug);
+          if (locM) {
+            actions.push({ type: 'move', target: mid, x: locM.x, z: locM.z, rotY: locM.rotY });
+            placedCount++;
+            return;
+          }
+        }
+      }
+
+      // Add / Put / Place / Center
+      var cid = matchCatalogId(lc);
+      if (cid) {
+        var def = Catalog.getDef(cid);
+        var dims = parseDims(lc, def.isRug);
+        var w = (dims && dims.w) ? dims.w : def.w;
+        var d = (dims && dims.d) ? dims.d : def.d;
+        var h = (dims && dims.h) ? dims.h : def.h;
+        var col = detectColor(lc);
+        var loc = parseLocation(lc, w, d, def.isRug) || { x: undefined, z: undefined, rotY: 0 };
+        var qtyAdd = parseCount(lc);
+        for (var ai = 0; ai < qtyAdd; ai++) {
+          var ax = loc.x !== undefined ? loc.x + (qtyAdd > 1 ? (ai - (qtyAdd - 1) / 2) * (w + 6) : 0) : undefined;
+          actions.push({
+            type: 'add',
+            catalogId: cid,
+            x: ax, z: loc.z, rotY: loc.rotY,
+            w: w, d: d, h: h,
+            colors: col ? { primary: col } : undefined
+          });
+        }
+        placedCount++;
+      }
+    });
+
+    if (placedCount > 0) {
+      applyActions(actions, 'Local Smart Mode applied ' + placedCount + ' instruction' + (placedCount === 1 ? '' : 's') + '.');
+    } else if (!productInfo && !pendingImport) {
+      addLog('Could not match a catalog item. Try naming an item + wall (e.g. "Add a kids play kitchen against the house wall left of French doors").', true);
+    }
+  }
+
+  // ---- Main Submit ("Apply to 3D Room") ----
+  function handleApply() {
+    if (isBusy) return;
+    var promptEl = document.getElementById('ai-prompt');
+    var promptText = promptEl ? promptEl.value.trim() : '';
+    if (!promptText && !attachments.length) {
+      if (TV.showToast) TV.showToast('Type a prompt, paste a product link, or drop a photo.');
+      return;
+    }
+
+    var detectedUrl = extractFirstUrl(promptText);
+    setBusy(true, detectedUrl ? 'Reading link...' : 'Designing...');
+
+    var productPromise = detectedUrl ? fetchProductInfo(detectedUrl) : Promise.resolve(null);
+    productPromise.then(function(productInfo) {
+      var payload = {
+        mode: 'design',
+        prompt: promptText || 'Analyze the attached photo and create/place a matching scaled 3D furniture item.',
+        roomContext: {
+          W: room.W, D: room.D, sills: room.sills,
+          bounds: room.getBounds(), doors: room.doors
+        },
+        placedItems: Planner.getItems().map(function(it) {
+          return { id: it.id, catalogId: it.catalogId, name: it.name, x: +it.x.toFixed(1), z: +it.z.toFixed(1), rotY: it.rotY, w: it.w, d: it.d, h: it.h };
+        }),
+        catalogSummary: Catalog.getCatalogSummary(),
+        productInfo: productInfo,
+        images: attachments.map(function(a) { return a.dataUrl; }),
+        apiKey: settings.apiKey,
+        model: settings.model
+      };
+
+      // Path 1: Personal API key in Settings -> call Gemini REST directly (works locally & on Netlify)
+      if (settings.apiKey) {
+        return callGeminiDirectDesign(payload)
+          .then(function(res) {
+            if (res && res.ok && res.result) {
+              applyActions(res.result.actions, res.result.summary);
+            }
+          })
+          .catch(function(err) {
+            addLog('Gemini error: ' + err.message + ' — falling back to Local Smart Mode.', true);
+            runLocalSmartParser(promptText, productInfo);
+          });
+      }
+
+      // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured)
+      return fetch('/.netlify/functions/ai-studio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function(r) {
+        if (!r.ok) throw new Error('no-fn');
+        return r.json();
+      }).then(function(data) {
+        if (data && data.ok && data.result) {
+          applyActions(data.result.actions, data.result.summary);
+        } else {
+          // Path 3: Graceful Local Smart Mode fallback
+          runLocalSmartParser(promptText, productInfo);
+        }
+      }).catch(function() {
+        runLocalSmartParser(promptText, productInfo);
+      });
+    }).finally(function() {
+      setBusy(false);
+    });
+  }
+
+  // ---- Photorealistic Concept Render Modal ----
+  function showRenderModal(beforeUrl, afterUrl, message) {
+    var modal = document.getElementById('render-modal');
+    if (!modal) return;
+    modal.innerHTML =
+      '<div class="modal-card wide">' +
+        '<div class="modal-head">' +
+          '<h3>Photorealistic Concept Render</h3>' +
+          '<button class="icon-btn" id="render-close">✕</button>' +
+        '</div>' +
+        (afterUrl ? (
+          '<div class="compare-grid">' +
+            '<div class="compare-box"><span>3D Layout Snapshot</span><img src="' + beforeUrl + '" alt="3D Snapshot" /></div>' +
+            '<div class="compare-box"><span>AI Concept Render</span><img src="' + afterUrl + '" alt="AI Concept Render" /></div>' +
+          '</div>' +
+          '<div class="mini-row">' +
+            '<a class="mini-btn primary" style="text-align:center;text-decoration:none;" href="' + afterUrl + '" download="timms-vision-concept.png">Download Render PNG</a>' +
+          '</div>'
+        ) : (
+          '<div class="compare-box" style="margin-bottom:10px;"><span>Current 3D Snapshot</span><img src="' + beforeUrl + '" style="max-height:300px;margin:0 auto;" alt="3D Snapshot" /></div>' +
+          '<div class="warn-pill" style="font-size:11.5px;">' + escHtml(message) + '</div>' +
+          '<div class="mini-row" style="margin-top:8px;">' +
+            '<button class="mini-btn primary" id="render-open-settings">Open AI Settings</button>' +
+            '<a class="mini-btn" style="text-align:center;text-decoration:none;" href="' + beforeUrl + '" download="timms-vision-snapshot.png">Download 3D Snapshot</a>' +
+          '</div>'
+        )) +
+      '</div>';
+    modal.classList.add('show');
+    document.getElementById('render-close').onclick = function() { modal.classList.remove('show'); };
+    var os = document.getElementById('render-open-settings');
+    if (os) os.onclick = function() { modal.classList.remove('show'); openSettingsModal(); };
+  }
+
+  function handleConceptRender() {
+    if (isBusy) return;
+    var promptEl = document.getElementById('ai-prompt');
+    var stylePrompt = promptEl ? promptEl.value.trim() : '';
+    var snapshot = TV.getSnapshotDataURL('image/png');
+    var imgs = [snapshot].concat(attachments.map(function(a) { return a.dataUrl; }));
+
+    if (settings.apiKey) {
+      setBusy(true, 'Rendering...');
+      callGeminiDirectRender(stylePrompt, imgs)
+        .then(function(res) { showRenderModal(snapshot, res.imageDataUrl, ''); })
+        .catch(function(err) { showRenderModal(snapshot, '', err.message); })
+        .finally(function() { setBusy(false); });
+      return;
+    }
+
+    setBusy(true, 'Checking AI...');
+    fetch('/.netlify/functions/ai-studio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'render',
+        prompt: stylePrompt,
+        images: imgs,
+        renderModel: settings.renderModel
+      })
+    }).then(function(r) {
+      if (!r.ok) throw new Error('local');
+      return r.json();
+    }).then(function(data) {
+      if (data && data.ok && data.imageDataUrl) {
+        showRenderModal(snapshot, data.imageDataUrl, '');
+      } else if (data && data.noKey) {
+        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or set GEMINI_API_KEY in Netlify.');
+      } else {
+        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.');
+      }
+    }).catch(function() {
+      showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or deploy to Netlify with GEMINI_API_KEY.');
+    }).finally(function() {
+      setBusy(false);
+    });
+  }
+
+  // ---- Settings Modal ----
+  function openSettingsModal() {
+    var modal = document.getElementById('ai-settings-modal');
+    if (!modal) return;
+    modal.innerHTML =
+      '<div class="modal-card">' +
+        '<div class="modal-head">' +
+          '<h3>AI Studio Settings</h3>' +
+          '<button class="icon-btn" id="set-close">✕</button>' +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--muted);line-height:1.4;margin-bottom:10px;">' +
+          'Timms Vision works out of the box in <strong>Local Smart Mode</strong>. Add a personal Gemini API key to unlock AI-designed custom 3D furniture blueprints, full photo understanding, and Photorealistic Concept Renders. Stored only in your browser\'s localStorage.' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>Gemini API Key (Optional)</label>' +
+          '<input type="password" class="text-input" id="set-key" value="' + escHtml(settings.apiKey) + '" placeholder="AIza..." />' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>Design / Layout Model</label>' +
+          '<input type="text" class="text-input" id="set-model" value="' + escHtml(settings.model) + '" />' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>Concept Render Image Model</label>' +
+          '<input type="text" class="text-input" id="set-render-model" value="' + escHtml(settings.renderModel) + '" />' +
+        '</div>' +
+        '<div class="mini-row" style="margin-top:12px;">' +
+          '<button class="mini-btn primary" id="set-save">Save Settings</button>' +
+          '<button class="mini-btn danger" id="set-clear">Clear Key</button>' +
+        '</div>' +
+      '</div>';
+    modal.classList.add('show');
+    document.getElementById('set-close').onclick = function() { modal.classList.remove('show'); };
+    document.getElementById('set-save').onclick = function() {
+      settings.apiKey = document.getElementById('set-key').value.trim();
+      settings.model = document.getElementById('set-model').value.trim() || DEFAULT_MODEL;
+      settings.renderModel = document.getElementById('set-render-model').value.trim() || DEFAULT_RENDER_MODEL;
+      saveSettings();
+      modal.classList.remove('show');
+      if (TV.showToast) TV.showToast(settings.apiKey ? 'Gemini API key saved locally' : 'Using Local Smart Mode');
+    };
+    document.getElementById('set-clear').onclick = function() {
+      settings.apiKey = '';
+      saveSettings();
+      document.getElementById('set-key').value = '';
+      if (TV.showToast) TV.showToast('Cleared personal Gemini key');
+    };
+  }
+
+  // ---- Mount AI Studio Tab (#tab-ai) ----
+  function mountAITab() {
+    var root = document.getElementById('tab-ai');
+    if (!root) return;
+
+    root.innerHTML =
+      '<div class="ai-status">' +
+        '<span class="ai-badge" id="ai-status-badge"></span>' +
+        '<button class="mini-btn" id="ai-settings-btn" style="flex:0 0 auto;padding:3px 8px;">⚙ Settings</button>' +
+      '</div>' +
+
+      '<div class="section">' +
+        '<div class="section-title">Unified AI Composer</div>' +
+        '<textarea class="ai-textarea" id="ai-prompt" placeholder="Type room instructions, paste a Wayfair/Amazon/IKEA link, or drop a photo..."></textarea>' +
+        '<div class="ai-dropzone" id="ai-dropzone">Drop or click to attach product/room photos (or Ctrl+V paste)</div>' +
+        '<input type="file" id="ai-file-input" accept="image/*" multiple style="display:none;" />' +
+        '<div class="ai-thumbs" id="ai-thumbs"></div>' +
+        '<div class="mini-row" style="margin-top:8px;">' +
+          '<button class="mini-btn primary" id="ai-apply-btn">Apply to 3D Room</button>' +
+          '<button class="mini-btn" id="ai-render-btn">✨ Concept Render</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div id="ai-import-host"></div>' +
+
+      '<div class="section" style="margin-top:8px;">' +
+        '<div class="section-title">Quick Starters</div>' +
+        '<div class="ai-chips">' +
+          '<button class="ai-chip" data-prompt="Add a kids play kitchen against the house wall to the left of the French doors, put an art easel by the smaller wall, and center a 6x9 cream rug">Kids Playroom</button>' +
+          '<button class="ai-chip" data-prompt="Add a 36 inch base cabinet on the main wall, a reading teepee in the back left corner, and a 5x7 sage rug">Cabinet + Nook</button>' +
+          '<button class="ai-chip" data-prompt="Add a sofa against the main wall, a coffee table in the center, and a fiddle leaf fig by the door wall right window">Sunroom Lounge</button>' +
+          '<button class="ai-chip" data-prompt="Swap the sofa for two swivel chairs">Swap → 2 Swivels</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="section">' +
+        '<div class="section-title">Activity Log</div>' +
+        '<div class="ai-log" id="ai-log">' +
+          '<div class="ai-log-entry">Ready! Works immediately in Local Smart Mode — or add a Gemini API key in Settings for custom 3D blueprints &amp; photorealistic renders.</div>' +
+        '</div>' +
+      '</div>';
+
+    updateStatusBadge();
+
+    document.getElementById('ai-settings-btn').addEventListener('click', openSettingsModal);
+    document.getElementById('ai-apply-btn').addEventListener('click', handleApply);
+    document.getElementById('ai-render-btn').addEventListener('click', handleConceptRender);
+
+    // Quick starters
+    root.querySelectorAll('.ai-chip').forEach(function(chip) {
+      chip.addEventListener('click', function() {
+        document.getElementById('ai-prompt').value = this.getAttribute('data-prompt');
+      });
+    });
+
+    // Dropzone / file upload / clipboard paste
+    var dz = document.getElementById('ai-dropzone');
+    var fi = document.getElementById('ai-file-input');
+    dz.addEventListener('click', function() { fi.click(); });
+    fi.addEventListener('change', function() { ingestFiles(this.files); this.value = ''; });
+    dz.addEventListener('dragover', function(e) { e.preventDefault(); dz.classList.add('over'); });
+    dz.addEventListener('dragleave', function() { dz.classList.remove('over'); });
+    dz.addEventListener('drop', function(e) {
+      e.preventDefault();
+      dz.classList.remove('over');
+      if (e.dataTransfer && e.dataTransfer.files) ingestFiles(e.dataTransfer.files);
+    });
+    document.getElementById('ai-prompt').addEventListener('paste', function(e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      var files = [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].kind === 'file' && items[i].type.indexOf('image/') === 0) {
+          files.push(items[i].getAsFile());
+        }
+      }
+      if (files.length) ingestFiles(files);
+    });
+
+    // Close modals on backdrop click
+    ['ai-settings-modal', 'render-modal'].forEach(function(mid) {
+      var m = document.getElementById(mid);
+      if (m) {
+        m.addEventListener('click', function(e) {
+          if (e.target === m) m.classList.remove('show');
+        });
+      }
+    });
+  }
+
+  mountAITab();
+
+  TV.AIStudio = {
+    openSettings: openSettingsModal,
+    applyPrompt: function(txt) {
+      var el = document.getElementById('ai-prompt');
+      if (el) el.value = txt;
+      handleApply();
+    },
+    ingestFiles: ingestFiles
+  };
+})();

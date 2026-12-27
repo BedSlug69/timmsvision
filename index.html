@@ -265,7 +265,81 @@
     width: 24px; height: 20px; border: 1px solid var(--btn-border); border-radius: 3px; background: none; padding: 0; cursor: pointer;
   }
 
-  /* Toast notification */
+  /* AI Studio & Modals */
+  .ai-status {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    background: rgba(30, 41, 59, 0.78); border: 1px solid var(--panel-border);
+    border-radius: 7px; padding: 6px 9px; font-size: 11px; margin-bottom: 8px;
+  }
+  .ai-badge { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
+  .ai-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
+  .ai-dot.local { background: #38bdf8; }
+  .ai-textarea {
+    width: 100%; min-height: 76px; resize: vertical; background: var(--btn-bg);
+    color: var(--text); border: 1px solid var(--btn-border); border-radius: 7px;
+    padding: 8px 9px; font-size: 12px; font-family: inherit; line-height: 1.38;
+  }
+  .ai-textarea:focus { outline: none; border-color: var(--accent); }
+  .ai-dropzone {
+    margin-top: 7px; border: 1.5px dashed rgba(148, 163, 184, 0.42);
+    border-radius: 7px; padding: 9px 8px; text-align: center; font-size: 11px;
+    color: var(--muted); cursor: pointer; background: rgba(15, 23, 42, 0.45);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .ai-dropzone.over, .ai-dropzone:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); color: var(--text); }
+  .ai-thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .ai-thumb {
+    position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden;
+    border: 1px solid var(--panel-border); background: #0f172a;
+  }
+  .ai-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ai-thumb button {
+    position: absolute; top: 2px; right: 2px; width: 16px; height: 16px;
+    border-radius: 50%; border: none; background: rgba(15, 23, 42, 0.88); color: #fff;
+    font-size: 10px; line-height: 1; cursor: pointer;
+  }
+  .ai-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+  .ai-chip {
+    background: rgba(30, 41, 59, 0.85); border: 1px solid var(--panel-border);
+    color: #cbd5e1; border-radius: 999px; padding: 3px 8px; font-size: 10px; cursor: pointer;
+  }
+  .ai-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .ai-card {
+    background: rgba(30, 41, 59, 0.82); border: 1px solid var(--accent);
+    border-radius: 7px; padding: 8px 9px; margin-top: 9px; font-size: 11px;
+  }
+  .ai-card h4 { font-size: 11.5px; color: var(--accent); margin-bottom: 4px; }
+  .ai-card img { width: 100%; max-height: 110px; object-fit: contain; border-radius: 5px; background: #0f172a; margin-bottom: 6px; }
+  .ai-log {
+    margin-top: 10px; display: flex; flex-direction: column; gap: 5px;
+    max-height: 170px; overflow-y: auto;
+  }
+  .ai-log-entry {
+    background: rgba(30, 41, 59, 0.65); border-left: 2px solid var(--accent);
+    border-radius: 4px; padding: 5px 7px; font-size: 10.5px; line-height: 1.35; color: #e2e8f0;
+  }
+  .ai-log-entry.warn { border-left-color: #f59e0b; color: #fde68a; }
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 200;
+    background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px);
+    align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-backdrop.show { display: flex; }
+  .modal-card {
+    width: min(460px, 100%); max-height: 90vh; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 11px; padding: 16px; color: var(--text);
+    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+  }
+  .modal-card.wide { width: min(820px, 100%); }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .modal-head h3 { font-size: 14.5px; color: var(--accent); }
+  .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+  .compare-box { background: #0f172a; border: 1px solid var(--panel-border); border-radius: 7px; padding: 6px; text-align: center; }
+  .compare-box span { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 5px; font-weight: 700; text-transform: uppercase; }
+  .compare-box img { width: 100%; border-radius: 4px; display: block; }
+  @media (max-width: 640px) { .compare-grid { grid-template-columns: 1fr; } }
+
   #tv-toast {
     position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%);
     z-index: 60; background: rgba(15, 23, 42, 0.96); color: #f8fafc;
@@ -303,6 +377,7 @@
     <div class="tabs">
       <button class="tab active" data-tab="layers">Layers</button>
       <button class="tab" data-tab="furnish">Furnish</button>
+      <button class="tab" data-tab="ai">AI Studio</button>
       <button class="tab" data-tab="cutlist">Cut List</button>
     </div>
     <div class="sb-body" id="tab-layers">
@@ -380,6 +455,8 @@
 
     <div class="sb-body" id="tab-furnish" style="display:none;"></div>
 
+    <div class="sb-body" id="tab-ai" style="display:none;"></div>
+
     <div class="sb-body" id="tab-cutlist" style="display:none;">
       <div class="cut-card">
         <h3>Wall Alignment Summary</h3>
@@ -435,6 +512,8 @@
     <div class="hud-pill" id="furn-inspector"></div>
   </div>
   <div id="tv-toast"></div>
+  <div class="modal-backdrop" id="ai-settings-modal"></div>
+  <div class="modal-backdrop" id="render-modal"></div>
 
   <div id="bottom-bar">
     <button class="cam-btn" data-cam="hero">3/4 Hero</button>
@@ -1716,6 +1795,7 @@
 </script>
 <script src="./furniture-catalog.js"></script>
 <script src="./placement-engine.js"></script>
+<script src="./ai-studio.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {

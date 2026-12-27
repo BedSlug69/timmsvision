@@ -1,5 +1,14 @@
-const CACHE_NAME = 'timms-vision-v2';
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE_NAME = 'timms-vision-v3';
+const ASSETS = [
+  './',
+  './index.html',
+  './manifest.json',
+  './icon-192.png',
+  './icon-512.png',
+  './furniture-catalog.js',
+  './placement-engine.js',
+  './ai-studio.js'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -17,10 +26,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(event.request.url);
+  } catch (e) {
+    return;
+  }
+  // Always bypass cache for Netlify Functions, API endpoints, and cross-origin calls
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/.netlify/functions/')
+  ) {
+    return;
+  }
   event.respondWith(
     fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
-        if (res && (res.status === 200 || res.type === 'opaque')) {
+        if (res && res.status === 200) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
