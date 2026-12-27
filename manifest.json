@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Timms Vision",
   "short_name": "Timms Vision",
-  "description": "Interactive 3D porch framing, cut list, and finish viewer.",
+  "description": "Interactive 3D porch framing, room furniture planner, and AI design studio.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

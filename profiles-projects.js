@@ -12,13 +12,6 @@
 
   var PROFILE_COLORS = ['#38bdf8', '#f472b6', '#34d399', '#f59e0b', '#a78bfa', '#fb7185'];
 
-  // Capture PWA install prompt (Chrome/Android/Edge) for 1-tap app install
-  var deferredInstallPrompt = null;
-  window.addEventListener('beforeinstallprompt', function(e) {
-    e.preventDefault();
-    deferredInstallPrompt = e;
-  });
-
   // Capture reusable ?join=<token> link on page load, persist across any SW update reload, and strip cleanly from URL bar
   var PENDING_JOIN_KEY = 'timms_vision_pending_join_v1';
   var pendingJoinToken = '';
@@ -368,9 +361,8 @@
   }
 
   function triggerPWAInstall() {
-    if (deferredInstallPrompt) {
-      deferredInstallPrompt.prompt();
-      deferredInstallPrompt.userChoice.then(function() { deferredInstallPrompt = null; }).catch(function() {});
+    if (TV.Install && TV.Install.promptOrGuide) {
+      TV.Install.promptOrGuide();
       return true;
     }
     return false;
@@ -379,10 +371,7 @@
   function openJoinWelcomeModal(joinToken) {
     var modal = document.getElementById('profile-modal');
     if (!modal) return;
-    var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-    var installTip = isIOS
-      ? 'To install on iPhone/iPad: tap the <strong>Share</strong> icon (□↑) at the bottom of Safari, then tap <strong>Add to Home Screen</strong>.'
-      : 'To install as an app: tap <strong>Install App</strong> below (or open your browser menu <strong>⋮ → Install app / Add to Home screen</strong>).';
+    var alreadyInstalled = TV.Install && TV.Install.isInstalled && TV.Install.isInstalled();
 
     modal.innerHTML =
       '<div class="modal-card">' +
@@ -403,10 +392,11 @@
         '<div class="mini-row">' +
           '<button class="mini-btn primary" id="join-submit">Create My Profile &amp; Start</button>' +
         '</div>' +
-        '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--panel-border);font-size:11px;color:var(--muted);line-height:1.4;">' +
-          '<strong style="color:var(--text);">📱 Download as App:</strong><br />' + installTip +
-          (deferredInstallPrompt ? '<div class="mini-row" style="margin-top:7px;"><button class="mini-btn" id="join-install-btn">⬇ Install Timms Vision App</button></div>' : '') +
-        '</div>' +
+        (!alreadyInstalled
+          ? '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
+              '<div class="mini-row"><button class="mini-btn" id="join-install-btn">📲 Download as App (iPhone / Android / PC / Mac)</button></div>' +
+            '</div>'
+          : '') +
       '</div>';
 
     modal.classList.add('show');
@@ -507,10 +497,7 @@
     if (userRole !== 'admin') {
       var myAuth = getSavedAuth();
       var hasPersonalLink = userRole === 'member' && !!myAuth.inviteToken;
-      var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-      var installHint = isIOS
-        ? 'On iPhone/iPad: tap Safari\'s <strong>Share</strong> icon (□↑) → <strong>Add to Home Screen</strong>.'
-        : 'On Android/Desktop: tap <strong>Install App</strong> below or browser menu <strong>⋮ → Install app</strong>.';
+      var isInstalled = TV.Install && TV.Install.isInstalled && TV.Install.isInstalled();
 
       modal.innerHTML =
         '<div class="modal-card">' +
@@ -535,10 +522,11 @@
           (hasPersonalLink
             ? '<div class="mini-row" style="margin-top:6px;"><button class="mini-btn" id="btn-copy-my-link">🔗 Copy My Personal Sign-In Link (Other Devices)</button></div>'
             : '') +
-          '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);font-size:11px;color:var(--muted);line-height:1.4;">' +
-            '<strong style="color:var(--text);">📱 Install App:</strong> ' + installHint +
-            (deferredInstallPrompt ? '<div class="mini-row" style="margin-top:6px;"><button class="mini-btn" id="btn-install-pwa">⬇ Install Timms Vision App</button></div>' : '') +
-          '</div>' +
+          (!isInstalled
+            ? '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
+                '<div class="mini-row"><button class="mini-btn primary" id="btn-install-pwa">📲 Download App (Phone / PC / Mac)</button></div>' +
+              '</div>'
+            : '') +
         '</div>';
 
       modal.classList.add('show');
@@ -618,6 +606,7 @@
         '</div>' +
         '<div class="mini-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
           '<button class="mini-btn" id="btn-rename-prof">Rename "' + escHtml(activeProfile.name) + '"</button>' +
+          (!(TV.Install && TV.Install.isInstalled && TV.Install.isInstalled()) ? '<button class="mini-btn" id="btn-admin-install">📲 Download App</button>' : '') +
         '</div>' +
       '</div>';
 
@@ -625,6 +614,11 @@
     document.getElementById('prof-close').onclick = function() { modal.classList.remove('show'); };
     var signupBtn = document.getElementById('btn-copy-signup-link');
     if (signupBtn) signupBtn.onclick = copyShareableSignupLink;
+    var admInstBtn = document.getElementById('btn-admin-install');
+    if (admInstBtn) admInstBtn.onclick = function() {
+      modal.classList.remove('show');
+      triggerPWAInstall();
+    };
 
     document.getElementById('admin-prof-list').onclick = function(e) {
       var btn = e.target.closest('button[data-pact]');
