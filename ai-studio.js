@@ -8,7 +8,7 @@
   var room = TV.room;
 
   var AI_SETTINGS_KEY = 'timms_vision_ai_settings_v1';
-  var DEFAULT_MODEL = 'gemini-2.5-flash';
+  var DEFAULT_MODEL = 'gemini-3.8-flash';
   var DEFAULT_RENDER_MODEL = 'gemini-2.5-flash-image';
 
   var settings = {
