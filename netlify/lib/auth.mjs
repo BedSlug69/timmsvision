@@ -52,6 +52,22 @@ export function verifyMemberToken(secret, token) {
   return pid;
 }
 
+export function mintJoinToken(secret) {
+  if (!secret) return '';
+  const sig = crypto
+    .createHmac('sha256', String(secret))
+    .update('timms-vision-join-v1')
+    .digest('hex')
+    .slice(0, 32);
+  return 'join.' + sig;
+}
+
+export function verifyJoinToken(secret, token) {
+  if (!secret || !token) return false;
+  const expected = mintJoinToken(secret);
+  return timingSafeEqualStr(expected, String(token).trim());
+}
+
 export function verifyAccess(req, body) {
   const serverPasscode = getEnv('APP_PASSCODE');
   if (!serverPasscode) {

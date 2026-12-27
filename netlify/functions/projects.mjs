@@ -1,5 +1,5 @@
 import { getStore } from '@netlify/blobs';
-import { getEnv, slugifyId, verifyAccess, mintMemberToken } from '../lib/auth.mjs';
+import { getEnv, slugifyId, verifyAccess, mintMemberToken, mintJoinToken, verifyJoinToken } from '../lib/auth.mjs';
 
 const STORE_NAME = 'timms-vision-profiles-v1';
 const INDEX_KEY = 'profiles/index.json';
@@ -72,6 +72,56 @@ export default async (req) => {
     return respond(400, { ok: false, error: 'Invalid JSON body' });
   }
 
+  const action = String(body.action || 'list_profiles');
+
+  // Self-serve private profile creation via signed reusable ?join= link (never grants admin or access to existing profiles)
+  if (action === 'join_profile') {
+    const secret = getEnv('APP_PASSCODE');
+    const jTok = String(body.joinToken || '').trim();
+    if (!secret || !verifyJoinToken(secret, jTok)) {
+      return respond(401, { ok: false, unauthorized: true, error: 'Invalid or expired invite link.' });
+    }
+    const rawName = String(body.name || '').trim().slice(0, 40);
+    if (!rawName) {
+      return respond(400, { ok: false, error: 'Please enter your name.' });
+    }
+    let store;
+    try {
+      store = getStore(STORE_NAME);
+    } catch (err) {
+      return respond(200, { ok: false, unavailable: true, error: 'Cloud storage unavailable.' });
+    }
+    try {
+      let index = await store.get(INDEX_KEY, { type: 'json' });
+      if (!Array.isArray(index) || index.length === 0) {
+        index = defaultProfileIndex();
+      }
+      let baseId = slugifyId(rawName) || 'guest';
+      if (baseId === 'montgomery') baseId = 'guest-montgomery';
+      let pid = baseId;
+      while (index.some((p) => p.id === pid) || pid === 'montgomery') {
+        pid = baseId.slice(0, 32) + '-' + Math.floor(100 + Math.random() * 900);
+      }
+      const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
+      const meta = { id: pid, name: rawName, color: cleanColor };
+      const prof = makeInitialProfile(meta);
+      index.push(meta);
+      await store.setJSON('profiles/' + pid + '.json', prof);
+      await store.setJSON(INDEX_KEY, index);
+      const inviteToken = mintMemberToken(secret, pid);
+      return respond(200, {
+        ok: true,
+        role: 'member',
+        memberProfileId: pid,
+        inviteToken,
+        profile: prof,
+        profiles: [meta]
+      });
+    } catch (err) {
+      return respond(500, { ok: false, error: err && err.message ? err.message : 'Could not create profile' });
+    }
+  }
+
   const auth = verifyAccess(req, body);
   if (!auth.ok) {
     return respond(401, {
@@ -89,7 +139,6 @@ export default async (req) => {
     return respond(200, { ok: false, unavailable: true, error: 'Netlify Blobs unavailable in this environment.' });
   }
 
-  const action = String(body.action || 'list_profiles');
   const isAdmin = auth.role === 'admin';
 
   try {
@@ -120,6 +169,13 @@ export default async (req) => {
         memberProfileId: auth.profileId,
         profiles: visible
       });
+    }
+
+    if (action === 'mint_join') {
+      if (!isAdmin) {
+        return respond(403, { ok: false, error: 'Admin access required to generate signup links.' });
+      }
+      return respond(200, { ok: true, joinToken: mintJoinToken(getEnv('APP_PASSCODE')) });
     }
 
     if (action === 'mint_invite') {

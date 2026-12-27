@@ -12,6 +12,27 @@
 
   var PROFILE_COLORS = ['#38bdf8', '#f472b6', '#34d399', '#f59e0b', '#a78bfa', '#fb7185'];
 
+  // Capture PWA install prompt (Chrome/Android/Edge) for 1-tap app install
+  var deferredInstallPrompt = null;
+  window.addEventListener('beforeinstallprompt', function(e) {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+  });
+
+  // Capture reusable ?join=<token> link on page load and strip cleanly from URL bar
+  var pendingJoinToken = '';
+  try {
+    var jp = new URLSearchParams(window.location.search);
+    var jt = jp.get('join');
+    if (jt && jt.trim()) {
+      pendingJoinToken = jt.trim();
+      jp.delete('join');
+      var jqs = jp.toString();
+      var jClean = window.location.pathname + (jqs ? '?' + jqs : '') + (window.location.hash || '');
+      window.history.replaceState({}, document.title, jClean);
+    }
+  } catch (e) {}
+
   // Unauthenticated / offline fallback starts with a single private local space (never exposes other people's names)
   var profileIndex = [
     { id: 'my-space', name: 'My Space', color: '#38bdf8' }
@@ -321,6 +342,126 @@
     });
   }
 
+  function copyShareableSignupLink() {
+    callCloud({ action: 'mint_join' }).then(function(res) {
+      if (!res.ok || !res.data || !res.data.joinToken) {
+        if (TV.showToast) TV.showToast((res.data && res.data.error) || 'Could not generate signup link');
+        return;
+      }
+      var url = window.location.origin + window.location.pathname + '?join=' + encodeURIComponent(res.data.joinToken);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(function() {
+          if (TV.showToast) TV.showToast('Copied shareable signup link!');
+        }).catch(function() {
+          window.prompt('Send this link to anyone to create their own private profile:', url);
+        });
+      } else {
+        window.prompt('Send this link to anyone to create their own private profile:', url);
+      }
+    }).catch(function() {
+      if (TV.showToast) TV.showToast('Signup links require live Netlify deployment.');
+    });
+  }
+
+  function triggerPWAInstall() {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      deferredInstallPrompt.userChoice.then(function() { deferredInstallPrompt = null; }).catch(function() {});
+      return true;
+    }
+    return false;
+  }
+
+  function openJoinWelcomeModal(joinToken) {
+    var modal = document.getElementById('profile-modal');
+    if (!modal) return;
+    var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    var installTip = isIOS
+      ? 'To install on iPhone/iPad: tap the <strong>Share</strong> icon (□↑) at the bottom of Safari, then tap <strong>Add to Home Screen</strong>.'
+      : 'To install as an app: tap <strong>Install App</strong> below (or open your browser menu <strong>⋮ → Install app / Add to Home screen</strong>).';
+
+    modal.innerHTML =
+      '<div class="modal-card">' +
+        '<div class="modal-head">' +
+          '<h3>Welcome to Timms Vision</h3>' +
+          '<button class="icon-btn" id="join-close" title="Close">✕</button>' +
+        '</div>' +
+        '<div style="font-size:12px;color:var(--muted);line-height:1.45;margin-bottom:10px;">' +
+          'Create your own private profile to design the porch (included as your starter project) or build custom 3D rooms. Your projects stay private to you.' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>Your Name</label>' +
+          '<input type="text" class="text-input" id="join-name" placeholder="e.g. Sarah, Jake..." autocomplete="given-name" />' +
+        '</div>' +
+        '<div class="color-row" style="margin:6px 0 10px;"><span>Profile Color</span>' +
+          '<input type="color" id="join-color" value="#34d399" />' +
+        '</div>' +
+        '<div id="join-err" class="warn-pill severe" style="display:none;margin-bottom:8px;"></div>' +
+        '<div class="mini-row">' +
+          '<button class="mini-btn primary" id="join-submit">Create My Profile &amp; Start</button>' +
+        '</div>' +
+        '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--panel-border);font-size:11px;color:var(--muted);line-height:1.4;">' +
+          '<strong style="color:var(--text);">📱 Download as App:</strong><br />' + installTip +
+          (deferredInstallPrompt ? '<div class="mini-row" style="margin-top:7px;"><button class="mini-btn" id="join-install-btn">⬇ Install Timms Vision App</button></div>' : '') +
+        '</div>' +
+      '</div>';
+
+    modal.classList.add('show');
+    var nameInp = document.getElementById('join-name');
+    setTimeout(function() { if (nameInp) nameInp.focus(); }, 60);
+    document.getElementById('join-close').onclick = function() { modal.classList.remove('show'); };
+    var instBtn = document.getElementById('join-install-btn');
+    if (instBtn) instBtn.onclick = function() { triggerPWAInstall(); };
+
+    function doJoin() {
+      var name = nameInp.value.trim();
+      var color = document.getElementById('join-color').value || '#34d399';
+      var errEl = document.getElementById('join-err');
+      if (!name) {
+        errEl.textContent = 'Please enter your name to create your profile.';
+        errEl.style.display = 'block';
+        return;
+      }
+      var btn = document.getElementById('join-submit');
+      btn.disabled = true;
+      btn.textContent = 'Creating profile...';
+      errEl.style.display = 'none';
+
+      fetch('/.netlify/functions/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'join_profile', joinToken: joinToken, name: name, color: color })
+      }).then(function(r) {
+        return r.json().catch(function() { return null; }).then(function(d) { return { ok: r.ok, data: d }; });
+      }).then(function(res) {
+        if (!res.ok || !res.data || !res.data.ok || !res.data.inviteToken) {
+          throw new Error((res.data && res.data.error) || 'Could not create profile. Please check your invite link.');
+        }
+        // Save personal member invite token (and clear any admin passcode)
+        var aiSet = {};
+        try { aiSet = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || '{}') || {}; } catch (e) {}
+        aiSet.inviteToken = res.data.inviteToken;
+        aiSet.passcode = '';
+        localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSet));
+
+        cloudMode = 'cloud';
+        userRole = 'member';
+        memberProfileId = res.data.memberProfileId;
+        profileIndex = res.data.profiles || [{ id: memberProfileId, name: name, color: color }];
+        activateProfileObject(res.data.profile, true);
+        modal.classList.remove('show');
+        if (TV.showToast) TV.showToast('Welcome, ' + name + '! Your private profile is ready.');
+      }).catch(function(err) {
+        errEl.textContent = err && err.message ? err.message : 'Signup failed.';
+        errEl.style.display = 'block';
+        btn.disabled = false;
+        btn.textContent = 'Create My Profile & Start';
+      });
+    }
+
+    document.getElementById('join-submit').onclick = doJoin;
+    nameInp.onkeydown = function(e) { if (e.key === 'Enter') { e.preventDefault(); doJoin(); } };
+  }
+
   function copyPrivateInviteLink(pid, name, color) {
     callCloud({ action: 'mint_invite', profileId: pid, name: name, color: color }).then(function(res) {
       if (!res.ok || !res.data || !res.data.inviteToken) {
@@ -356,6 +497,13 @@
 
     // Non-Admin (Member or Unauthenticated Local): NEVER show other profiles!
     if (userRole !== 'admin') {
+      var myAuth = getSavedAuth();
+      var hasPersonalLink = userRole === 'member' && !!myAuth.inviteToken;
+      var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+      var installHint = isIOS
+        ? 'On iPhone/iPad: tap Safari\'s <strong>Share</strong> icon (□↑) → <strong>Add to Home Screen</strong>.'
+        : 'On Android/Desktop: tap <strong>Install App</strong> below or browser menu <strong>⋮ → Install app</strong>.';
+
       modal.innerHTML =
         '<div class="modal-card">' +
           '<div class="modal-head">' +
@@ -376,6 +524,13 @@
             '<button class="mini-btn primary" id="btn-rename-prof">Rename My Profile</button>' +
             '<button class="mini-btn" id="btn-sync-prof">↻ Sync Now</button>' +
           '</div>' +
+          (hasPersonalLink
+            ? '<div class="mini-row" style="margin-top:6px;"><button class="mini-btn" id="btn-copy-my-link">🔗 Copy My Personal Sign-In Link (Other Devices)</button></div>'
+            : '') +
+          '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);font-size:11px;color:var(--muted);line-height:1.4;">' +
+            '<strong style="color:var(--text);">📱 Install App:</strong> ' + installHint +
+            (deferredInstallPrompt ? '<div class="mini-row" style="margin-top:6px;"><button class="mini-btn" id="btn-install-pwa">⬇ Install Timms Vision App</button></div>' : '') +
+          '</div>' +
         '</div>';
 
       modal.classList.add('show');
@@ -392,6 +547,23 @@
       document.getElementById('btn-sync-prof').onclick = function() {
         syncProfileToCloud(true);
       };
+      var myLinkBtn = document.getElementById('btn-copy-my-link');
+      if (myLinkBtn && myAuth.inviteToken) {
+        myLinkBtn.onclick = function() {
+          var myUrl = window.location.origin + window.location.pathname + '?invite=' + encodeURIComponent(myAuth.inviteToken);
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(myUrl).then(function() {
+              if (TV.showToast) TV.showToast('Copied your personal sign-in link!');
+            }).catch(function() {
+              window.prompt('Bookmark or open on another device to access your profile:', myUrl);
+            });
+          } else {
+            window.prompt('Bookmark or open on another device to access your profile:', myUrl);
+          }
+        };
+      }
+      var pwaBtn = document.getElementById('btn-install-pwa');
+      if (pwaBtn) pwaBtn.onclick = function() { triggerPWAInstall(); };
       return;
     }
 
@@ -424,9 +596,12 @@
           '<button class="icon-btn" id="prof-close">✕</button>' +
         '</div>' +
         '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.4;">' +
-          'As Admin you can view all profiles and send each person a <strong>Private Invite Link</strong> that locks them strictly to their own profile (they cannot see anyone else\'s).<br />' + syncLabel +
+          'As Admin you can view all profiles and share either a <strong>Reusable Signup Link</strong> (lets anyone make their own private profile) or a per-person link.<br />' + syncLabel +
         '</div>' +
-        '<div id="admin-prof-list" style="max-height:240px;overflow-y:auto;">' + rows + '</div>' +
+        '<div class="mini-row" style="margin-bottom:8px;">' +
+          '<button class="mini-btn primary" id="btn-copy-signup-link">📨 Copy Shareable Signup Link</button>' +
+        '</div>' +
+        '<div id="admin-prof-list" style="max-height:220px;overflow-y:auto;">' + rows + '</div>' +
         '<div class="section-title" style="margin-top:10px;">Add Person &amp; Create Private Profile</div>' +
         '<div class="mini-row">' +
           '<input type="text" class="text-input" id="new-prof-name" placeholder="Name (e.g. Brother-in-Law)..." />' +
@@ -440,6 +615,8 @@
 
     modal.classList.add('show');
     document.getElementById('prof-close').onclick = function() { modal.classList.remove('show'); };
+    var signupBtn = document.getElementById('btn-copy-signup-link');
+    if (signupBtn) signupBtn.onclick = copyShareableSignupLink;
 
     document.getElementById('admin-prof-list').onclick = function(e) {
       var btn = e.target.closest('button[data-pact]');
@@ -759,6 +936,10 @@
 
   // Determine requested cloud profileId: members leave blank (server forces their own profile); admin defaults to montgomery or savedPid
   var bootAuth = getSavedAuth();
+  if (pendingJoinToken) {
+    // User clicked the shareable signup link — prompt them to create their own private profile
+    setTimeout(function() { openJoinWelcomeModal(pendingJoinToken); }, 180);
+  }
   var bootTargetId = bootAuth.inviteToken ? '' : (savedPid === 'my-space' ? 'montgomery' : savedPid);
   callCloud({ action: 'get_profile', profileId: bootTargetId }).then(function(res) {
     if (res.ok && res.data && res.data.ok && res.data.profile) {
