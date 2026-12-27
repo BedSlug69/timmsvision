@@ -1202,6 +1202,7 @@
 
   mountFurnishTab();
   rebuildDoorSwings();
+  if (TV.onFramingChange) TV.onFramingChange(rebuildDoorSwings);
 
   TV.Planner = {
     addItem: addItem,

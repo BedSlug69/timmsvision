@@ -158,6 +158,9 @@
     if (TV.Electrical && TV.Electrical.exportState) {
       proj.electrical = TV.Electrical.exportState();
     }
+    if (proj.type !== 'custom' && TV.getFramingConfig) {
+      proj.framingConfig = TV.getFramingConfig();
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -227,6 +230,9 @@
 
       if (proj.type !== 'custom' && TV.applyFinishState) {
         TV.applyFinishState({ stage: proj.stage || 'framing', colors: proj.colors });
+      }
+      if (proj.type !== 'custom' && TV.setFramingConfig) {
+        TV.setFramingConfig(proj.framingConfig || null);
       }
 
       Planner.loadProjectState(proj.items || [], proj.doorSwings || { french: 'inswing', masonite: 'inswing' });

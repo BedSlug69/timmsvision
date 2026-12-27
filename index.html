@@ -558,6 +558,7 @@
     <div class="sb-body" id="tab-ai" style="display:none;"></div>
 
     <div class="sb-body" id="tab-cutlist" style="display:none;">
+      <div id="live-cutlist-host"></div>
       <div class="cut-card">
         <h3>Wall Alignment Summary</h3>
         <ul>
@@ -609,6 +610,7 @@
       <h4 id="ins-title">Bay</h4>
       <p id="ins-ro"></p>
       <p id="ins-detail"></p>
+      <div id="ins-board-editor"></div>
     </div>
     <div class="hud-pill" id="furn-inspector"></div>
     <div class="hud-pill" id="elec-inspector"></div>
@@ -730,11 +732,30 @@
       if (groups.hasOwnProperty(k)) scene.add(groups[k]);
     }
 
-    // Raycast clickables
+    // Raycast clickables (houseClickables persist; framingClickables rebuild cleanly on board length edits)
     var clickables = [];
+    var houseClickables = [];
+    var framingBuildMode = false;
     // Projected 3D labels
     var wallLabels = [];
     var dimLabels = [];
+
+    function formatFracInches(val) {
+      var v = Math.round(Number(val || 0) * 16) / 16;
+      var sign = v < 0 ? '-' : '';
+      v = Math.abs(v);
+      var whole = Math.floor(v);
+      var sixteenths = Math.round((v - whole) * 16);
+      if (sixteenths === 16) { whole += 1; sixteenths = 0; }
+      if (sixteenths === 0) return sign + whole + '"';
+      var gcd = function(a, b) { return b ? gcd(b, a % b) : a; };
+      var g = gcd(sixteenths, 16);
+      return sign + (whole > 0 ? (whole + '-') : '') + (sixteenths / g) + '/' + (16 / g) + '"';
+    }
+
+    function fmtIn(val) {
+      return Number(val || 0).toFixed(3).replace(/\.?0+$/, '') + '"';
+    }
 
     function addWallLabel(text, x, y, z) {
       var el = document.createElement('div');
@@ -908,6 +929,7 @@
       if (meta) {
         m.userData = meta;
         clickables.push(m);
+        if (!framingBuildMode) houseClickables.push(m);
       }
       return m;
     }
@@ -1082,7 +1104,7 @@
 
     // Helper: Build a framed window bay with header bottom flush at 84" laser line (84" to 89.5")
     function buildWindowBay(opts) {
-      // opts: { axis:'z'|'x', fixedCoord, start, span, nominalSpan, roW, roH, label, isSlider, outDir, trimFrontBead }
+      // opts: { bayId, axis:'z'|'x', fixedCoord, start, span, nominalSpan, headerLen, roW, roH, label, isSlider, outDir, trimFrontBead }
       var dy = opts.axis === 'z' ? deckY(opts.start + opts.span / 2) : deckY(opts.fixedCoord);
       var roTop = LASER_Y;                  // Top of RO flush at 84"
       var headerBot = LASER_Y;              // Bottom of header flush at 84"
@@ -1095,8 +1117,11 @@
       var crippleH = Math.max(2, sillBot - plateTop);
       var jackH = Math.max(2, headerBot - plateTop);
       var center = opts.start + opts.span / 2;
-      var fillerW = Math.max(0.2, (opts.span - opts.roW) / 2);
+      var safeRoW = Math.max(12, Math.min(opts.span - 0.4, opts.roW));
+      var fillerW = Math.max(0.2, (opts.span - safeRoW) / 2);
       var dispSpan = opts.nominalSpan || opts.span;
+      var dispHeader = (opts.headerLen && opts.headerLen > 0) ? opts.headerLen : dispSpan;
+      var meshHeaderW = (opts.headerLen && opts.headerLen > 0) ? Math.min(opts.span, Math.max(safeRoW, opts.headerLen)) : opts.span;
 
       function place(grp, along, h, thick, cAlong, cY, offOut, mat, meta) {
         if (opts.axis === 'z') {
@@ -1107,18 +1132,19 @@
       }
 
       var meta = {
+        bayId: opts.bayId,
         title: opts.label,
-        ro: 'Bay: ' + dispSpan.toFixed(3).replace(/\.?0+$/, '') + '" • RO: ' + opts.roW + '" × ' + opts.roH + '"',
-        detail: 'Header bottom flush @ 84" laser (top @ 89.5"). Sill top @ ' + sillTop.toFixed(2) + '" (' + opts.roH + '" down). Cripples ~' + crippleH.toFixed(1) + '".'
+        ro: 'PT Plate: ' + formatFracInches(dispSpan) + ' (' + fmtIn(dispSpan) + ') • RO: ' + formatFracInches(safeRoW) + ' × ' + formatFracInches(opts.roH),
+        detail: 'Header: ' + formatFracInches(dispHeader) + ' (bottom @ 84"). Sill: ' + formatFracInches(safeRoW) + ' (top @ ' + sillTop.toFixed(2) + '"). Fillers: ' + formatFracInches(fillerW) + ' ×2. Cripples: ~' + crippleH.toFixed(1) + '".'
       };
 
       // Blue Sill Seal & PT Bottom Plate (stacked cleanly, zero Z-fighting)
       place(groups.plates, opts.span, sealH, STUD_D, center, dy + sealH / 2, 0, matSeal);
       place(groups.plates, opts.span, 1.5, STUD_D, center, plateBot + 0.75, 0, matPT, meta);
 
-      // Header (84" to 89.5", spanning full bay post-to-post) & Double Rough Sill (spanning roW between jack studs)
-      place(groups.headers, opts.span, HEADER_H, STUD_D, center, headerBot + HEADER_H / 2, 0, matHeader, meta);
-      place(groups.headers, opts.roW, 3.0, STUD_D, center, sillBot + 1.5, 0, matHeader, meta);
+      // Header (84" to 89.5") & Double Rough Sill (spanning safeRoW between jack studs)
+      place(groups.headers, meshHeaderW, HEADER_H, STUD_D, center, headerBot + HEADER_H / 2, 0, matHeader, meta);
+      place(groups.headers, safeRoW, 3.0, STUD_D, center, sillBot + 1.5, 0, matHeader, meta);
 
       // Jack Studs & Ripped Fillers on both sides (running from plateTop cleanly up to headerBot @ 84")
       var leftC = opts.start + fillerW / 2;
@@ -1126,25 +1152,25 @@
       place(groups.fillers, fillerW, jackH, STUD_D, leftC, plateTop + jackH / 2, 0, matFiller, meta);
       place(groups.fillers, fillerW, jackH, STUD_D, rightC, plateTop + jackH / 2, 0, matFiller, meta);
 
-      // Lower Cripples (3 evenly spaced inside roW between jack studs)
+      // Lower Cripples (3 evenly spaced inside safeRoW between jack studs)
       for (var ci = 1; ci <= 3; ci++) {
-        var cx = center - opts.roW / 2 + (opts.roW * ci) / 4;
+        var cx = center - safeRoW / 2 + (safeRoW * ci) / 4;
         place(groups.cripples, STUD_T, crippleH, STUD_D, cx, plateTop + crippleH / 2, 0, matCripple, meta);
       }
 
       // Window unit: non-overlapping perimeter vinyl frame + center meeting rail/stile + clear double-sided glass
       var frameT = 1.6;
-      place(groups.windows, opts.roW, frameT, 2.5, center, sillTop + frameT / 2, 0.2, matVinyl, meta);
-      place(groups.windows, opts.roW, frameT, 2.5, center, roTop - frameT / 2, 0.2, matVinyl, meta);
-      place(groups.windows, frameT, opts.roH - frameT * 2, 2.5, center - opts.roW / 2 + frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
-      place(groups.windows, frameT, opts.roH - frameT * 2, 2.5, center + opts.roW / 2 - frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
+      place(groups.windows, safeRoW, frameT, 2.5, center, sillTop + frameT / 2, 0.2, matVinyl, meta);
+      place(groups.windows, safeRoW, frameT, 2.5, center, roTop - frameT / 2, 0.2, matVinyl, meta);
+      place(groups.windows, frameT, opts.roH - frameT * 2, 2.5, center - safeRoW / 2 + frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
+      place(groups.windows, frameT, opts.roH - frameT * 2, 2.5, center + safeRoW / 2 - frameT / 2, sillTop + opts.roH / 2, 0.2, matVinyl, meta);
       // Clear see-through glass (THREE.DoubleSide)
-      place(groups.windows, opts.roW - frameT * 2, opts.roH - frameT * 2, 0.35, center, sillTop + opts.roH / 2, 0.2, matGlass);
+      place(groups.windows, safeRoW - frameT * 2, opts.roH - frameT * 2, 0.35, center, sillTop + opts.roH / 2, 0.2, matGlass);
       // Center divider: vertical for 4040 sliders, horizontal for single-hungs
       if (opts.isSlider) {
         place(groups.windows, 1.3, opts.roH - frameT * 2, 1.8, center, sillTop + opts.roH / 2, 0.2, matVinyl);
       } else {
-        place(groups.windows, opts.roW - frameT * 2, 1.3, 1.8, center, sillTop + opts.roH / 2, 0.2, matVinyl);
+        place(groups.windows, safeRoW - frameT * 2, 1.3, 1.8, center, sillTop + opts.roH / 2, 0.2, matVinyl);
       }
 
       // Finishes strictly across opts.span (posts get their own seamless non-overlapping cladding)
@@ -1155,7 +1181,7 @@
 
       // Lower knee wall (dy -> sillTop)
       place(groups.osb, opts.span, kneeH, OSB_T, center, dy + kneeH / 2, OUT_OSB, matOSB);
-      place(groups.insul, opts.roW, crippleH, 2.8, center, plateTop + crippleH / 2, 0, matInsul);
+      place(groups.insul, safeRoW, crippleH, 2.8, center, plateTop + crippleH / 2, 0, matInsul);
       place(groups.siding, opts.span, kneeH, SID_T, center, dy + kneeH / 2, OUT_SID, matSiding);
       place(groups.bead, beadSpan, kneeH, BEAD_T, beadCenter, dy + kneeH / 2, IN_BEAD, matBead);
 
@@ -1177,10 +1203,10 @@
 
       // Exterior 3" window casing (non-overlapping corners, zero collision with adjacent bays or corner boards)
       var casingW = 3.0;
-      place(groups.exttrim, opts.roW + casingW * 2, casingW, TRIM_T, center, sillTop - casingW / 2, OUT_TRIM, matExtTrim);
-      place(groups.exttrim, opts.roW + casingW * 2, casingW, TRIM_T, center, roTop + casingW / 2, OUT_TRIM, matExtTrim);
-      place(groups.exttrim, casingW, opts.roH, TRIM_T, center - opts.roW / 2 - casingW / 2, sideMidY, OUT_TRIM, matExtTrim);
-      place(groups.exttrim, casingW, opts.roH, TRIM_T, center + opts.roW / 2 + casingW / 2, sideMidY, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, safeRoW + casingW * 2, casingW, TRIM_T, center, sillTop - casingW / 2, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, safeRoW + casingW * 2, casingW, TRIM_T, center, roTop + casingW / 2, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, casingW, opts.roH, TRIM_T, center - safeRoW / 2 - casingW / 2, sideMidY, OUT_TRIM, matExtTrim);
+      place(groups.exttrim, casingW, opts.roH, TRIM_T, center + safeRoW / 2 + casingW / 2, sideMidY, OUT_TRIM, matExtTrim);
 
       // Picture-frame trim recessed inside lower knee bay (non-overlapping corners, clear of sill casing)
       var pfPad = 3.0;
@@ -1202,10 +1228,10 @@
       var baseCenter = baseStart + baseSpan / 2;
       place(groups.bead, baseSpan, 4.25, BASE_T, baseCenter, dy + 2.125, IN_BASE, matIntTrim);
       var intCas = 2.2;
-      place(groups.bead, opts.roW + intCas * 2, intCas, BASE_T * 0.85, center, sillTop - intCas / 2, IN_BASE, matIntTrim);
-      place(groups.bead, opts.roW + intCas * 2, intCas, BASE_T * 0.85, center, roTop + intCas / 2, IN_BASE, matIntTrim);
-      place(groups.bead, intCas, opts.roH, BASE_T * 0.85, center - opts.roW / 2 - intCas / 2, sideMidY, IN_BASE, matIntTrim);
-      place(groups.bead, intCas, opts.roH, BASE_T * 0.85, center + opts.roW / 2 + intCas / 2, sideMidY, IN_BASE, matIntTrim);
+      place(groups.bead, safeRoW + intCas * 2, intCas, BASE_T * 0.85, center, sillTop - intCas / 2, IN_BASE, matIntTrim);
+      place(groups.bead, safeRoW + intCas * 2, intCas, BASE_T * 0.85, center, roTop + intCas / 2, IN_BASE, matIntTrim);
+      place(groups.bead, intCas, opts.roH, BASE_T * 0.85, center - safeRoW / 2 - intCas / 2, sideMidY, IN_BASE, matIntTrim);
+      place(groups.bead, intCas, opts.roH, BASE_T * 0.85, center + safeRoW / 2 + intCas / 2, sideMidY, IN_BASE, matIntTrim);
 
       // 3D Cut-List Dimension Badges
       function dPos(cAlong, cY, offOut) {
@@ -1218,184 +1244,478 @@
       var pC = dPos(center, plateTop + crippleH / 2, 4.2);
       var pP = dPos(center, dy + 1.0, 4.2);
       var pF = dPos(leftC, sideMidY, 4.2);
-      addDimLabel('H:' + dispSpan.toFixed(1) + '"', pH[0], pH[1], pH[2], '#fde68a', '#0f172a', 'headers');
-      addDimLabel('S:' + opts.roW + '" RO', pS[0], pS[1], pS[2], '#fcd34d', '#0f172a', 'headers');
+      addDimLabel('H:' + fmtIn(dispHeader), pH[0], pH[1], pH[2], '#fde68a', '#0f172a', 'headers');
+      addDimLabel('S:' + fmtIn(safeRoW) + ' RO', pS[0], pS[1], pS[2], '#fcd34d', '#0f172a', 'headers');
       addDimLabel('C:~' + crippleH.toFixed(1) + '"', pC[0], pC[1], pC[2], '#fdba74', '#0f172a', 'cripples');
-      addDimLabel('P:' + dispSpan.toFixed(1) + '"', pP[0], pP[1], pP[2], '#86efac', '#0f172a', 'plates');
+      addDimLabel('P:' + fmtIn(dispSpan), pP[0], pP[1], pP[2], '#86efac', '#0f172a', 'plates');
       addDimLabel('F:' + fillerW.toFixed(2) + '"', pF[0], pF[1], pF[2], '#fb923c', '#0f172a', 'fillers');
+
+      return {
+        bayId: opts.bayId, label: opts.label, wall: opts.wallName,
+        plateLen: dispSpan, headerLen: dispHeader, sillLen: safeRoW,
+        roH: opts.roH, fillerW: fillerW, crippleH: crippleH, sillTop: sillTop
+      };
     }
 
-    // TWO SHARED FRONT CORNER 4x4 POSTS (placed ONCE; Main Wall, Smaller Wall & Door Wall meet tightly face-to-face)
-    addPost(X_LEFT, Z_FRONT, 'Shared Front-Left Corner 4×4 Post');
-    addCornerPostCladding(X_LEFT, Z_FRONT, -1, 1);
-    addPost(X_RIGHT, Z_FRONT, 'Shared Front-Right Corner 4×4 Post');
-    addCornerPostCladding(X_RIGHT, Z_FRONT, 1, 1);
+    // ---- Parametric Editable Board Lengths (per-bay live cut list & 3D rebuild) ----
+    var BAY_DEFS = [
+      { id: 'main-1',     wall: 'Main Wall (+Z)',    cam: 'main',  label: 'Main Wall Bay 1 (4040 Slider)', isDoor: false, def: { span: 51.375, headerLen: null, roW: 48.0, roH: 47.5,  linked: true } },
+      { id: 'main-2',     wall: 'Main Wall (+Z)',    cam: 'main',  label: 'Main Wall Bay 2 (4040 Slider)', isDoor: false, def: { span: 52.25,  headerLen: null, roW: 48.0, roH: 47.5,  linked: true } },
+      { id: 'main-3',     wall: 'Main Wall (+Z)',    cam: 'main',  label: 'Main Wall Bay 3 (4040 Slider)', isDoor: false, def: { span: 51.375, headerLen: null, roW: 48.0, roH: 47.5,  linked: true } },
+      { id: 'small-1',    wall: 'Smaller Wall (-X)', cam: 'small', label: 'Smaller Wall Bay 1 (3040 SH)',  isDoor: false, def: { span: 44.0,   headerLen: null, roW: 36.0, roH: 47.75, linked: true } },
+      { id: 'small-2',    wall: 'Smaller Wall (-X)', cam: 'small', label: 'Smaller Wall Bay 2 (3040 SH)',  isDoor: false, def: { span: 43.5,   headerLen: null, roW: 36.0, roH: 47.75, linked: true } },
+      { id: 'small-3',    wall: 'Smaller Wall (-X)', cam: 'small', label: 'Smaller Wall Bay 3 (3040 SH)',  isDoor: false, def: { span: 44.25,  headerLen: null, roW: 36.0, roH: 47.75, linked: true } },
+      { id: 'door-left',  wall: 'Door Wall (+X)',    cam: 'door',  label: 'Door Wall Left Bay (2844 SH)',  isDoor: false, def: { span: 34.375, headerLen: null, roW: 31.5, roH: 51.75, linked: true } },
+      { id: 'door-entry', wall: 'Door Wall (+X)',    cam: 'door',  label: 'Exterior Door (Masonite #27600)', isDoor: true, def: { span: 36.375, headerLen: null, roW: 34.0, roH: 82.0,  linked: true } },
+      { id: 'door-right', wall: 'Door Wall (+X)',    cam: 'door',  label: 'Door Wall Right Bay (2844 SH)', isDoor: false, def: { span: 35.75,  headerLen: null, roW: 31.5, roH: 51.75, linked: true } }
+    ];
 
-    // 5. MAIN WALL (+Z, Front, 3x 4040 sliders)
-    // Clear face-to-face width between shared front corner posts = W (161.5").
-    // Minus 2 interior 4x4 posts (7.0") = 154.5" across 3 bays (nominal 51-3/8", 52-1/4", 51-3/8" = 155.0").
-    var mNominal = [51.375, 52.25, 51.375];
-    var mClearTotal = W - 2 * POST_S; // 154.5"
-    var mNomSum = mNominal[0] + mNominal[1] + mNominal[2]; // 155.0"
-    var mx = -HALF_W; // Starts flush against Shared Front-Left Corner Post inner (+X) face
-    for (var mi = 0; mi < 3; mi++) {
-      var mSpan = mNominal[mi] * (mClearTotal / mNomSum);
-      buildWindowBay({
-        axis: 'z', fixedCoord: Z_FRONT, start: mx, span: mSpan, nominalSpan: mNominal[mi],
-        roW: 48, roH: 47.5, label: 'Main Wall Bay ' + (mi + 1) + ' (4040 Slider)', isSlider: true, outDir: 1,
-        trimStartBase: (mi === 0), trimEndBase: (mi === 2)
-      });
-      mx += mSpan;
-      if (mi < 2) {
-        var mPostX = mx + POST_S / 2;
-        addPost(mPostX, Z_FRONT, 'Main Wall Interior 4×4 Post ' + (mi + 1));
-        addWallPostCladding('z', Z_FRONT, mPostX, 1, mPostX);
-        mx += POST_S;
+    function getBayDef(id) {
+      for (var i = 0; i < BAY_DEFS.length; i++) if (BAY_DEFS[i].id === id) return BAY_DEFS[i];
+      return null;
+    }
+
+    function defaultFramingConfig() {
+      var out = {};
+      for (var i = 0; i < BAY_DEFS.length; i++) {
+        var d = BAY_DEFS[i].def;
+        out[BAY_DEFS[i].id] = { span: d.span, headerLen: d.headerLen, roW: d.roW, roH: d.roH, linked: d.linked };
+      }
+      return out;
+    }
+
+    var framingConfig = defaultFramingConfig();
+    var lastBayCuts = {};
+    var selectedBayId = null;
+    var framingChangeListeners = [];
+    var dLeftSpan = 34.375, dRightSpan = 35.75, dBaySpan = 36.375, doorRoW = 34.0, dCenterZ = 12.1875;
+
+    var rebuildableGroups = ['posts', 'plates', 'headers', 'cripples', 'fillers', 'windows', 'osb', 'insul', 'siding', 'exttrim', 'bead'];
+
+    function clearGroupMeshes(grp) {
+      while (grp.children.length > 0) {
+        var ch = grp.children.pop();
+        if (ch.geometry) ch.geometry.dispose();
       }
     }
 
-    // 6. SMALLER WALL (-X, LEFT when looking toward house, 3x 3040 SH)
-    // Back post sits flush against House Wall (-HALF_D).
-    // Clear face-to-face between back post (+Z face) and shared front-left corner post (-Z face) minus 2 interior posts = 131.25"
-    // (nominal 44", 43-1/2", 44-1/4" = 131.75").
-    var sBackPostZ = Z_BACK + POST_S / 2;
-    addPost(X_LEFT, sBackPostZ, 'Smaller Wall Back 4×4 Post');
-    addWallPostCladding('x', X_LEFT, sBackPostZ, -1, X_LEFT);
+    function rebuildPorchFraming() {
+      // Clear previous framing meshes & 3D cut-list badges cleanly
+      for (var gi = 0; gi < rebuildableGroups.length; gi++) {
+        clearGroupMeshes(groups[rebuildableGroups[gi]]);
+      }
+      for (var di = 0; di < dimLabels.length; di++) {
+        if (dimLabels[di].el && dimLabels[di].el.parentNode) {
+          dimLabels[di].el.parentNode.removeChild(dimLabels[di].el);
+        }
+      }
+      dimLabels = [];
+      clickables = houseClickables.slice();
+      lastBayCuts = {};
+      framingBuildMode = true;
 
-    var sNominal = [44.0, 43.5, 44.25];
-    var sClearTotal = D - 3 * POST_S; // 131.25" (back post + 2 interior posts)
-    var sNomSum = sNominal[0] + sNominal[1] + sNominal[2]; // 131.75"
-    var sz = Z_BACK + POST_S; // Starts flush against back post (+Z) face
-    for (var si = 0; si < 3; si++) {
-      var sSpan = sNominal[si] * (sClearTotal / sNomSum);
-      buildWindowBay({
-        axis: 'x', fixedCoord: X_LEFT, start: sz, span: sSpan, nominalSpan: sNominal[si],
-        roW: 36, roH: 47.75, label: 'Smaller Wall Bay ' + (si + 1) + ' (3040 SH)', isSlider: false, outDir: -1,
-        trimFrontBead: (si === 2)
+      // TWO SHARED FRONT CORNER 4x4 POSTS (placed ONCE; Main Wall, Smaller Wall & Door Wall meet tightly face-to-face)
+      addPost(X_LEFT, Z_FRONT, 'Shared Front-Left Corner 4×4 Post');
+      addCornerPostCladding(X_LEFT, Z_FRONT, -1, 1);
+      addPost(X_RIGHT, Z_FRONT, 'Shared Front-Right Corner 4×4 Post');
+      addCornerPostCladding(X_RIGHT, Z_FRONT, 1, 1);
+
+      // 5. MAIN WALL (+Z, Front, 3x 4040 sliders)
+      var mIds = ['main-1', 'main-2', 'main-3'];
+      var mClearTotal = W - 2 * POST_S; // 154.5"
+      var mNomSum = framingConfig['main-1'].span + framingConfig['main-2'].span + framingConfig['main-3'].span;
+      var mx = -HALF_W;
+      for (var mi = 0; mi < 3; mi++) {
+        var mCfg = framingConfig[mIds[mi]];
+        var mSpan = mCfg.span * (mClearTotal / mNomSum);
+        lastBayCuts[mIds[mi]] = buildWindowBay({
+          bayId: mIds[mi], wallName: 'Main Wall (+Z)',
+          axis: 'z', fixedCoord: Z_FRONT, start: mx, span: mSpan, nominalSpan: mCfg.span,
+          headerLen: mCfg.linked ? null : mCfg.headerLen,
+          roW: mCfg.roW, roH: mCfg.roH, label: 'Main Wall Bay ' + (mi + 1) + ' (4040 Slider)', isSlider: true, outDir: 1,
+          trimStartBase: (mi === 0), trimEndBase: (mi === 2)
+        });
+        mx += mSpan;
+        if (mi < 2) {
+          var mPostX = mx + POST_S / 2;
+          addPost(mPostX, Z_FRONT, 'Main Wall Interior 4×4 Post ' + (mi + 1));
+          addWallPostCladding('z', Z_FRONT, mPostX, 1, mPostX);
+          mx += POST_S;
+        }
+      }
+
+      // 6. SMALLER WALL (-X, LEFT when looking toward house, 3x 3040 SH)
+      var sBackPostZ = Z_BACK + POST_S / 2;
+      addPost(X_LEFT, sBackPostZ, 'Smaller Wall Back 4×4 Post');
+      addWallPostCladding('x', X_LEFT, sBackPostZ, -1, X_LEFT);
+
+      var sIds = ['small-1', 'small-2', 'small-3'];
+      var sClearTotal = D - 3 * POST_S; // 131.25"
+      var sNomSum = framingConfig['small-1'].span + framingConfig['small-2'].span + framingConfig['small-3'].span;
+      var sz = Z_BACK + POST_S;
+      for (var si = 0; si < 3; si++) {
+        var sCfg = framingConfig[sIds[si]];
+        var sSpan = sCfg.span * (sClearTotal / sNomSum);
+        lastBayCuts[sIds[si]] = buildWindowBay({
+          bayId: sIds[si], wallName: 'Smaller Wall (-X)',
+          axis: 'x', fixedCoord: X_LEFT, start: sz, span: sSpan, nominalSpan: sCfg.span,
+          headerLen: sCfg.linked ? null : sCfg.headerLen,
+          roW: sCfg.roW, roH: sCfg.roH, label: 'Smaller Wall Bay ' + (si + 1) + ' (3040 SH)', isSlider: false, outDir: -1,
+          trimFrontBead: (si === 2)
+        });
+        sz += sSpan;
+        if (si < 2) {
+          var sPostZ = sz + POST_S / 2;
+          addPost(X_LEFT, sPostZ, 'Smaller Wall Interior 4×4 Post ' + (si + 1));
+          addWallPostCladding('x', X_LEFT, sPostZ, -1, X_LEFT);
+          sz += POST_S;
+        }
+      }
+
+      // 7. DOOR WALL (+X, RIGHT when looking toward house)
+      // Total clear bay span along Door Wall = D - jutD - 3*POST_S = 106.5" (exact between Post 1 & Front-Right Corner Post)
+      var dClearTotal = D - jutD - 3 * POST_S; // 106.5"
+      var dlCfg = framingConfig['door-left'];
+      var deCfg = framingConfig['door-entry'];
+      var drCfg = framingConfig['door-right'];
+      var dNomSum = dlCfg.span + deCfg.span + drCfg.span;
+      var dScale = dClearTotal / dNomSum;
+
+      var dz = Z_BACK + jutD;
+      var dPost1Z = dz + POST_S / 2;
+      addPost(X_RIGHT, dPost1Z, 'Door Wall Post 1 (At Jut-Out)');
+      addWallPostCladding('x', X_RIGHT, dPost1Z, 1, X_RIGHT);
+      dz += POST_S;
+
+      dLeftSpan = dlCfg.span * dScale;
+      lastBayCuts['door-left'] = buildWindowBay({
+        bayId: 'door-left', wallName: 'Door Wall (+X)',
+        axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dLeftSpan, nominalSpan: dlCfg.span,
+        headerLen: dlCfg.linked ? null : dlCfg.headerLen,
+        roW: dlCfg.roW, roH: dlCfg.roH, label: 'Door Wall Left Bay (2844 SH)', isSlider: false, outDir: 1
       });
-      sz += sSpan;
-      if (si < 2) {
-        var sPostZ = sz + POST_S / 2;
-        addPost(X_LEFT, sPostZ, 'Smaller Wall Interior 4×4 Post ' + (si + 1));
-        addWallPostCladding('x', X_LEFT, sPostZ, -1, X_LEFT);
-        sz += POST_S;
+      dz += dLeftSpan;
+
+      var dPost2Z = dz + POST_S / 2;
+      addPost(X_RIGHT, dPost2Z, 'Door Wall Post 2 (Door Hinge/Jamb)');
+      addWallPostCladding('x', X_RIGHT, dPost2Z, 1, X_RIGHT);
+      dz += POST_S;
+
+      dBaySpan = deCfg.span * dScale;
+      dRightSpan = drCfg.span * dScale;
+      doorRoW = Math.max(24, Math.min(dBaySpan - 0.4, deCfg.roW));
+      var dDispHeader = (!deCfg.linked && deCfg.headerLen > 0) ? deCfg.headerLen : deCfg.span;
+      var dMeshHeaderW = (!deCfg.linked && deCfg.headerLen > 0) ? Math.min(dBaySpan, Math.max(doorRoW, deCfg.headerLen)) : dBaySpan;
+      var dFillerW = Math.max(0.2, (dBaySpan - doorRoW) / 2);
+      dCenterZ = dz + dBaySpan / 2;
+      var dFloorY = deckY(X_RIGHT);
+      var dSpacerH = 0.75;
+      var dROTop = LASER_Y;
+      var dROBot = dFloorY + dSpacerH;
+      var doorMeta = {
+        bayId: 'door-entry',
+        title: 'Exterior Door (Masonite #27600)',
+        ro: 'Bay: ' + formatFracInches(deCfg.span) + ' (' + fmtIn(deCfg.span) + ') • RO: ' + formatFracInches(doorRoW) + ' × ' + formatFracInches(deCfg.roH),
+        detail: 'Header: ' + formatFracInches(dDispHeader) + ' (flush @ 84" laser). Fillers: ' + formatFracInches(dFillerW) + ' ×2. Right-hand inswing full-lite clear glass door.'
+      };
+      addBox(groups.plates, STUD_D, dSpacerH, doorRoW, X_RIGHT, dFloorY + dSpacerH / 2, dCenterZ, matPT, doorMeta);
+      addBox(groups.headers, STUD_D, HEADER_H, dMeshHeaderW, X_RIGHT, dROTop + HEADER_H / 2, dCenterZ, matHeader, doorMeta);
+      var dJackH = dROTop - dFloorY;
+      var dLeftFillerZ = dz + dFillerW / 2;
+      var dRightFillerZ = dz + dBaySpan - dFillerW / 2;
+      addBox(groups.fillers, STUD_D, dJackH, dFillerW, X_RIGHT, dFloorY + dJackH / 2, dLeftFillerZ, matFiller, doorMeta);
+      addBox(groups.fillers, STUD_D, dJackH, dFillerW, X_RIGHT, dFloorY + dJackH / 2, dRightFillerZ, matFiller, doorMeta);
+
+      var dJambT = 1.5;
+      var dOpenH = dROTop - dROBot;
+      addBox(groups.windows, 3.0, dJambT, doorRoW, X_RIGHT, dROTop - dJambT / 2, dCenterZ, matVinyl, doorMeta);
+      addBox(groups.windows, 3.0, dOpenH - dJambT, dJambT, X_RIGHT, dROBot + (dOpenH - dJambT) / 2, dCenterZ - doorRoW / 2 + dJambT / 2, matVinyl, doorMeta);
+      addBox(groups.windows, 3.0, dOpenH - dJambT, dJambT, X_RIGHT, dROBot + (dOpenH - dJambT) / 2, dCenterZ + doorRoW / 2 - dJambT / 2, matVinyl, doorMeta);
+      var slabW = doorRoW - dJambT * 2;
+      var slabH = dOpenH - dJambT;
+      var railBotH = 8.0, railTopH = 5.5, stileW = 4.25;
+      var liteH = slabH - railBotH - railTopH;
+      var liteW = Math.max(8, slabW - stileW * 2);
+      var liteMidY = dROBot + railBotH + liteH / 2;
+      addBox(groups.windows, 1.75, railBotH, slabW, X_RIGHT, dROBot + railBotH / 2, dCenterZ, matDoorSlab, doorMeta);
+      addBox(groups.windows, 1.75, railTopH, slabW, X_RIGHT, dROTop - dJambT - railTopH / 2, dCenterZ, matDoorSlab, doorMeta);
+      addBox(groups.windows, 1.75, liteH, stileW, X_RIGHT, liteMidY, dCenterZ - slabW / 2 + stileW / 2, matDoorSlab, doorMeta);
+      addBox(groups.windows, 1.75, liteH, stileW, X_RIGHT, liteMidY, dCenterZ + slabW / 2 - stileW / 2, matDoorSlab, doorMeta);
+      addBox(groups.windows, 0.35, liteH, liteW, X_RIGHT, liteMidY, dCenterZ, matGlass);
+      addBox(groups.windows, 3.4, 4.2, 1.4, X_RIGHT, 37.5, dCenterZ + slabW / 2 - stileW / 2, matHandle);
+      addBox(groups.windows, 3.0, 1.5, 1.5, X_RIGHT, 42.5, dCenterZ + slabW / 2 - stileW / 2, matHandle);
+
+      var dTopBandH = WALL_TOP_Y - dROTop;
+      addBox(groups.osb, OSB_T, dTopBandH, dBaySpan, X_RIGHT + OUT_OSB, dROTop + dTopBandH / 2, dCenterZ, matOSB);
+      addBox(groups.siding, SID_T, dTopBandH, dBaySpan, X_RIGHT + OUT_SID, dROTop + dTopBandH / 2, dCenterZ, matSiding);
+      addBox(groups.bead, BEAD_T, dTopBandH, dBaySpan, X_RIGHT + IN_BEAD, dROTop + dTopBandH / 2, dCenterZ, matBead);
+      addBox(groups.osb, OSB_T, dJackH, dFillerW, X_RIGHT + OUT_OSB, dFloorY + dJackH / 2, dLeftFillerZ, matOSB);
+      addBox(groups.osb, OSB_T, dJackH, dFillerW, X_RIGHT + OUT_OSB, dFloorY + dJackH / 2, dRightFillerZ, matOSB);
+      addBox(groups.siding, SID_T, dJackH, dFillerW, X_RIGHT + OUT_SID, dFloorY + dJackH / 2, dLeftFillerZ, matSiding);
+      addBox(groups.siding, SID_T, dJackH, dFillerW, X_RIGHT + OUT_SID, dFloorY + dJackH / 2, dRightFillerZ, matSiding);
+      addBox(groups.bead, BEAD_T, dJackH, dFillerW, X_RIGHT + IN_BEAD, dFloorY + dJackH / 2, dLeftFillerZ, matBead);
+      addBox(groups.bead, BEAD_T, dJackH, dFillerW, X_RIGHT + IN_BEAD, dFloorY + dJackH / 2, dRightFillerZ, matBead);
+      var dCas = 3.0;
+      addBox(groups.exttrim, TRIM_T, dCas, doorRoW + dCas * 2, X_RIGHT + OUT_TRIM, dROTop + dCas / 2, dCenterZ, matExtTrim);
+      addBox(groups.exttrim, TRIM_T, dJackH, dCas, X_RIGHT + OUT_TRIM, dFloorY + dJackH / 2, dCenterZ - doorRoW / 2 - dCas / 2, matExtTrim);
+      addBox(groups.exttrim, TRIM_T, dJackH, dCas, X_RIGHT + OUT_TRIM, dFloorY + dJackH / 2, dCenterZ + doorRoW / 2 + dCas / 2, matExtTrim);
+      var dIntCas = 2.2;
+      var dIntCasX = X_RIGHT + IN_BASE - 0.05;
+      addBox(groups.bead, BASE_T + 0.1, dIntCas, doorRoW + dIntCas * 2, dIntCasX, dROTop + dIntCas / 2, dCenterZ, matIntTrim);
+      addBox(groups.bead, BASE_T + 0.1, dJackH, dIntCas, dIntCasX, dFloorY + dJackH / 2, dCenterZ - doorRoW / 2 - dIntCas / 2, matIntTrim);
+      addBox(groups.bead, BASE_T + 0.1, dJackH, dIntCas, dIntCasX, dFloorY + dJackH / 2, dCenterZ + doorRoW / 2 + dIntCas / 2, matIntTrim);
+
+      addDimLabel('H:' + fmtIn(dDispHeader), X_RIGHT + 4.2, dROTop + HEADER_H / 2, dCenterZ, '#fde68a', '#0f172a', 'headers');
+      addDimLabel('DR:' + fmtIn(doorRoW) + '×' + fmtIn(deCfg.roH), X_RIGHT + 4.2, dROTop - 25, dCenterZ, '#38bdf8', '#0f172a', 'windows');
+
+      lastBayCuts['door-entry'] = {
+        bayId: 'door-entry', label: 'Exterior Door (Masonite #27600)', wall: 'Door Wall (+X)', isDoor: true,
+        plateLen: deCfg.span, headerLen: dDispHeader, sillLen: doorRoW,
+        roH: deCfg.roH, fillerW: dFillerW, crippleH: 0, sillTop: dROBot
+      };
+      dz += dBaySpan;
+
+      var dPost3Z = dz + POST_S / 2;
+      addPost(X_RIGHT, dPost3Z, 'Door Wall Post 3 (Door Latch Side)');
+      addWallPostCladding('x', X_RIGHT, dPost3Z, 1, X_RIGHT);
+      dz += POST_S;
+
+      lastBayCuts['door-right'] = buildWindowBay({
+        bayId: 'door-right', wallName: 'Door Wall (+X)',
+        axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dRightSpan, nominalSpan: drCfg.span,
+        headerLen: drCfg.linked ? null : drCfg.headerLen,
+        roW: drCfg.roW, roH: drCfg.roH, label: 'Door Wall Right Bay (2844 SH)', isSlider: false, outDir: 1,
+        trimFrontBead: true
+      });
+
+      framingBuildMode = false;
+
+      // Sync dynamic room door/landmark coordinates for placement engine & door swing arcs
+      if (window.TimmsVision && window.TimmsVision.room) {
+        var r = window.TimmsVision.room;
+        r.doors.masonite.centerZ = dCenterZ;
+        r.doors.masonite.roW = doorRoW;
+        r.doors.masonite.zMin = dCenterZ - doorRoW / 2;
+        r.doors.masonite.zMax = dCenterZ + doorRoW / 2;
+        r.landmarks.doorLeftBay.zMax = -HALF_D + jutD + POST_S + dLeftSpan;
+        r.landmarks.doorRightBay.zMin = HALF_D - dRightSpan;
+      }
+
+      renderLiveCutList();
+      if (selectedBayId) renderBayBoardEditor(selectedBayId);
+    }
+
+    function updateBayBoard(bayId, patch, skipNotify) {
+      var cur = framingConfig[bayId];
+      var def = getBayDef(bayId);
+      if (!cur || !def) return;
+
+      var prevSpan = cur.span;
+      if (patch.linked !== undefined) cur.linked = !!patch.linked;
+
+      if (patch.span !== undefined) {
+        var nextSpan = Math.max(18, Math.min(84, Math.round(Number(patch.span) * 16) / 16));
+        var delta = nextSpan - prevSpan;
+        cur.span = nextSpan;
+
+        // Auto-balance adjacent bay on the same wall so total wall length & corner 4x4 posts stay 100% tight!
+        var neighborMap = {
+          'main-1': 'main-2', 'main-2': 'main-3', 'main-3': 'main-2',
+          'small-1': 'small-2', 'small-2': 'small-3', 'small-3': 'small-2',
+          'door-left': 'door-entry', 'door-entry': 'door-right', 'door-right': 'door-entry'
+        };
+        var nId = neighborMap[bayId];
+        if (nId && framingConfig[nId] && Math.abs(delta) > 0.0001) {
+          var nCur = framingConfig[nId];
+          var minNeighbor = Math.max(18, nCur.roW + 0.5);
+          var proposedN = Math.round((nCur.span - delta) * 16) / 16;
+          if (proposedN >= minNeighbor) {
+            nCur.span = proposedN;
+            if (nCur.linked) nCur.headerLen = null;
+          }
+        }
+        // When Auto-Align is ON, keep header & RO safely aligned with new bottom plate length
+        if (cur.linked) {
+          cur.headerLen = null;
+          if (cur.roW > cur.span - 0.5) cur.roW = Math.round((cur.span - 0.5) * 16) / 16;
+        }
+      }
+
+      if (patch.headerLen !== undefined) {
+        cur.headerLen = patch.headerLen === null ? null : Math.max(14, Math.min(cur.span, Math.round(Number(patch.headerLen) * 16) / 16));
+      }
+
+      if (patch.roW !== undefined) {
+        cur.roW = Math.max(12, Math.min(cur.span - 0.5, Math.round(Number(patch.roW) * 16) / 16));
+      }
+
+      if (patch.roH !== undefined) {
+        cur.roH = Math.max(18, Math.min(83, Math.round(Number(patch.roH) * 16) / 16));
+      }
+
+      rebuildPorchFraming();
+      if (!skipNotify) {
+        for (var i = 0; i < framingChangeListeners.length; i++) {
+          try { framingChangeListeners[i](); } catch (e) {}
+        }
+        if (window.TimmsVision && window.TimmsVision.Projects && window.TimmsVision.Projects.scheduleAutoSave) {
+          window.TimmsVision.Projects.scheduleAutoSave();
+        }
       }
     }
 
-    // 7. DOOR WALL (+X, RIGHT when looking toward house)
-    // Exact fit from House Wall (-70.875) to Shared Front-Right Corner Post inner (-Z) face (+70.875) = 141.75":
-    // 24-3/4" jut-out + 3.5" post + 34-3/8" left bay + 3.5" post + 36-3/8" door bay (34" RO + fillers) + 3.5" post + 35-3/4" right bay = 141.75" EXACT.
-    var dz = Z_BACK + jutD;
-    // Post 1 (flush after 24-3/4" house jut-out)
-    var dPost1Z = dz + POST_S / 2;
-    addPost(X_RIGHT, dPost1Z, 'Door Wall Post 1 (At Jut-Out)');
-    addWallPostCladding('x', X_RIGHT, dPost1Z, 1, X_RIGHT);
-    dz += POST_S;
+    function renderBayBoardEditor(bayId) {
+      var host = document.getElementById('ins-board-editor');
+      if (!host) return;
+      if (!bayId || !framingConfig[bayId] || !lastBayCuts[bayId]) {
+        host.innerHTML = '';
+        return;
+      }
+      var cfg = framingConfig[bayId];
+      var cut = lastBayCuts[bayId];
+      var def = getBayDef(bayId);
 
-    // Left bay (34-3/8" exact, 2844 SH 31.5" x 51.75" RO)
-    var dLeftSpan = 34.375;
-    buildWindowBay({
-      axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dLeftSpan, nominalSpan: dLeftSpan,
-      roW: 31.5, roH: 51.75, label: 'Door Wall Left Bay (2844 SH)', isSlider: false, outDir: 1
-    });
-    dz += dLeftSpan;
+      // Update top summary text in #inspector to stay live
+      document.getElementById('ins-title').textContent = cut.label;
+      document.getElementById('ins-ro').textContent = 'PT Plate: ' + formatFracInches(cut.plateLen) + ' (' + fmtIn(cut.plateLen) + ') • RO: ' + formatFracInches(cut.sillLen) + ' × ' + formatFracInches(cut.roH);
+      document.getElementById('ins-detail').textContent = cut.isDoor
+        ? ('Header: ' + formatFracInches(cut.headerLen) + ' (flush @ 84"). Fillers: ' + formatFracInches(cut.fillerW) + ' ×2.')
+        : ('Header: ' + formatFracInches(cut.headerLen) + ' • Sill: ' + formatFracInches(cut.sillLen) + ' • Fillers: ' + formatFracInches(cut.fillerW) + ' ×2 • Cripples: ~' + cut.crippleH.toFixed(1) + '".');
 
-    // Post 2 (between left window bay and Masonite door)
-    var dPost2Z = dz + POST_S / 2;
-    addPost(X_RIGHT, dPost2Z, 'Door Wall Post 2 (Door Hinge/Jamb)');
-    addWallPostCladding('x', X_RIGHT, dPost2Z, 1, X_RIGHT);
-    dz += POST_S;
+      host.innerHTML =
+        '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--panel-border);">' +
+          '<div style="font-size:10px;text-transform:uppercase;letter-spacing:0.6px;color:var(--accent);font-weight:700;margin-bottom:5px;">Edit Board Lengths (Live 3D)</div>' +
+          '<div class="door-cfg-row">' +
+            '<label>' + (cut.isDoor ? 'Door Bay Span (in)' : 'PT Bottom Plate Length (in)') + ' — <strong>' + formatFracInches(cfg.span) + '</strong></label>' +
+            '<div class="mini-row" style="margin-top:2px;">' +
+              '<input type="number" class="text-input" id="be-span" step="0.125" min="18" max="84" value="' + Number(cfg.span.toFixed(4)) + '" />' +
+              '<button class="mini-btn" data-bn="-0.25" style="flex:0 0 auto;">-¼</button>' +
+              '<button class="mini-btn" data-bn="-0.125" style="flex:0 0 auto;">-⅛</button>' +
+              '<button class="mini-btn" data-bn="0.125" style="flex:0 0 auto;">+⅛</button>' +
+              '<button class="mini-btn" data-bn="0.25" style="flex:0 0 auto;">+¼</button>' +
+            '</div>' +
+          '</div>' +
+          '<label class="toggle-row" style="font-size:11px;padding:3px 0;">' +
+            '<input type="checkbox" id="be-linked"' + (cfg.linked ? ' checked' : '') + ' />Auto-align Header, Sill &amp; Fillers' +
+          '</label>' +
+          (!cfg.linked
+            ? '<div class="door-cfg-row"><label>Custom 2×6 Header Length (in) — <strong>' + formatFracInches(cut.headerLen) + '</strong></label>' +
+                '<input type="number" class="text-input" id="be-hdr" step="0.125" min="14" max="' + Number(cfg.span.toFixed(4)) + '" value="' + Number(cut.headerLen.toFixed(4)) + '" />' +
+              '</div>'
+            : '') +
+          '<div class="mini-row" style="margin-top:5px;">' +
+            '<div class="door-cfg-row" style="flex:1;margin:0;"><label>' + (cut.isDoor ? 'Door RO Width' : 'Sill / RO Width') + ' (' + formatFracInches(cfg.roW) + ')</label>' +
+              '<input type="number" class="text-input" id="be-row" step="0.125" min="12" max="80" value="' + Number(cfg.roW.toFixed(4)) + '" />' +
+            '</div>' +
+            '<div class="door-cfg-row" style="flex:1;margin:0;"><label>RO Height (' + formatFracInches(cfg.roH) + ')</label>' +
+              '<input type="number" class="text-input" id="be-roh" step="0.125" min="18" max="83" value="' + Number(cfg.roH.toFixed(4)) + '" />' +
+            '</div>' +
+          '</div>' +
+          '<div style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.4;background:rgba(15,23,42,0.55);padding:5px 7px;border-radius:5px;">' +
+            '<strong>Aligned Cuts:</strong> Plate ' + formatFracInches(cut.plateLen) + ' • Header ' + formatFracInches(cut.headerLen) + ' • ' +
+            (cut.isDoor ? ('Door RO ' + formatFracInches(cut.sillLen)) : ('Sill ' + formatFracInches(cut.sillLen) + ' • Cripples ~' + cut.crippleH.toFixed(1) + '"')) +
+            ' • Fillers ' + formatFracInches(cut.fillerW) + ' ×2' +
+          '</div>' +
+          '<div class="mini-row" style="margin-top:6px;">' +
+            '<button class="mini-btn" id="be-reset-bay">Reset Bay</button>' +
+            '<button class="mini-btn" id="be-show-dims">Toggle 3D Dims</button>' +
+          '</div>' +
+        '</div>';
 
-    // Exterior Door Bay (Masonite #27600 Full-Lite Clear Glass: 34" x 82" RO + 3/4" spacer)
-    var dRightSpan = 35.75;
-    var dBaySpan = (HALF_D - dRightSpan - POST_S) - dz; // 36.375" exact clear between Post 2 and Post 3
-    var doorRoW = 34.0;
-    var dFillerW = (dBaySpan - doorRoW) / 2;            // 1.1875" jack/filler stud on each side of 34" RO
-    var dCenterZ = dz + dBaySpan / 2;
-    var dFloorY = deckY(X_RIGHT);
-    var dSpacerH = 0.75;
-    var dROTop = LASER_Y;                               // Top of door RO flush at 84" laser line
-    var dROBot = dFloorY + dSpacerH;                    // 3/4" plywood spacer on deck
-    var doorMeta = {
-      title: 'Exterior Door (Masonite #27600)',
-      ro: '32" × 80" Full-Lite • 34" × 82" RO (+3/4" spacer)',
-      detail: 'Header bottom flush @ 84" laser (top @ 89.5"), aligned dead-level with every window header. Right-hand inswing full-lite clear glass door.'
-    };
-    // 3/4" bottom spacer under door threshold
-    addBox(groups.plates, STUD_D, dSpacerH, doorRoW, X_RIGHT, dFloorY + dSpacerH / 2, dCenterZ, matPT, doorMeta);
-    // Door Header (84" to 89.5" — dead-level with all window headers!)
-    addBox(groups.headers, STUD_D, HEADER_H, dBaySpan, X_RIGHT, dROTop + HEADER_H / 2, dCenterZ, matHeader, doorMeta);
-    // Jack / filler studs on each side of 34" door RO (supporting header bottom at 84")
-    var dJackH = dROTop - dFloorY;
-    var dLeftFillerZ = dz + dFillerW / 2;
-    var dRightFillerZ = dz + dBaySpan - dFillerW / 2;
-    addBox(groups.fillers, STUD_D, dJackH, dFillerW, X_RIGHT, dFloorY + dJackH / 2, dLeftFillerZ, matFiller, doorMeta);
-    addBox(groups.fillers, STUD_D, dJackH, dFillerW, X_RIGHT, dFloorY + dJackH / 2, dRightFillerZ, matFiller, doorMeta);
+      var spInp = document.getElementById('be-span');
+      spInp.onchange = function() { updateBayBoard(bayId, { span: parseFloat(this.value) }); };
+      host.querySelectorAll('button[data-bn]').forEach(function(btn) {
+        btn.onclick = function() {
+          var d = parseFloat(btn.getAttribute('data-bn'));
+          updateBayBoard(bayId, { span: cfg.span + d });
+        };
+      });
+      document.getElementById('be-linked').onchange = function() {
+        updateBayBoard(bayId, { linked: this.checked, headerLen: this.checked ? null : cut.headerLen });
+      };
+      var hdrInp = document.getElementById('be-hdr');
+      if (hdrInp) hdrInp.onchange = function() { updateBayBoard(bayId, { headerLen: parseFloat(this.value) }); };
+      document.getElementById('be-row').onchange = function() { updateBayBoard(bayId, { roW: parseFloat(this.value) }); };
+      document.getElementById('be-roh').onchange = function() { updateBayBoard(bayId, { roH: parseFloat(this.value) }); };
+      document.getElementById('be-reset-bay').onclick = function() {
+        if (!def) return;
+        framingConfig[bayId] = { span: def.def.span, headerLen: def.def.headerLen, roW: def.def.roW, roH: def.def.roH, linked: true };
+        rebuildPorchFraming();
+        if (window.TimmsVision && window.TimmsVision.Projects && window.TimmsVision.Projects.scheduleAutoSave) {
+          window.TimmsVision.Projects.scheduleAutoSave();
+        }
+        showToast('Reset ' + def.label + ' to default');
+      };
+      document.getElementById('be-show-dims').onclick = function() {
+        var tg = document.getElementById('tg-dims');
+        if (tg) { tg.checked = !tg.checked; }
+      };
+    }
 
-    // Door frame jambs (non-overlapping top/side jambs) + hollow full-lite slab with TRUE glass cutout
-    var dJambT = 1.5;
-    var dOpenH = dROTop - dROBot;
-    addBox(groups.windows, 3.0, dJambT, doorRoW, X_RIGHT, dROTop - dJambT / 2, dCenterZ, matVinyl, doorMeta);
-    addBox(groups.windows, 3.0, dOpenH - dJambT, dJambT, X_RIGHT, dROBot + (dOpenH - dJambT) / 2, dCenterZ - doorRoW / 2 + dJambT / 2, matVinyl, doorMeta);
-    addBox(groups.windows, 3.0, dOpenH - dJambT, dJambT, X_RIGHT, dROBot + (dOpenH - dJambT) / 2, dCenterZ + doorRoW / 2 - dJambT / 2, matVinyl, doorMeta);
-    // Hollow door slab stiles & rails around full-lite clear glass
-    var slabW = doorRoW - dJambT * 2;
-    var slabH = dOpenH - dJambT;
-    var railBotH = 8.0, railTopH = 5.5, stileW = 4.25;
-    var liteH = slabH - railBotH - railTopH;
-    var liteW = slabW - stileW * 2;
-    var liteMidY = dROBot + railBotH + liteH / 2;
-    addBox(groups.windows, 1.75, railBotH, slabW, X_RIGHT, dROBot + railBotH / 2, dCenterZ, matDoorSlab, doorMeta);
-    addBox(groups.windows, 1.75, railTopH, slabW, X_RIGHT, dROTop - dJambT - railTopH / 2, dCenterZ, matDoorSlab, doorMeta);
-    addBox(groups.windows, 1.75, liteH, stileW, X_RIGHT, liteMidY, dCenterZ - slabW / 2 + stileW / 2, matDoorSlab, doorMeta);
-    addBox(groups.windows, 1.75, liteH, stileW, X_RIGHT, liteMidY, dCenterZ + slabW / 2 - stileW / 2, matDoorSlab, doorMeta);
-    // Clear double-sided glass pane (THREE.DoubleSide, true open cutout behind it)
-    addBox(groups.windows, 0.35, liteH, liteW, X_RIGHT, liteMidY, dCenterZ, matGlass);
-    // Exterior/interior brass handle on door latch stile
-    addBox(groups.windows, 3.4, 4.2, 1.4, X_RIGHT, 37.5, dCenterZ + slabW / 2 - stileW / 2, matHandle);
-    addBox(groups.windows, 3.0, 1.5, 1.5, X_RIGHT, 42.5, dCenterZ + slabW / 2 - stileW / 2, matHandle);
+    function openBayEditor(bayId) {
+      var def = getBayDef(bayId);
+      if (!def || !lastBayCuts[bayId]) return;
+      selectedBayId = bayId;
+      document.getElementById('inspector').classList.add('show');
+      renderBayBoardEditor(bayId);
+      if (onFramingSelect) onFramingSelect();
+    }
 
-    // Finishes over door header band (84" -> 92") and door side filler strips
-    var dTopBandH = WALL_TOP_Y - dROTop;
-    addBox(groups.osb, OSB_T, dTopBandH, dBaySpan, X_RIGHT + OUT_OSB, dROTop + dTopBandH / 2, dCenterZ, matOSB);
-    addBox(groups.siding, SID_T, dTopBandH, dBaySpan, X_RIGHT + OUT_SID, dROTop + dTopBandH / 2, dCenterZ, matSiding);
-    addBox(groups.bead, BEAD_T, dTopBandH, dBaySpan, X_RIGHT + IN_BEAD, dROTop + dTopBandH / 2, dCenterZ, matBead);
-    // Filler strip cladding on both sides of door RO
-    addBox(groups.osb, OSB_T, dJackH, dFillerW, X_RIGHT + OUT_OSB, dFloorY + dJackH / 2, dLeftFillerZ, matOSB);
-    addBox(groups.osb, OSB_T, dJackH, dFillerW, X_RIGHT + OUT_OSB, dFloorY + dJackH / 2, dRightFillerZ, matOSB);
-    addBox(groups.siding, SID_T, dJackH, dFillerW, X_RIGHT + OUT_SID, dFloorY + dJackH / 2, dLeftFillerZ, matSiding);
-    addBox(groups.siding, SID_T, dJackH, dFillerW, X_RIGHT + OUT_SID, dFloorY + dJackH / 2, dRightFillerZ, matSiding);
-    addBox(groups.bead, BEAD_T, dJackH, dFillerW, X_RIGHT + IN_BEAD, dFloorY + dJackH / 2, dLeftFillerZ, matBead);
-    addBox(groups.bead, BEAD_T, dJackH, dFillerW, X_RIGHT + IN_BEAD, dFloorY + dJackH / 2, dRightFillerZ, matBead);
-    // Exterior 3" door casing (top + left + right, non-overlapping)
-    var dCas = 3.0;
-    addBox(groups.exttrim, TRIM_T, dCas, doorRoW + dCas * 2, X_RIGHT + OUT_TRIM, dROTop + dCas / 2, dCenterZ, matExtTrim);
-    addBox(groups.exttrim, TRIM_T, dJackH, dCas, X_RIGHT + OUT_TRIM, dFloorY + dJackH / 2, dCenterZ - doorRoW / 2 - dCas / 2, matExtTrim);
-    addBox(groups.exttrim, TRIM_T, dJackH, dCas, X_RIGHT + OUT_TRIM, dFloorY + dJackH / 2, dCenterZ + doorRoW / 2 + dCas / 2, matExtTrim);
-    // Interior door casing (runs cleanly in front of baseboard to floor, zero Z-fighting)
-    var dIntCas = 2.2;
-    var dIntCasX = X_RIGHT + IN_BASE - 0.05;
-    addBox(groups.bead, BASE_T + 0.1, dIntCas, doorRoW + dIntCas * 2, dIntCasX, dROTop + dIntCas / 2, dCenterZ, matIntTrim);
-    addBox(groups.bead, BASE_T + 0.1, dJackH, dIntCas, dIntCasX, dFloorY + dJackH / 2, dCenterZ - doorRoW / 2 - dIntCas / 2, matIntTrim);
-    addBox(groups.bead, BASE_T + 0.1, dJackH, dIntCas, dIntCasX, dFloorY + dJackH / 2, dCenterZ + doorRoW / 2 + dIntCas / 2, matIntTrim);
+    function renderLiveCutList() {
+      var host = document.getElementById('live-cutlist-host');
+      if (!host) return;
+      var walls = ['Door Wall (+X)', 'Main Wall (+Z)', 'Smaller Wall (-X)'];
+      var html = '<div class="cut-card" style="border-color:rgba(56,189,248,0.45);">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
+          '<h3 style="margin:0;">Editable Board Cut List</h3>' +
+          '<button class="mini-btn" id="cl-reset-all" style="flex:0 0 auto;padding:3px 7px;font-size:10px;">Reset All</button>' +
+        '</div>' +
+        '<div style="font-size:10.5px;color:var(--muted);margin-bottom:7px;line-height:1.35;">Tap any bay in 3D or click <strong>Edit</strong> below to adjust PT Bottom Plate, Header, Rough Sill, or RO dimensions — aligned parts update automatically.</div>';
 
-    addDimLabel('H:' + dBaySpan.toFixed(1) + '"', X_RIGHT + 4.2, dROTop + HEADER_H / 2, dCenterZ, '#fde68a', '#0f172a', 'headers');
-    addDimLabel('DR:34"×82" RO', X_RIGHT + 4.2, dROTop - 25, dCenterZ, '#38bdf8', '#0f172a', 'windows');
+      walls.forEach(function(wName) {
+        var bays = BAY_DEFS.filter(function(b) { return b.wall === wName; });
+        html += '<div style="font-size:10px;font-weight:700;color:var(--accent);text-transform:uppercase;margin:6px 0 3px;">' + wName + '</div>';
+        bays.forEach(function(b) {
+          var c = lastBayCuts[b.id];
+          if (!c) return;
+          var isMod = Math.abs(framingConfig[b.id].span - b.def.span) > 0.001 ||
+                      Math.abs(framingConfig[b.id].roW - b.def.roW) > 0.001 ||
+                      Math.abs(framingConfig[b.id].roH - b.def.roH) > 0.001 ||
+                      !framingConfig[b.id].linked;
+          html +=
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 6px;margin-bottom:4px;background:rgba(15,23,42,0.62);border:1px solid ' + (isMod ? 'var(--accent)' : 'var(--panel-border)') + ';border-radius:5px;">' +
+              '<div style="min-width:0;font-size:10.5px;line-height:1.3;">' +
+                '<div style="font-weight:700;color:var(--text);">' + b.label.replace(/\s*\([^)]*\)/, '') + (isMod ? ' <span style="color:var(--accent);">●</span>' : '') + '</div>' +
+                '<div style="color:var(--muted);">Plate: <strong style="color:#86efac;">' + formatFracInches(c.plateLen) + '</strong> • Hdr: <strong style="color:#fde68a;">' + formatFracInches(c.headerLen) + '</strong> • ' + (c.isDoor ? 'DR' : 'Sill') + ': ' + formatFracInches(c.sillLen) + ' • F: ' + c.fillerW.toFixed(2) + '"</div>' +
+              '</div>' +
+              '<button class="mini-btn primary" data-edit-bay="' + b.id + '" style="flex:0 0 auto;padding:4px 8px;font-size:10px;">Edit</button>' +
+            '</div>';
+        });
+      });
+      html += '</div>';
+      host.innerHTML = html;
 
-    dz += dBaySpan;
+      var rst = document.getElementById('cl-reset-all');
+      if (rst) rst.onclick = function() {
+        framingConfig = defaultFramingConfig();
+        rebuildPorchFraming();
+        if (window.TimmsVision && window.TimmsVision.Projects && window.TimmsVision.Projects.scheduleAutoSave) {
+          window.TimmsVision.Projects.scheduleAutoSave();
+        }
+        showToast('Reset all framing boards to default dimensions');
+      };
+      host.querySelectorAll('button[data-edit-bay]').forEach(function(btn) {
+        btn.onclick = function() {
+          var bid = btn.getAttribute('data-edit-bay');
+          var def = getBayDef(bid);
+          if (def && def.cam) setPreset(def.cam);
+          openBayEditor(bid);
+        };
+      });
+    }
 
-    // Post 3 (between Masonite door and right window bay)
-    var dPost3Z = dz + POST_S / 2;
-    addPost(X_RIGHT, dPost3Z, 'Door Wall Post 3 (Door Latch Side)');
-    addWallPostCladding('x', X_RIGHT, dPost3Z, 1, X_RIGHT);
-    dz += POST_S;
-
-    // Right bay (35-3/4" exact, 2844 SH 31.5" x 51.75" RO) — ends flush at Shared Front-Right Corner Post inner (-Z) face (+HALF_D)
-    buildWindowBay({
-      axis: 'x', fixedCoord: X_RIGHT, start: dz, span: dRightSpan, nominalSpan: dRightSpan,
-      roW: 31.5, roH: 51.75, label: 'Door Wall Right Bay (2844 SH)', isSlider: false, outDir: 1,
-      trimFrontBead: true
-    });
+    // Initial parametric porch framing build (100% identical to verified default geometry!)
+    rebuildPorchFraming();
 
     // Wall labels
     addWallLabel('HOUSE WALL (-Z)', 0, 102, Z_BACK);
@@ -1573,6 +1893,8 @@
           document.getElementById('ins-title').textContent = obj.userData.title;
           document.getElementById('ins-ro').textContent = obj.userData.ro || '';
           document.getElementById('ins-detail').textContent = obj.userData.detail || '';
+          selectedBayId = obj.userData.bayId || null;
+          renderBayBoardEditor(selectedBayId);
           document.getElementById('inspector').classList.add('show');
           if (onFramingSelect) onFramingSelect();
           return;
@@ -1580,6 +1902,7 @@
       }
     }
     document.getElementById('close-ins').addEventListener('click', function() {
+      selectedBayId = null;
       document.getElementById('inspector').classList.remove('show');
     });
 
@@ -1978,6 +2301,30 @@
       setRoomMode: setRoomMode,
       getFinishState: getFinishState,
       applyFinishState: applyFinishState,
+      getFramingConfig: function() { return JSON.parse(JSON.stringify(framingConfig)); },
+      setFramingConfig: function(cfg) {
+        var base = defaultFramingConfig();
+        if (cfg && typeof cfg === 'object') {
+          for (var bid in base) {
+            if (cfg[bid] && typeof cfg[bid] === 'object') {
+              base[bid].span = Number(cfg[bid].span) || base[bid].span;
+              base[bid].headerLen = (cfg[bid].headerLen !== undefined && cfg[bid].headerLen !== null) ? Number(cfg[bid].headerLen) : null;
+              base[bid].roW = Number(cfg[bid].roW) || base[bid].roW;
+              base[bid].roH = Number(cfg[bid].roH) || base[bid].roH;
+              base[bid].linked = cfg[bid].linked !== false;
+            }
+          }
+        }
+        framingConfig = base;
+        rebuildPorchFraming();
+      },
+      resetFramingConfig: function() {
+        framingConfig = defaultFramingConfig();
+        rebuildPorchFraming();
+      },
+      updateBayBoard: updateBayBoard,
+      openBayEditor: openBayEditor,
+      onFramingChange: function(fn) { if (typeof fn === 'function') framingChangeListeners.push(fn); },
       getSnapshotDataURL: function(type, quality) {
         renderer.render(scene, camera);
         return renderer.domElement.toDataURL(type || 'image/png', quality);
