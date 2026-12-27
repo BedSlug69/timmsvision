@@ -1,4 +1,4 @@
-const CACHE_NAME = 'timms-vision-v9';
+const CACHE_NAME = 'timms-vision-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,8 @@ const ASSETS = [
   './icon-512.png',
   './furniture-catalog.js',
   './placement-engine.js',
-  './ai-studio.js'
+  './ai-studio.js',
+  './profiles-projects.js'
 ];
 
 self.addEventListener('install', (event) => {

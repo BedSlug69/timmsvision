@@ -1333,6 +1333,7 @@
     buildBlueprint: buildBlueprint,
     disposeGroup: disposeGroup,
     loadCustomItems: loadCustomItems,
+    setCustomItems: function(list) { saveCustomItems(Array.isArray(list) ? list : []); },
     addCustomItem: addCustomItem,
     removeCustomItem: removeCustomItem,
     getCatalogSummary: getCatalogSummary

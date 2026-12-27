@@ -62,8 +62,8 @@
   }
   .tabs { display: flex; border-bottom: 1px solid var(--panel-border); }
   .tab {
-    flex: 1; padding: 9px 4px; background: transparent; border: none; color: var(--muted);
-    font-size: 11px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent;
+    flex: 1; padding: 9px 2px; background: transparent; border: none; color: var(--muted);
+    font-size: 10.5px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent;
     white-space: nowrap;
   }
   .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
@@ -266,6 +266,39 @@
     width: 24px; height: 20px; border: 1px solid var(--btn-border); border-radius: 3px; background: none; padding: 0; cursor: pointer;
   }
 
+  /* Profiles & Projects UI */
+  .sb-header-right { display: flex; align-items: center; gap: 6px; }
+  .profile-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--btn-bg); color: var(--text); border: 1px solid var(--btn-border);
+    border-radius: 999px; padding: 4px 8px; font-size: 11px; font-weight: 600;
+    cursor: pointer; max-width: 118px;
+  }
+  .profile-pill:hover { border-color: var(--accent); }
+  .profile-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .profile-pill span.pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .proj-card {
+    background: rgba(30, 41, 59, 0.78); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 8px 9px; font-size: 11.5px;
+  }
+  .proj-card.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.10); }
+  .proj-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .proj-card-title { font-weight: 700; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj-badge {
+    font-size: 9px; font-weight: 700; text-transform: uppercase; padding: 2px 5px;
+    border-radius: 4px; background: rgba(148, 163, 184, 0.18); color: #cbd5e1; flex-shrink: 0;
+  }
+  .proj-badge.porch { background: rgba(56, 189, 248, 0.2); color: var(--accent); }
+  .proj-meta { font-size: 10px; color: var(--muted); margin: 3px 0 6px; }
+  .profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+  .profile-tile {
+    background: rgba(30, 41, 59, 0.8); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 10px; cursor: pointer; text-align: left; color: var(--text);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .profile-tile:hover, .profile-tile.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+
   /* AI Studio & Modals */
   .ai-status {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -372,16 +405,24 @@
     <div class="sb-header">
       <div>
         <h1>Timms Vision</h1>
-        <span>161-1/2" W × 141-3/4" D • 84" Laser</span>
+        <span id="sb-subtitle">161-1/2" W × 141-3/4" D • 84" Laser</span>
       </div>
-      <button class="icon-btn" id="close-sb-btn" title="Hide Sidebar">✕</button>
+      <div class="sb-header-right">
+        <button class="profile-pill" id="profile-pill-btn" title="Switch Profile">
+          <span class="profile-dot" id="profile-pill-dot" style="background:#38bdf8"></span>
+          <span class="pname" id="profile-pill-name">Montgomery</span>
+        </button>
+        <button class="icon-btn" id="close-sb-btn" title="Hide Sidebar">✕</button>
+      </div>
     </div>
     <div class="tabs">
+      <button class="tab" data-tab="projects">Projects</button>
       <button class="tab active" data-tab="layers">Layers</button>
       <button class="tab" data-tab="furnish">Furnish</button>
       <button class="tab" data-tab="ai">AI Studio</button>
       <button class="tab" data-tab="cutlist">Cut List</button>
     </div>
+    <div class="sb-body" id="tab-projects" style="display:none;"></div>
     <div class="sb-body" id="tab-layers">
       <div class="section">
         <div class="section-title">Build Stage</div>
@@ -516,6 +557,7 @@
   <div id="tv-toast"></div>
   <div class="modal-backdrop" id="ai-settings-modal"></div>
   <div class="modal-backdrop" id="render-modal"></div>
+  <div class="modal-backdrop" id="profile-modal"></div>
 
   <div id="bottom-bar">
     <button class="cam-btn" data-cam="hero">3/4 Hero</button>
@@ -619,6 +661,7 @@
       exttrim: new THREE.Group(),
       bead: new THREE.Group(),
       housebead: new THREE.Group(),
+      customRoom: new THREE.Group(),
       doorSwings: new THREE.Group(),
       furniture: new THREE.Group()
     };
@@ -1488,16 +1531,32 @@
       ['tg-exttrim', 'exttrim'], ['tg-bead', 'bead'], ['tg-housebead', 'housebead']
     ];
 
+    var activeRoom = { type: 'porch', w: W, d: D, h: WALL_TOP_Y };
+    var customBackWallMesh = null;
+    var porchGroupKeys = ['deck', 'house', 'posts', 'plates', 'headers', 'cripples', 'fillers', 'windows', 'laser', 'plywood', 'osb', 'insul', 'siding', 'exttrim', 'bead', 'housebead'];
+
     var onVisibilityChange = [];
     function syncVisibility() {
-      for (var i = 0; i < toggleMap.length; i++) {
-        var el = document.getElementById(toggleMap[i][0]);
-        groups[toggleMap[i][1]].visible = el.checked;
-      }
-      // House beadboard only shows if house wall is visible too
-      groups.housebead.visible = document.getElementById('tg-house').checked && document.getElementById('tg-housebead').checked;
       var hwBtn = document.getElementById('btn-toggle-house');
-      hwBtn.textContent = document.getElementById('tg-house').checked ? 'Hide House Wall (Z)' : 'Show House Wall (Z)';
+      if (activeRoom.type === 'custom') {
+        for (var p = 0; p < porchGroupKeys.length; p++) {
+          groups[porchGroupKeys[p]].visible = false;
+        }
+        groups.customRoom.visible = true;
+        var showBack = document.getElementById('tg-house').checked;
+        if (customBackWallMesh) customBackWallMesh.visible = showBack;
+        hwBtn.textContent = showBack ? 'Hide Back Wall (Z)' : 'Show Back Wall (Z)';
+      } else {
+        groups.customRoom.visible = false;
+        groups.deck.visible = true;
+        for (var i = 0; i < toggleMap.length; i++) {
+          var el = document.getElementById(toggleMap[i][0]);
+          groups[toggleMap[i][1]].visible = el.checked;
+        }
+        // House beadboard only shows if house wall is visible too
+        groups.housebead.visible = document.getElementById('tg-house').checked && document.getElementById('tg-housebead').checked;
+        hwBtn.textContent = document.getElementById('tg-house').checked ? 'Hide House Wall (Z)' : 'Show House Wall (Z)';
+      }
       for (var vi = 0; vi < onVisibilityChange.length; vi++) {
         try { onVisibilityChange[vi](); } catch (e) {}
       }
@@ -1691,7 +1750,153 @@
       toastTimer = setTimeout(function() { el.classList.remove('show'); }, ms || 2600);
     }
 
-    // Public Host API for modular extensions (furniture-catalog.js, placement-engine.js, ai-studio.js)
+    function buildCustomRoomMesh(cw, cd, ch) {
+      while (groups.customRoom.children.length > 0) {
+        var chObj = groups.customRoom.children.pop();
+        if (chObj.geometry) chObj.geometry.dispose();
+        if (chObj.material && chObj.material !== matBead && chObj.material !== matIntTrim && chObj.material !== matPly) {
+          chObj.material.dispose();
+        }
+      }
+      customBackWallMesh = null;
+      var hw = cw / 2, hd = cd / 2, wt = 3.0;
+      // Inward-facing FrontSide walls auto-cutaway from behind so furniture is always clearly visible in 3/4 views
+      var mWall = new THREE.MeshLambertMaterial({ color: 0xe9e6df, side: THREE.FrontSide });
+      var mBase = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.FrontSide });
+      var mFloor = new THREE.MeshLambertMaterial({ map: plyTex });
+      // Flat floor at y = 0
+      var fl = new THREE.Mesh(new THREE.BoxGeometry(cw + wt * 2, 1.5, cd + wt * 2), mFloor);
+      fl.position.set(0, -0.75, 0);
+      groups.customRoom.add(fl);
+      // Left (-X) wall facing +X
+      var lw = new THREE.Mesh(new THREE.PlaneGeometry(cd, ch), mWall);
+      lw.rotation.y = Math.PI / 2;
+      lw.position.set(-hw, ch / 2, 0);
+      groups.customRoom.add(lw);
+      var bbL = new THREE.Mesh(new THREE.PlaneGeometry(cd, 4.5), mBase);
+      bbL.rotation.y = Math.PI / 2;
+      bbL.position.set(-hw + 0.15, 2.25, 0);
+      groups.customRoom.add(bbL);
+      // Right (+X) wall facing -X
+      var rw = new THREE.Mesh(new THREE.PlaneGeometry(cd, ch), mWall);
+      rw.rotation.y = -Math.PI / 2;
+      rw.position.set(hw, ch / 2, 0);
+      groups.customRoom.add(rw);
+      var bbR = new THREE.Mesh(new THREE.PlaneGeometry(cd, 4.5), mBase);
+      bbR.rotation.y = -Math.PI / 2;
+      bbR.position.set(hw - 0.15, 2.25, 0);
+      groups.customRoom.add(bbR);
+      // Front (+Z) wall facing -Z
+      var fw = new THREE.Mesh(new THREE.PlaneGeometry(cw, ch), mWall);
+      fw.rotation.y = Math.PI;
+      fw.position.set(0, ch / 2, hd);
+      groups.customRoom.add(fw);
+      var bbF = new THREE.Mesh(new THREE.PlaneGeometry(cw, 4.5), mBase);
+      bbF.rotation.y = Math.PI;
+      bbF.position.set(0, 2.25, hd - 0.15);
+      groups.customRoom.add(bbF);
+      // Back wall (-Z, facing +Z, toggleable with Z hotkey)
+      var bwGrp = new THREE.Group();
+      var bw = new THREE.Mesh(new THREE.PlaneGeometry(cw, ch), mWall);
+      bw.position.set(0, ch / 2, -hd);
+      bwGrp.add(bw);
+      var bbBack = new THREE.Mesh(new THREE.PlaneGeometry(cw, 4.5), mBase);
+      bbBack.position.set(0, 2.25, -hd + 0.15);
+      bwGrp.add(bbBack);
+      groups.customRoom.add(bwGrp);
+      customBackWallMesh = bwGrp;
+      // Subtle top perimeter outline so room shape reads crisply from every angle
+      var rimPts = [
+        new THREE.Vector3(-hw, ch, -hd), new THREE.Vector3(hw, ch, -hd),
+        new THREE.Vector3(hw, ch, hd), new THREE.Vector3(-hw, ch, hd),
+        new THREE.Vector3(-hw, ch, -hd)
+      ];
+      groups.customRoom.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rimPts), new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+    }
+
+    function setRoomMode(spec) {
+      spec = spec || { type: 'porch' };
+      var subEl = document.getElementById('sb-subtitle');
+      if (spec.type === 'custom') {
+        var cw = Math.max(48, Math.min(480, Number(spec.w) || 144));
+        var cd = Math.max(48, Math.min(480, Number(spec.d) || 120));
+        var ch = Math.max(72, Math.min(144, Number(spec.h) || 96));
+        activeRoom = { type: 'custom', w: cw, d: cd, h: ch };
+        buildCustomRoomMesh(cw, cd, ch);
+        window.TimmsVision.room.W = cw;
+        window.TimmsVision.room.D = cd;
+        window.TimmsVision.room.HALF_W = cw / 2;
+        window.TimmsVision.room.HALF_D = cd / 2;
+        window.TimmsVision.room.WALL_TOP_Y = ch;
+        window.TimmsVision.room.slopeAngle = 0;
+        window.TimmsVision.room.isCustomRoom = true;
+        if (subEl) subEl.textContent = Math.round(cw) + '" W × ' + Math.round(cd) + '" D × ' + Math.round(ch) + '" H • Custom Room';
+        if (wallLabels.length >= 4) {
+          wallLabels[0].el.textContent = 'BACK WALL (-Z)'; wallLabels[0].pos.set(0, ch + 8, -cd / 2);
+          wallLabels[1].el.textContent = 'FRONT WALL (+Z)'; wallLabels[1].pos.set(0, ch + 8, cd / 2);
+          wallLabels[2].el.textContent = 'RIGHT WALL (+X)'; wallLabels[2].pos.set(cw / 2, ch + 8, 0);
+          wallLabels[3].el.textContent = 'LEFT WALL (-X)'; wallLabels[3].pos.set(-cw / 2, ch + 8, 0);
+        }
+      } else {
+        activeRoom = { type: 'porch', w: W, d: D, h: WALL_TOP_Y };
+        window.TimmsVision.room.W = W;
+        window.TimmsVision.room.D = D;
+        window.TimmsVision.room.HALF_W = HALF_W;
+        window.TimmsVision.room.HALF_D = HALF_D;
+        window.TimmsVision.room.WALL_TOP_Y = WALL_TOP_Y;
+        window.TimmsVision.room.slopeAngle = slopeAngle;
+        window.TimmsVision.room.isCustomRoom = false;
+        if (subEl) subEl.textContent = '161-1/2" W × 141-3/4" D • 84" Laser';
+        if (wallLabels.length >= 4) {
+          wallLabels[0].el.textContent = 'HOUSE WALL (-Z)'; wallLabels[0].pos.set(0, 102, Z_BACK);
+          wallLabels[1].el.textContent = 'MAIN WALL (+Z)'; wallLabels[1].pos.set(0, 102, Z_FRONT);
+          wallLabels[2].el.textContent = 'DOOR WALL (+X)'; wallLabels[2].pos.set(X_RIGHT, 102, 10);
+          wallLabels[3].el.textContent = 'SMALLER WALL (-X)'; wallLabels[3].pos.set(X_LEFT, 102, 0);
+        }
+      }
+      syncVisibility();
+    }
+
+    function getFinishState() {
+      var activeStageBtn = document.querySelector('.stage-btn.active');
+      return {
+        stage: activeStageBtn ? activeStageBtn.getAttribute('data-stage') : 'framing',
+        colors: {
+          siding: document.getElementById('col-siding').value,
+          exttrim: document.getElementById('col-exttrim').value,
+          bead: document.getElementById('col-bead').value,
+          inttrim: document.getElementById('col-inttrim').value,
+          floorMode: floorMode,
+          floorStain: stainColor,
+          stainOpacity: Math.round(stainOpacity * 100),
+          floorPaint: floorPaintColor
+        }
+      };
+    }
+
+    function applyFinishState(st) {
+      if (!st) return;
+      if (st.stage) applyStage(st.stage);
+      if (st.colors) {
+        var c = st.colors;
+        if (c.siding) { document.getElementById('col-siding').value = c.siding; matSiding.color.set(c.siding); }
+        if (c.exttrim) { document.getElementById('col-exttrim').value = c.exttrim; matExtTrim.color.set(c.exttrim); }
+        if (c.bead) { document.getElementById('col-bead').value = c.bead; matBead.color.set(c.bead); }
+        if (c.inttrim) { document.getElementById('col-inttrim').value = c.inttrim; matIntTrim.color.set(c.inttrim); }
+        if (typeof c.stainOpacity === 'number') {
+          stainOpacity = c.stainOpacity / 100;
+          document.getElementById('stain-opacity').value = String(c.stainOpacity);
+          document.getElementById('stain-val').textContent = c.stainOpacity + '%';
+        }
+        if (c.floorMode === 'paint' && c.floorPaint) {
+          window.TimmsVision.setColorControls({ floorPaint: c.floorPaint });
+        } else if (c.floorStain) {
+          window.TimmsVision.setColorControls({ floorStain: c.floorStain });
+        }
+      }
+    }
+
+    // Public Host API for modular extensions (furniture-catalog.js, placement-engine.js, ai-studio.js, profiles-projects.js)
     window.TimmsVision = {
       THREE: THREE,
       scene: scene,
@@ -1709,6 +1914,9 @@
       switchTab: switchTab,
       setSidebar: setSidebar,
       showToast: showToast,
+      setRoomMode: setRoomMode,
+      getFinishState: getFinishState,
+      applyFinishState: applyFinishState,
       getSnapshotDataURL: function(type, quality) {
         renderer.render(scene, camera);
         return renderer.domElement.toDataURL(type || 'image/png', quality);
@@ -1743,9 +1951,21 @@
         W: W, D: D, HALF_W: HALF_W, HALF_D: HALF_D,
         LASER_Y: LASER_Y, WALL_TOP_Y: WALL_TOP_Y, POST_S: POST_S, BEAD_T: BEAD_T,
         slopeAngle: slopeAngle,
+        isCustomRoom: false,
         deckY: deckY,
-        floorY: function(x) { return deckY(x) + (groups.plywood.visible ? 0.75 : 0); },
+        floorY: function(x) {
+          if (activeRoom.type === 'custom') return 0;
+          return deckY(x) + (groups.plywood.visible ? 0.75 : 0);
+        },
         getBounds: function() {
+          if (activeRoom.type === 'custom') {
+            return {
+              xLeft: -activeRoom.w / 2 + 0.6,
+              xRight: activeRoom.w / 2 - 0.6,
+              zHouse: -activeRoom.d / 2 + 0.6,
+              zFront: activeRoom.d / 2 - 0.6
+            };
+          }
           var sideBead = groups.bead.visible ? BEAD_T : 0;
           var houseBead = (groups.house.visible && groups.housebead.visible) ? BEAD_T : 0;
           return {
@@ -1798,6 +2018,7 @@
 <script src="./furniture-catalog.js"></script>
 <script src="./placement-engine.js"></script>
 <script src="./ai-studio.js"></script>
+<script src="./profiles-projects.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {

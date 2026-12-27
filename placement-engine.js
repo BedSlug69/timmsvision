@@ -176,6 +176,7 @@
 
   function evaluateItemWarnings(item, zones) {
     var warnings = [];
+    if (room.isCustomRoom) return warnings;
     if (item.isRug || item.mount === 'ceiling') return warnings;
     var box = getItemAABB(item);
     var b = room.getBounds();
@@ -260,7 +261,7 @@
       var child = grp.children.pop();
       Catalog.disposeGroup(child);
     }
-    if (!prefs.showDoorSwings) return;
+    if (!prefs.showDoorSwings || room.isCustomRoom) return;
 
     var zones = getActiveDoorZones();
     var blockedMap = {};
@@ -566,6 +567,7 @@
         if (undoStack.length > 40) undoStack.shift();
         redoStack = [];
         updateHistoryButtons();
+        notifyChanged();
       }
       dragItem = null;
       dragStartSnapshot = null;
@@ -639,6 +641,7 @@
     rebuildDoorSwings();
     if (opts.select !== false) selectItem(item.id);
     else updateSelectionHelper();
+    notifyChanged();
     return item;
   }
 
@@ -688,6 +691,7 @@
     }
     if (selectedId === item.id) selectItem(null);
     rebuildDoorSwings();
+    notifyChanged();
     return true;
   }
 
@@ -707,6 +711,7 @@
     items = [];
     selectedId = null;
     rebuildAllMeshes();
+    notifyChanged();
   }
 
   function undo() {
@@ -715,6 +720,7 @@
     items = undoStack.pop();
     if (selectedId && !getItemById(selectedId)) selectedId = null;
     rebuildAllMeshes();
+    notifyChanged();
     if (TV.showToast) TV.showToast('Undid last change');
   }
 
@@ -724,6 +730,7 @@
     items = redoStack.pop();
     if (selectedId && !getItemById(selectedId)) selectedId = null;
     rebuildAllMeshes();
+    notifyChanged();
     if (TV.showToast) TV.showToast('Redid change');
   }
 
@@ -904,6 +911,7 @@
       updateSelectionHelper();
       rebuildDoorSwings();
       renderInspector();
+      notifyChanged();
     }
     document.getElementById('insp-w').onchange = function() { applyDim('w', this.value); };
     document.getElementById('insp-d').onchange = function() { applyDim('d', this.value); };
@@ -943,6 +951,7 @@
     updateSelectionHelper();
     rebuildDoorSwings();
     renderInspector();
+    notifyChanged();
   }
 
   // ---- Build Furnish Sidebar UI (#tab-furnish) ----
@@ -1166,12 +1175,37 @@
     renderLayoutList();
   }
 
+  var changeListeners = [];
+  function notifyChanged() {
+    for (var i = 0; i < changeListeners.length; i++) {
+      try { changeListeners[i](); } catch (e) {}
+    }
+  }
+
+  function loadProjectState(newItems, doorPrefs) {
+    undoStack = [];
+    redoStack = [];
+    items = Array.isArray(newItems) ? JSON.parse(JSON.stringify(newItems)) : [];
+    items.forEach(function(it) {
+      var m = String(it.id || '').match(/(\d+)$/);
+      if (m) nextUid = Math.max(nextUid, parseInt(m[1], 10) + 1);
+    });
+    if (doorPrefs) {
+      if (doorPrefs.french) prefs.frenchSwing = doorPrefs.french;
+      if (doorPrefs.masonite) prefs.masoniteSwing = doorPrefs.masonite;
+      savePrefs();
+      syncPrefControls();
+    }
+    selectedId = null;
+    rebuildAllMeshes();
+  }
+
   mountFurnishTab();
   rebuildDoorSwings();
 
   TV.Planner = {
     addItem: addItem,
-    moveItem: moveItem,
+    moveItem: function(idOrMatch, opts) { var res = moveItem(idOrMatch, opts); if (res) notifyChanged(); return res; },
     removeItem: removeItem,
     duplicateItem: duplicateItem,
     clearAll: clearAll,
@@ -1182,6 +1216,9 @@
     undo: undo,
     redo: redo,
     refreshCatalog: renderCatalogGrid,
+    onChange: function(fn) { if (typeof fn === 'function') changeListeners.push(fn); },
+    loadProjectState: loadProjectState,
+    getDoorSwings: function() { return { french: prefs.frenchSwing, masonite: prefs.masoniteSwing }; },
     setDoorSwings: function(opts) {
       if (opts && opts.french) prefs.frenchSwing = opts.french;
       if (opts && opts.masonite) prefs.masoniteSwing = opts.masonite;
@@ -1190,6 +1227,7 @@
       rebuildDoorSwings();
       updateSelectionHelper();
       renderInspector();
+      notifyChanged();
     }
   };
 })();
