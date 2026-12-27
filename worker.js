@@ -1,19 +1,29 @@
-// Timms Vision — Cloudflare Worker (Static Assets + KV Profiles + Direct Google Gemini AI)
-// Zero external dependencies; uses Web Crypto API, Cloudflare KV, and native fetch.
+// Timms Vision — Cloudflare Worker (Static Assets + KV Email/Password Auth + Direct Google Gemini AI)
+// Zero external dependencies; uses Web Crypto PBKDF2 + HMAC-SHA256 HttpOnly sessions + Cloudflare KV.
 
 const INDEX_KEY = 'profiles/index.json';
+const USERS_KEY = 'auth/users.json';
+const EMAIL_PREFIX = 'auth/email/';
+const SETUP_PREFIX = 'auth/setup/';
+const SESSION_COOKIE = 'tv_session';
+const SESSION_TTL_SEC = 60 * 60 * 24 * 30; // 30-day rolling session
+const SETUP_TTL_SEC = 60 * 60 * 24 * 7;    // 7-day one-time setup/reset link
+const PBKDF2_ITERS = 100000;
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-const JSON_HEADERS = {
+const BASE_JSON_HEADERS = {
   'Content-Type': 'application/json',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode, x-invite-token',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store'
 };
 
-function respond(status, body) {
-  return new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
+function respond(status, body, extraHeaders) {
+  const headers = new Headers(BASE_JSON_HEADERS);
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      if (v !== undefined && v !== null) headers.set(k, v);
+    }
+  }
+  return new Response(JSON.stringify(body), { status, headers });
 }
 
 function slugifyId(raw) {
@@ -24,10 +34,52 @@ function slugifyId(raw) {
     .slice(0, 40);
 }
 
+function normalizeEmail(raw) {
+  return String(raw || '').trim().toLowerCase().slice(0, 120);
+}
+
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
 const enc = new TextEncoder();
 
 function toHex(buf) {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(hex) {
+  const clean = String(hex || '').trim();
+  if (!clean || clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function toBase64Url(str) {
+  const bytes = enc.encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(b64u) {
+  try {
+    let b64 = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function randomHex(byteLen) {
+  const arr = new Uint8Array(byteLen);
+  crypto.getRandomValues(arr);
+  return toHex(arr);
 }
 
 async function sha256Bytes(str) {
@@ -43,7 +95,7 @@ async function timingSafeEqualStr(expected, provided) {
   return diff === 0;
 }
 
-async function hmacHex32(secret, message) {
+async function hmacHex(secret, message, hexLen = 32) {
   const key = await crypto.subtle.importKey(
     'raw',
     enc.encode(String(secret)),
@@ -52,60 +104,147 @@ async function hmacHex32(secret, message) {
     ['sign']
   );
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(String(message)));
-  return toHex(sig).slice(0, 32);
+  return toHex(sig).slice(0, hexLen);
 }
 
-async function mintMemberToken(secret, profileId) {
-  const pid = slugifyId(profileId);
-  if (!secret || !pid) return '';
-  const sig = await hmacHex32(secret, 'timms-vision-member-v1:' + pid);
-  return pid + '.' + sig;
+// ---- Password Hashing (PBKDF2-SHA256, 100,000 iterations, random 16-byte per-user salt) ----
+async function hashPassword(password) {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERS },
+    baseKey,
+    256
+  );
+  return `pbkdf2$${PBKDF2_ITERS}$${toHex(salt)}$${toHex(bits)}`;
 }
 
-async function verifyMemberToken(secret, token) {
-  if (!secret || !token) return null;
-  const raw = String(token).trim();
-  const dot = raw.lastIndexOf('.');
-  if (dot <= 0) return null;
-  const pid = slugifyId(raw.slice(0, dot));
-  const sig = raw.slice(dot + 1);
-  if (!pid || !sig || sig.length !== 32) return null;
-  const expected = await hmacHex32(secret, 'timms-vision-member-v1:' + pid);
-  if (!(await timingSafeEqualStr(expected, sig))) return null;
-  return pid;
+async function verifyPassword(password, storedHash) {
+  if (!password || !storedHash) return false;
+  const parts = String(storedHash).split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+  const iters = parseInt(parts[1], 10);
+  const salt = fromHex(parts[2]);
+  const expectedHex = parts[3];
+  if (!iters || iters < 10000 || iters > 200000 || !salt || !expectedHex) return false;
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iters },
+    baseKey,
+    256
+  );
+  return timingSafeEqualStr(expectedHex, toHex(bits));
 }
 
-async function mintJoinToken(secret) {
-  if (!secret) return '';
-  const sig = await hmacHex32(secret, 'timms-vision-join-v1');
-  return 'join.' + sig;
+// ---- Signed HttpOnly Session Cookie ----
+function getSessionSecret(env) {
+  return String(env.SESSION_SECRET || env.APP_PASSCODE || '').trim();
 }
 
-async function verifyJoinToken(secret, token) {
-  if (!secret || !token) return false;
-  const expected = await mintJoinToken(secret);
-  return timingSafeEqualStr(expected, String(token).trim());
-}
-
-async function verifyAccess(req, body, env) {
-  const serverPasscode = String(env.APP_PASSCODE || '').trim();
-  if (!serverPasscode) {
-    return { ok: false, role: 'none', profileId: null, needsServerConfig: true };
-  }
-  const providedCode = String(req.headers.get('x-app-passcode') || (body && body.passcode) || '').trim();
-  if (providedCode && (await timingSafeEqualStr(serverPasscode, providedCode))) {
-    return { ok: true, role: 'admin', profileId: null, needsServerConfig: false };
-  }
-  const providedToken = String(req.headers.get('x-invite-token') || (body && body.inviteToken) || '').trim();
-  if (providedToken) {
-    const pid = await verifyMemberToken(serverPasscode, providedToken);
-    if (pid) {
-      return { ok: true, role: 'member', profileId: pid, needsServerConfig: false };
+function parseCookies(req) {
+  const out = {};
+  const header = req.headers.get('cookie') || '';
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0) {
+      const k = part.slice(0, eq).trim();
+      const v = part.slice(eq + 1).trim();
+      if (k) out[k] = v;
     }
   }
-  return { ok: false, role: 'none', profileId: null, needsServerConfig: false };
+  return out;
 }
 
+async function createSessionToken(env, user) {
+  const secret = getSessionSecret(env);
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    uid: user.id,
+    role: user.role,
+    tv: Number(user.tokenVersion || 1),
+    iat: now,
+    exp: now + SESSION_TTL_SEC
+  };
+  const b64 = toBase64Url(JSON.stringify(payload));
+  const sig = await hmacHex(secret, 'tv-sess-v1:' + b64, 48);
+  return b64 + '.' + sig;
+}
+
+async function verifySessionToken(env, token) {
+  const secret = getSessionSecret(env);
+  if (!secret || !token) return null;
+  const dot = String(token).lastIndexOf('.');
+  if (dot <= 0) return null;
+  const b64 = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!b64 || !sig) return null;
+  const expected = await hmacHex(secret, 'tv-sess-v1:' + b64, 48);
+  if (!(await timingSafeEqualStr(expected, sig))) return null;
+  const raw = fromBase64Url(b64);
+  if (!raw) return null;
+  let payload;
+  try { payload = JSON.parse(raw); } catch { return null; }
+  const now = Math.floor(Date.now() / 1000);
+  if (!payload || !payload.uid || !payload.exp || payload.exp < now) return null;
+  return payload;
+}
+
+function buildSessionCookieHeader(token, maxAgeSec) {
+  const age = maxAgeSec === 0 ? 0 : SESSION_TTL_SEC;
+  return `${SESSION_COOKIE}=${token || ''}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`;
+}
+
+// ---- Reusable Invite Code / Join Token ----
+async function getReusableJoinCode(env) {
+  const explicit = String(env.APP_INVITE_CODE || '').trim();
+  if (explicit) return explicit;
+  const secret = String(env.APP_PASSCODE || env.SESSION_SECRET || '').trim();
+  if (!secret) return '';
+  return 'join.' + (await hmacHex(secret, 'timms-vision-join-v1', 32));
+}
+
+async function verifyInviteCode(env, provided) {
+  const clean = String(provided || '').trim();
+  if (!clean) return false;
+  const explicit = String(env.APP_INVITE_CODE || '').trim();
+  if (explicit && (await timingSafeEqualStr(explicit.toLowerCase(), clean.toLowerCase()))) return true;
+  const secret = String(env.APP_PASSCODE || '').trim();
+  if (secret) {
+    const legacyJoin = 'join.' + (await hmacHex(secret, 'timms-vision-join-v1', 32));
+    if (await timingSafeEqualStr(legacyJoin, clean)) return true;
+  }
+  const sessSecret = String(env.SESSION_SECRET || '').trim();
+  if (sessSecret) {
+    const sessJoin = 'join.' + (await hmacHex(sessSecret, 'timms-vision-join-v1', 32));
+    if (await timingSafeEqualStr(sessJoin, clean)) return true;
+  }
+  return false;
+}
+
+// ---- Optional Future Email Hook (Resend API when RESEND_API_KEY is configured) ----
+async function sendOptionalAuthEmail(env, { to, subject, html }) {
+  const apiKey = String(env.RESEND_API_KEY || '').trim();
+  const from = String(env.RESEND_FROM || 'Timms Vision <noreply@timmsvision.app>').trim();
+  if (!apiKey || !to || !isValidEmail(to)) {
+    return { sent: false, reason: 'Email delivery not configured' };
+  }
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + apiKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ from, to: [to], subject, html })
+    });
+    return { sent: res.ok, status: res.status };
+  } catch (err) {
+    return { sent: false, reason: err && err.message ? err.message : 'Email request failed' };
+  }
+}
+
+// ---- Profile & User Store Helpers ----
 function defaultPorchProject() {
   const now = new Date().toISOString();
   return {
@@ -132,13 +271,6 @@ function defaultPorchProject() {
   };
 }
 
-function defaultProfileIndex() {
-  return [
-    { id: 'montgomery', name: 'Montgomery', color: '#38bdf8' },
-    { id: 'wife', name: 'Wife', color: '#f472b6' }
-  ];
-}
-
 function makeInitialProfile(meta) {
   const proj = defaultPorchProject();
   const cleanZip = String(meta.zipCode || '').replace(/\D/g, '').slice(0, 5);
@@ -155,114 +287,616 @@ function makeInitialProfile(meta) {
   };
 }
 
-// ---- /api/projects (Cloudflare KV) ----
+function sanitizeUser(u) {
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email || '',
+    role: u.role === 'admin' ? 'admin' : 'member',
+    color: u.color || '#38bdf8',
+    status: u.status || 'active',
+    hasPassword: Boolean(u.passwordHash),
+    createdAt: u.createdAt || '',
+    updatedAt: u.updatedAt || ''
+  };
+}
+
+async function loadUsers(kv) {
+  let users = await kv.get(USERS_KEY, 'json');
+  if (Array.isArray(users) && users.length > 0) return users;
+  // Seed from existing profiles/index.json if present so zero data is ever lost
+  const pIndex = await kv.get(INDEX_KEY, 'json');
+  const now = new Date().toISOString();
+  if (Array.isArray(pIndex) && pIndex.length > 0) {
+    users = pIndex.map((p) => ({
+      id: p.id,
+      name: p.name,
+      email: p.id === 'montgomery' ? 'montgomery.r.timms@gmail.com' : '',
+      role: p.id === 'montgomery' ? 'admin' : 'member',
+      color: p.color || '#38bdf8',
+      status: 'pending_setup',
+      tokenVersion: 1,
+      passwordHash: null,
+      createdAt: now,
+      updatedAt: now
+    }));
+  } else {
+    users = [{
+      id: 'montgomery',
+      name: 'Montgomery',
+      email: 'montgomery.r.timms@gmail.com',
+      role: 'admin',
+      color: '#38bdf8',
+      status: 'pending_setup',
+      tokenVersion: 1,
+      passwordHash: null,
+      createdAt: now,
+      updatedAt: now
+    }];
+  }
+  await kv.put(USERS_KEY, JSON.stringify(users));
+  return users;
+}
+
+async function saveUsersAndIndex(kv, users) {
+  await kv.put(USERS_KEY, JSON.stringify(users));
+  const pIndex = users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }));
+  await kv.put(INDEX_KEY, JSON.stringify(pIndex));
+}
+
+async function getOrCreateProfile(kv, user) {
+  const key = 'profiles/' + user.id + '.json';
+  let prof = await kv.get(key, 'json');
+  if (!prof || typeof prof !== 'object') {
+    prof = makeInitialProfile({ id: user.id, name: user.name, color: user.color });
+    await kv.put(key, JSON.stringify(prof));
+  }
+  return prof;
+}
+
+async function mintOneTimeSetupToken(kv, user, purpose) {
+  const token = randomHex(24);
+  const record = {
+    userId: user.id,
+    purpose: purpose === 'reset' ? 'reset' : 'setup',
+    emailHint: user.email || '',
+    nameHint: user.name || '',
+    expiresAt: new Date(Date.now() + SETUP_TTL_SEC * 1000).toISOString()
+  };
+  await kv.put(SETUP_PREFIX + token, JSON.stringify(record), { expirationTtl: SETUP_TTL_SEC });
+  return token;
+}
+
+// ---- Strict Session Verification ----
+async function authenticateRequest(req, env) {
+  const kv = env.TIMMS_VISION_KV;
+  if (!kv) return { ok: false, status: 500, error: 'KV storage unavailable' };
+  const cookies = parseCookies(req);
+  const rawTok = cookies[SESSION_COOKIE];
+  if (!rawTok) return { ok: false, status: 401, error: 'Sign in required.' };
+
+  const sess = await verifySessionToken(env, rawTok);
+  if (!sess) return { ok: false, status: 401, error: 'Session expired. Please sign in.' };
+
+  const users = await loadUsers(kv);
+  const user = users.find((u) => u.id === sess.uid);
+  if (!user || user.status === 'disabled') {
+    return { ok: false, status: 401, error: 'Account is disabled or no longer exists.' };
+  }
+  if (Number(user.tokenVersion || 1) !== Number(sess.tv || 1)) {
+    return { ok: false, status: 401, error: 'Session invalidated. Please sign in again.' };
+  }
+
+  // Rolling 30-day session refresh if older than 24 hours
+  let refreshCookie = null;
+  const now = Math.floor(Date.now() / 1000);
+  if (now - Number(sess.iat || 0) > 86400) {
+    const nextTok = await createSessionToken(env, user);
+    refreshCookie = buildSessionCookieHeader(nextTok);
+  }
+
+  return {
+    ok: true,
+    user,
+    users,
+    role: user.role === 'admin' ? 'admin' : 'member',
+    profileId: user.id,
+    refreshCookie
+  };
+}
+
+// ---- Auth Route Handlers ----
+async function handleAuthMe(req, env) {
+  if (req.method !== 'GET') return respond(405, { ok: false, error: 'Method not allowed' });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) {
+    return respond(401, { ok: false, authenticated: false, error: auth.error });
+  }
+  const kv = env.TIMMS_VISION_KV;
+  const prof = await getOrCreateProfile(kv, auth.user);
+  const visible = auth.role === 'admin'
+    ? auth.users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }))
+    : [{ id: auth.user.id, name: auth.user.name, color: auth.user.color || '#38bdf8' }];
+
+  const freshTok = await createSessionToken(env, auth.user);
+  return respond(
+    200,
+    {
+      ok: true,
+      authenticated: true,
+      user: sanitizeUser(auth.user),
+      role: auth.role,
+      profile: prof,
+      profiles: visible
+    },
+    { 'Set-Cookie': buildSessionCookieHeader(freshTok) }
+  );
+}
+
+async function handleAuthLogin(req, env) {
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+
+  const kv = env.TIMMS_VISION_KV;
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || '');
+  if (!email || !password) return respond(400, { ok: false, error: 'Enter your email and password.' });
+
+  const users = await loadUsers(kv);
+  let user = null;
+  const emailRec = await kv.get(EMAIL_PREFIX + email, 'json');
+  if (emailRec && emailRec.userId) {
+    user = users.find((u) => u.id === emailRec.userId) || null;
+  }
+  if (!user) {
+    user = users.find((u) => normalizeEmail(u.email) === email) || null;
+  }
+
+  if (!user || !user.passwordHash) {
+    return respond(401, { ok: false, error: 'Invalid email or password.' });
+  }
+  if (user.status === 'disabled') {
+    return respond(401, { ok: false, error: 'This account has been disabled. Contact Montgomery.' });
+  }
+
+  const valid = await verifyPassword(password, user.passwordHash);
+  if (!valid) {
+    return respond(401, { ok: false, error: 'Invalid email or password.' });
+  }
+
+  const token = await createSessionToken(env, user);
+  const prof = await getOrCreateProfile(kv, user);
+  const visible = user.role === 'admin'
+    ? users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }))
+    : [{ id: user.id, name: user.name, color: user.color || '#38bdf8' }];
+
+  return respond(
+    200,
+    {
+      ok: true,
+      user: sanitizeUser(user),
+      role: user.role === 'admin' ? 'admin' : 'member',
+      profile: prof,
+      profiles: visible
+    },
+    { 'Set-Cookie': buildSessionCookieHeader(token) }
+  );
+}
+
+async function handleAuthSignup(req, env) {
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+
+  const kv = env.TIMMS_VISION_KV;
+  const inviteCode = String(body.inviteCode || body.joinToken || '').trim();
+  if (!(await verifyInviteCode(env, inviteCode))) {
+    return respond(403, { ok: false, error: 'A valid invite code is required to create an account.' });
+  }
+
+  const name = String(body.name || '').trim().slice(0, 40);
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || '');
+  const zipCode = String(body.zipCode || '').replace(/\D/g, '').slice(0, 5);
+  const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
+
+  if (!name) return respond(400, { ok: false, error: 'Please enter your name.' });
+  if (!isValidEmail(email)) return respond(400, { ok: false, error: 'Please enter a valid email address.' });
+  if (password.length < 8) return respond(400, { ok: false, error: 'Password must be at least 8 characters.' });
+
+  const users = await loadUsers(kv);
+  const existingEmail = await kv.get(EMAIL_PREFIX + email, 'json');
+  if (existingEmail || users.some((u) => normalizeEmail(u.email) === email)) {
+    return respond(409, { ok: false, error: 'An account with that email already exists. Try signing in instead.' });
+  }
+
+  let baseId = slugifyId(name) || 'member';
+  if (baseId === 'montgomery') baseId = 'member-montgomery';
+  let uid = baseId;
+  while (users.some((u) => u.id === uid) || uid === 'montgomery') {
+    uid = baseId.slice(0, 32) + '-' + Math.floor(100 + Math.random() * 900);
+  }
+
+  const now = new Date().toISOString();
+  const pwHash = await hashPassword(password);
+  const newUser = {
+    id: uid,
+    name,
+    email,
+    role: 'member',
+    color,
+    status: 'active',
+    tokenVersion: 1,
+    passwordHash: pwHash,
+    createdAt: now,
+    updatedAt: now
+  };
+  users.push(newUser);
+
+  const prof = makeInitialProfile({ id: uid, name, color, zipCode });
+  await kv.put('profiles/' + uid + '.json', JSON.stringify(prof));
+  await kv.put(EMAIL_PREFIX + email, JSON.stringify({ userId: uid }));
+  await saveUsersAndIndex(kv, users);
+
+  const token = await createSessionToken(env, newUser);
+  return respond(
+    200,
+    {
+      ok: true,
+      user: sanitizeUser(newUser),
+      role: 'member',
+      profile: prof,
+      profiles: [{ id: uid, name, color }]
+    },
+    { 'Set-Cookie': buildSessionCookieHeader(token) }
+  );
+}
+
+async function handleAuthLogout(req) {
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  return respond(200, { ok: true }, { 'Set-Cookie': buildSessionCookieHeader('', 0) });
+}
+
+async function handleAuthClaimSetup(req, env) {
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+
+  const kv = env.TIMMS_VISION_KV;
+  const setupTok = String(body.token || '').trim();
+  if (!setupTok || !/^[a-fA-F0-9]{20,80}$/.test(setupTok)) {
+    return respond(400, { ok: false, error: 'Invalid setup or reset link.' });
+  }
+
+  const rec = await kv.get(SETUP_PREFIX + setupTok, 'json');
+  if (!rec || !rec.userId) {
+    return respond(401, { ok: false, error: 'This setup link has expired or was already used. Ask Montgomery for a fresh link.' });
+  }
+  if (rec.expiresAt && Date.parse(rec.expiresAt) < Date.now()) {
+    await kv.delete(SETUP_PREFIX + setupTok);
+    return respond(401, { ok: false, error: 'This setup link has expired. Ask Montgomery for a fresh link.' });
+  }
+
+  const users = await loadUsers(kv);
+  const user = users.find((u) => u.id === rec.userId);
+  if (!user) {
+    return respond(404, { ok: false, error: 'Account not found.' });
+  }
+
+  // Inspect mode: greet user cleanly without consuming the one-time token
+  if (body.mode === 'inspect') {
+    return respond(200, {
+      ok: true,
+      purpose: rec.purpose || 'setup',
+      name: user.name,
+      email: user.email || '',
+      role: user.role
+    });
+  }
+
+  const email = normalizeEmail(body.email || user.email);
+  const password = String(body.password || '');
+  const nextName = String(body.name || user.name).trim().slice(0, 40) || user.name;
+  const zipCode = String(body.zipCode || '').replace(/\D/g, '').slice(0, 5);
+
+  if (!isValidEmail(email)) return respond(400, { ok: false, error: 'Please enter a valid email address.' });
+  if (password.length < 8) return respond(400, { ok: false, error: 'Password must be at least 8 characters.' });
+
+  // Ensure email isn't already owned by a different user
+  const conflict = users.find((u) => u.id !== user.id && normalizeEmail(u.email) === email);
+  if (conflict) {
+    return respond(409, { ok: false, error: 'That email address is already registered to another account.' });
+  }
+
+  const oldEmail = normalizeEmail(user.email);
+  if (oldEmail && oldEmail !== email) {
+    await kv.delete(EMAIL_PREFIX + oldEmail);
+  }
+
+  user.name = nextName;
+  user.email = email;
+  user.passwordHash = await hashPassword(password);
+  user.status = 'active';
+  user.tokenVersion = Number(user.tokenVersion || 1) + 1;
+  user.updatedAt = new Date().toISOString();
+
+  await kv.put(EMAIL_PREFIX + email, JSON.stringify({ userId: user.id }));
+  await saveUsersAndIndex(kv, users);
+
+  const prof = await getOrCreateProfile(kv, user);
+  prof.name = user.name;
+  if (zipCode) prof.zipCode = zipCode;
+  await kv.put('profiles/' + user.id + '.json', JSON.stringify(prof));
+
+  // One-time token: delete immediately on successful redemption!
+  await kv.delete(SETUP_PREFIX + setupTok);
+
+  const sessTok = await createSessionToken(env, user);
+  const visible = user.role === 'admin'
+    ? users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }))
+    : [{ id: user.id, name: user.name, color: user.color || '#38bdf8' }];
+
+  return respond(
+    200,
+    {
+      ok: true,
+      user: sanitizeUser(user),
+      role: user.role === 'admin' ? 'admin' : 'member',
+      profile: prof,
+      profiles: visible
+    },
+    { 'Set-Cookie': buildSessionCookieHeader(sessTok) }
+  );
+}
+
+// Fallback bootstrap for Montgomery (?code=...) ONLY until he has set his email + password
+async function handleBootstrapAdmin(req, env) {
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+
+  const serverPass = String(env.APP_PASSCODE || '').trim();
+  const provided = String(body.passcode || '').trim();
+  if (!serverPass || !(await timingSafeEqualStr(serverPass, provided))) {
+    return respond(401, { ok: false, error: 'Invalid bootstrap passcode.' });
+  }
+
+  const kv = env.TIMMS_VISION_KV;
+  const users = await loadUsers(kv);
+  const admin = users.find((u) => u.id === 'montgomery');
+  if (!admin) return respond(404, { ok: false, error: 'Admin account not found.' });
+
+  if (admin.passwordHash) {
+    return respond(403, {
+      ok: false,
+      alreadyClaimed: true,
+      error: 'Admin account already has an email & password set. Please sign in normally.'
+    });
+  }
+
+  if (body.mode === 'check') {
+    return respond(200, { ok: true, canBootstrap: true, email: admin.email || 'montgomery.r.timms@gmail.com', name: admin.name });
+  }
+
+  const email = normalizeEmail(body.email || admin.email || 'montgomery.r.timms@gmail.com');
+  const password = String(body.password || '');
+  if (!isValidEmail(email)) return respond(400, { ok: false, error: 'Please enter a valid email address.' });
+  if (password.length < 8) return respond(400, { ok: false, error: 'Password must be at least 8 characters.' });
+
+  admin.email = email;
+  admin.passwordHash = await hashPassword(password);
+  admin.status = 'active';
+  admin.tokenVersion = Number(admin.tokenVersion || 1) + 1;
+  admin.updatedAt = new Date().toISOString();
+
+  await kv.put(EMAIL_PREFIX + email, JSON.stringify({ userId: admin.id }));
+  await saveUsersAndIndex(kv, users);
+
+  const prof = await getOrCreateProfile(kv, admin);
+  const sessTok = await createSessionToken(env, admin);
+  const visible = users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }));
+
+  return respond(
+    200,
+    {
+      ok: true,
+      user: sanitizeUser(admin),
+      role: 'admin',
+      profile: prof,
+      profiles: visible
+    },
+    { 'Set-Cookie': buildSessionCookieHeader(sessTok) }
+  );
+}
+
+async function handleChangePassword(req, env) {
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, error: auth.error });
+
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const curPw = String(body.currentPassword || '');
+  const nextPw = String(body.newPassword || '');
+  if (nextPw.length < 8) return respond(400, { ok: false, error: 'New password must be at least 8 characters.' });
+
+  if (auth.user.passwordHash) {
+    const okCur = await verifyPassword(curPw, auth.user.passwordHash);
+    if (!okCur) return respond(401, { ok: false, error: 'Current password is incorrect.' });
+  }
+
+  auth.user.passwordHash = await hashPassword(nextPw);
+  auth.user.tokenVersion = Number(auth.user.tokenVersion || 1) + 1;
+  auth.user.updatedAt = new Date().toISOString();
+  await saveUsersAndIndex(env.TIMMS_VISION_KV, auth.users);
+
+  const freshTok = await createSessionToken(env, auth.user);
+  return respond(200, { ok: true, message: 'Password updated!' }, { 'Set-Cookie': buildSessionCookieHeader(freshTok) });
+}
+
+// ---- Admin Account Manager (/api/admin/users) ----
+async function handleAdminUsers(req, env) {
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, error: auth.error });
+  if (auth.role !== 'admin') return respond(403, { ok: false, error: 'Admin access required.' });
+
+  const kv = env.TIMMS_VISION_KV;
+  const origin = new URL(req.url).origin;
+
+  if (req.method === 'GET') {
+    const joinCode = await getReusableJoinCode(env);
+    return respond(200, {
+      ok: true,
+      users: auth.users.map(sanitizeUser),
+      joinCode,
+      joinUrl: `${origin}/?join=${encodeURIComponent(joinCode)}`
+    });
+  }
+
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const action = String(body.action || 'list');
+
+  if (action === 'list') {
+    const joinCode = await getReusableJoinCode(env);
+    return respond(200, {
+      ok: true,
+      users: auth.users.map(sanitizeUser),
+      joinCode,
+      joinUrl: `${origin}/?join=${encodeURIComponent(joinCode)}`
+    });
+  }
+
+  if (action === 'create') {
+    const name = String(body.name || '').trim().slice(0, 40);
+    const email = normalizeEmail(body.email || '');
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
+    if (!name) return respond(400, { ok: false, error: 'Please enter a name.' });
+    if (email && !isValidEmail(email)) return respond(400, { ok: false, error: 'Invalid email format.' });
+    if (email && auth.users.some((u) => normalizeEmail(u.email) === email)) {
+      return respond(409, { ok: false, error: 'That email is already assigned to another user.' });
+    }
+
+    let baseId = slugifyId(name) || 'member';
+    if (baseId === 'montgomery') baseId = 'member-montgomery';
+    let uid = baseId;
+    while (auth.users.some((u) => u.id === uid) || uid === 'montgomery') {
+      uid = baseId.slice(0, 32) + '-' + Math.floor(100 + Math.random() * 900);
+    }
+
+    const now = new Date().toISOString();
+    const newUser = {
+      id: uid,
+      name,
+      email,
+      role: 'member',
+      color,
+      status: 'pending_setup',
+      tokenVersion: 1,
+      passwordHash: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    auth.users.push(newUser);
+    const prof = makeInitialProfile({ id: uid, name, color });
+    await kv.put('profiles/' + uid + '.json', JSON.stringify(prof));
+    if (email) await kv.put(EMAIL_PREFIX + email, JSON.stringify({ userId: uid }));
+    await saveUsersAndIndex(kv, auth.users);
+
+    const setupToken = await mintOneTimeSetupToken(kv, newUser, 'setup');
+    const setupUrl = `${origin}/?setup=${encodeURIComponent(setupToken)}`;
+
+    let emailResult = { sent: false };
+    if (email) {
+      emailResult = await sendOptionalAuthEmail(env, {
+        to: email,
+        subject: 'Set up your Timms Vision account',
+        html: `<p>Hi ${name},</p><p>Tap the link below to set your password and open Timms Vision:</p><p><a href="${setupUrl}">${setupUrl}</a></p>`
+      });
+    }
+
+    return respond(200, {
+      ok: true,
+      user: sanitizeUser(newUser),
+      users: auth.users.map(sanitizeUser),
+      setupToken,
+      setupUrl,
+      emailSent: emailResult.sent
+    });
+  }
+
+  if (action === 'reset_link') {
+    const uid = slugifyId(body.userId || '');
+    const target = auth.users.find((u) => u.id === uid);
+    if (!target) return respond(404, { ok: false, error: 'User not found.' });
+    const purpose = target.passwordHash ? 'reset' : 'setup';
+    const setupToken = await mintOneTimeSetupToken(kv, target, purpose);
+    const setupUrl = `${origin}/?setup=${encodeURIComponent(setupToken)}`;
+
+    let emailResult = { sent: false };
+    if (target.email) {
+      emailResult = await sendOptionalAuthEmail(env, {
+        to: target.email,
+        subject: purpose === 'reset' ? 'Reset your Timms Vision password' : 'Set up your Timms Vision account',
+        html: `<p>Hi ${target.name},</p><p>Tap this one-time link to ${purpose === 'reset' ? 'reset your password' : 'finish setting up your account'}:</p><p><a href="${setupUrl}">${setupUrl}</a></p>`
+      });
+    }
+
+    return respond(200, {
+      ok: true,
+      purpose,
+      setupToken,
+      setupUrl,
+      emailSent: emailResult.sent
+    });
+  }
+
+  if (action === 'set_status') {
+    const uid = slugifyId(body.userId || '');
+    if (!uid || uid === 'montgomery') return respond(400, { ok: false, error: 'Cannot disable the primary admin account.' });
+    const target = auth.users.find((u) => u.id === uid);
+    if (!target) return respond(404, { ok: false, error: 'User not found.' });
+    const nextStatus = body.status === 'disabled' ? 'disabled' : (target.passwordHash ? 'active' : 'pending_setup');
+    target.status = nextStatus;
+    target.tokenVersion = Number(target.tokenVersion || 1) + 1; // Immediately revokes all active cookies!
+    target.updatedAt = new Date().toISOString();
+    await saveUsersAndIndex(kv, auth.users);
+    return respond(200, { ok: true, user: sanitizeUser(target), users: auth.users.map(sanitizeUser) });
+  }
+
+  if (action === 'delete') {
+    const uid = slugifyId(body.userId || '');
+    if (!uid || uid === 'montgomery') return respond(400, { ok: false, error: 'Cannot delete the primary admin account.' });
+    const target = auth.users.find((u) => u.id === uid);
+    if (!target) return respond(404, { ok: false, error: 'User not found.' });
+    if (target.email) await kv.delete(EMAIL_PREFIX + normalizeEmail(target.email));
+    await kv.delete('profiles/' + uid + '.json');
+    const remaining = auth.users.filter((u) => u.id !== uid);
+    await saveUsersAndIndex(kv, remaining);
+    return respond(200, { ok: true, users: remaining.map(sanitizeUser) });
+  }
+
+  return respond(400, { ok: false, error: 'Unknown admin action: ' + action });
+}
+
+// ---- /api/projects (Strictly Authenticated via Session Cookie) ----
 async function handleProjects(req, env) {
   if (req.method === 'OPTIONS') return respond(200, { ok: true });
   if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
 
-  let body;
-  try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
-
-  const kv = env.TIMMS_VISION_KV;
-  if (!kv) return respond(200, { ok: false, unavailable: true, error: 'Cloudflare KV unavailable.' });
-
-  const action = String(body.action || 'list_profiles');
-  const secret = String(env.APP_PASSCODE || '').trim();
-
-  if (action === 'join_profile') {
-    const jTok = String(body.joinToken || '').trim();
-    if (!secret || !(await verifyJoinToken(secret, jTok))) {
-      return respond(401, { ok: false, unauthorized: true, error: 'Invalid or expired invite link.' });
-    }
-    const rawName = String(body.name || '').trim().slice(0, 40);
-    if (!rawName) return respond(400, { ok: false, error: 'Please enter your name.' });
-    try {
-      let index = await kv.get(INDEX_KEY, 'json');
-      if (!Array.isArray(index) || index.length === 0) index = defaultProfileIndex();
-      let baseId = slugifyId(rawName) || 'guest';
-      if (baseId === 'montgomery') baseId = 'guest-montgomery';
-      let pid = baseId;
-      while (index.some((p) => p.id === pid) || pid === 'montgomery') {
-        pid = baseId.slice(0, 32) + '-' + Math.floor(100 + Math.random() * 900);
-      }
-      const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
-      const cleanZip = String(body.zipCode || '').replace(/\D/g, '').slice(0, 5);
-      const meta = { id: pid, name: rawName, color: cleanColor };
-      const prof = makeInitialProfile({ id: pid, name: rawName, color: cleanColor, zipCode: cleanZip });
-      index.push(meta);
-      await kv.put('profiles/' + pid + '.json', JSON.stringify(prof));
-      await kv.put(INDEX_KEY, JSON.stringify(index));
-      const inviteToken = await mintMemberToken(secret, pid);
-      return respond(200, {
-        ok: true,
-        role: 'member',
-        memberProfileId: pid,
-        inviteToken,
-        profile: prof,
-        profiles: [meta]
-      });
-    } catch (err) {
-      return respond(500, { ok: false, error: err && err.message ? err.message : 'Could not create profile' });
-    }
-  }
-
-  const auth = await verifyAccess(req, body, env);
+  const auth = await authenticateRequest(req, env);
   if (!auth.ok) {
-    return respond(401, {
-      ok: false,
-      unauthorized: true,
-      role: 'none',
-      message: 'Valid access passcode or invite link required for cloud profiles.'
-    });
+    return respond(401, { ok: false, unauthorized: true, role: 'none', message: auth.error });
   }
 
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const kv = env.TIMMS_VISION_KV;
+  const action = String(body.action || 'list_profiles');
   const isAdmin = auth.role === 'admin';
+  const extraHeaders = auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null;
 
   try {
-    let index = await kv.get(INDEX_KEY, 'json');
-    if (!Array.isArray(index) || index.length === 0) {
-      index = defaultProfileIndex();
-      await kv.put(INDEX_KEY, JSON.stringify(index));
-    }
-
-    if (!isAdmin) {
-      const memberMeta = index.find((p) => p.id === auth.profileId);
-      if (!memberMeta) {
-        return respond(401, {
-          ok: false,
-          unauthorized: true,
-          revoked: true,
-          message: 'This invite link is no longer active.'
-        });
-      }
-    }
+    const index = auth.users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }));
 
     if (action === 'list_profiles') {
       const visible = isAdmin ? index : index.filter((p) => p.id === auth.profileId);
-      return respond(200, { ok: true, role: auth.role, memberProfileId: auth.profileId, profiles: visible });
-    }
-
-    if (action === 'mint_join') {
-      if (!isAdmin) return respond(403, { ok: false, error: 'Admin access required to generate signup links.' });
-      return respond(200, { ok: true, joinToken: await mintJoinToken(secret) });
-    }
-
-    if (action === 'mint_invite') {
-      if (!isAdmin) return respond(403, { ok: false, error: 'Admin access required to create invite links.' });
-      const pid = slugifyId(body.profileId || '');
-      if (!pid || pid === 'montgomery') {
-        return respond(400, { ok: false, error: 'Choose a non-admin member profile to invite.' });
-      }
-      if (!index.some((p) => p.id === pid)) {
-        const cleanName = String(body.name || pid).trim().slice(0, 40) || pid;
-        const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
-        const meta = { id: pid, name: cleanName, color: cleanColor };
-        index.push(meta);
-        await kv.put(INDEX_KEY, JSON.stringify(index));
-        await kv.put('profiles/' + pid + '.json', JSON.stringify(makeInitialProfile(meta)));
-      }
-      const token = await mintMemberToken(secret, pid);
-      return respond(200, { ok: true, profileId: pid, inviteToken: token, profiles: index });
+      return respond(200, { ok: true, role: auth.role, memberProfileId: auth.profileId, profiles: visible }, extraHeaders);
     }
 
     if (action === 'get_profile') {
@@ -271,37 +905,26 @@ async function handleProjects(req, env) {
         return respond(403, { ok: false, forbidden: true, error: 'You can only access your own profile.' });
       }
       const pid = isAdmin ? (requestedId || 'montgomery') : auth.profileId;
-      const key = 'profiles/' + pid + '.json';
-      let prof = await kv.get(key, 'json');
-      if (!prof || typeof prof !== 'object') {
-        const meta = index.find((p) => p.id === pid) || {
-          id: pid,
-          name: String(body.name || pid).replace(/\b\w/g, (c) => c.toUpperCase()),
-          color: String(body.color || '#38bdf8')
-        };
-        prof = makeInitialProfile(meta);
-        await kv.put(key, JSON.stringify(prof));
-        if (!index.some((p) => p.id === pid)) {
-          index.push({ id: meta.id, name: meta.name, color: meta.color });
-          await kv.put(INDEX_KEY, JSON.stringify(index));
-        }
-      }
+      const targetUser = auth.users.find((u) => u.id === pid);
+      if (!targetUser) return respond(404, { ok: false, error: 'Profile not found.' });
+      const prof = await getOrCreateProfile(kv, targetUser);
       const visible = isAdmin ? index : index.filter((p) => p.id === auth.profileId);
-      return respond(200, { ok: true, role: auth.role, memberProfileId: auth.profileId, profiles: visible, profile: prof });
+      return respond(200, { ok: true, role: auth.role, memberProfileId: auth.profileId, profiles: visible, profile: prof }, extraHeaders);
     }
 
     if (action === 'save_profile') {
       const incoming = body.profile;
-      if (!incoming || typeof incoming !== 'object') {
-        return respond(400, { ok: false, error: 'Missing profile payload' });
-      }
-      const requestedId = slugifyId(incoming.id || body.profileId || incoming.name);
+      if (!incoming || typeof incoming !== 'object') return respond(400, { ok: false, error: 'Missing profile payload' });
+      const requestedId = slugifyId(incoming.id || body.profileId || auth.profileId);
       if (!isAdmin && requestedId !== auth.profileId) {
         return respond(403, { ok: false, forbidden: true, error: 'You can only save your own profile.' });
       }
       const pid = isAdmin ? (requestedId || 'montgomery') : auth.profileId;
-      const cleanName = String(incoming.name || pid).trim().slice(0, 40) || pid;
-      const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(incoming.color || '')) ? incoming.color : '#38bdf8';
+      const targetUser = auth.users.find((u) => u.id === pid);
+      if (!targetUser) return respond(404, { ok: false, error: 'Profile not found.' });
+
+      const cleanName = String(incoming.name || targetUser.name).trim().slice(0, 40) || targetUser.name;
+      const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(incoming.color || '')) ? incoming.color : (targetUser.color || '#38bdf8');
       const cleanZip = String(incoming.zipCode || '').replace(/\D/g, '').slice(0, 5);
       const cleanJuris = String(incoming.jurisdiction || '').trim().slice(0, 80);
       const projects = Array.isArray(incoming.projects) && incoming.projects.length
@@ -319,27 +942,17 @@ async function handleProjects(req, env) {
         updatedAt: new Date().toISOString()
       };
       await kv.put('profiles/' + pid + '.json', JSON.stringify(cleanProfile));
-      const existingIdx = index.findIndex((p) => p.id === pid);
-      if (existingIdx >= 0) {
-        index[existingIdx] = { id: pid, name: cleanName, color: cleanColor };
-      } else if (isAdmin) {
-        index.push({ id: pid, name: cleanName, color: cleanColor });
-      }
-      await kv.put(INDEX_KEY, JSON.stringify(index));
-      const visible = isAdmin ? index : index.filter((p) => p.id === auth.profileId);
-      return respond(200, { ok: true, role: auth.role, memberProfileId: auth.profileId, profiles: visible, profile: cleanProfile });
-    }
 
-    if (action === 'delete_profile') {
-      if (!isAdmin) return respond(403, { ok: false, forbidden: true, error: 'Admin access required to delete profiles.' });
-      const pid = slugifyId(body.profileId || '');
-      if (!pid || pid === 'montgomery' || index.length <= 1) {
-        return respond(400, { ok: false, error: 'Cannot delete the primary admin profile.' });
+      if (targetUser.name !== cleanName || targetUser.color !== cleanColor) {
+        targetUser.name = cleanName;
+        targetUser.color = cleanColor;
+        targetUser.updatedAt = cleanProfile.updatedAt;
+        await saveUsersAndIndex(kv, auth.users);
       }
-      index = index.filter((p) => p.id !== pid);
-      await kv.delete('profiles/' + pid + '.json');
-      await kv.put(INDEX_KEY, JSON.stringify(index));
-      return respond(200, { ok: true, role: auth.role, profiles: index });
+
+      const nextIdx = auth.users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }));
+      const visible = isAdmin ? nextIdx : nextIdx.filter((p) => p.id === auth.profileId);
+      return respond(200, { ok: true, role: auth.role, memberProfileId: auth.profileId, profiles: visible, profile: cleanProfile }, extraHeaders);
     }
 
     return respond(400, { ok: false, error: 'Unknown action: ' + action });
@@ -369,43 +982,16 @@ async function callGeminiDirect(apiKey, model, payload) {
 
 function parseDataUrlParts(dataUrl) {
   const m = String(dataUrl || '').match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
-  if (!m) return null;
-  return { mimeType: m[1], data: m[2] };
+  return m ? { mimeType: m[1], data: m[2] } : null;
 }
 
 function buildDesignSystemPrompt(roomContext, catalogSummary) {
   return [
     'You are Timms Vision AI, an expert interior sunroom/playroom space planner and procedural 3D furniture designer.',
-    'Respond ONLY with a valid JSON object matching this schema:',
-    '{',
-    '  "summary": "Short friendly explanation of what you changed",',
-    '  "actions": [',
-    '    {',
-    '      "type": "add" | "move" | "remove" | "clear" | "custom",',
-    '      "catalogId": "exact catalog id if type=add",',
-    '      "target": "existing item id or partial name for move/remove",',
-    '      "name": "display name for custom/add",',
-    '      "x": number_in_inches, "z": number_in_inches, "rotY": degrees_0_to_359,',
-    '      "wallY": number_for_wall_mount_only,',
-    '      "w": number_inches, "d": number_inches, "h": number_inches,',
-    '      "mount": "floor" | "wall" | "ceiling", "isRug": boolean,',
-    '      "colors": { "primary": "#hex", "accent": "#hex", "wood": "#hex", "pattern": "geometric|border|striped|jute|solid" },',
-    '      "blueprint": { "parts": [ { "shape": "box|cylinder|sphere|cone|plane", "w": num, "h": num, "d": num, "r": num, "x": num, "y": num, "z": num, "rx": deg, "ry": deg, "rz": deg, "color": "#hex", "material": "wood|fabric|matte|metal|glass|gloss", "photoFace": boolean } ] }',
-    '    }',
-    '  ]',
-    '}',
-    '',
-    'ROOM COORDINATES (inches, origin at center of clear interior):',
-    JSON.stringify(roomContext || {}),
-    '- Facing House Wall (-Z): Door Wall is RIGHT (+X), Smaller Wall is LEFT (-X), Main Wall is FRONT (+Z).',
-    '- House Wall (-Z) solid left of French doors: x from -80.75 to -32.375; French doors: -32.375 to +33.125; solid right: +33.125 to +80.75.',
-    '- Door Wall (+X): solid 24-3/4" jut-out z from -70.875 to -46.125; left window bay z from -42.625 to -8.25 (sill 32.25"); Masonite door z from -4.75 to +29.25 (swings into porch!); right window bay z from +35.125 to +70.875 (sill 32.25").',
-    '- Front of every item is +Z at rotY=0. So against House Wall (-Z) use rotY=0; against Main Wall (+Z) use rotY=180; against Smaller Wall (-X) use rotY=90; against Door Wall (+X) use rotY=-90.',
-    '- Keep doors unobstructed unless user explicitly asks otherwise.',
-    '- For linked/photographed items that do not closely match a catalogId, use type="custom" with a recognizable multi-part blueprint (8-28 parts).',
-    '',
-    'BUILT-IN CATALOG:',
-    JSON.stringify(catalogSummary || [])
+    'Respond ONLY with a valid JSON object matching: { "summary": "...", "actions": [ { "type": "add|move|remove|clear|custom", "catalogId": "...", "target": "...", "name": "...", "x": num, "z": num, "rotY": deg, "wallY": num, "w": num, "d": num, "h": num, "mount": "floor|wall|ceiling", "isRug": bool, "colors": {}, "blueprint": { "parts": [] } } ] }',
+    'ROOM COORDINATES (inches, origin at center): ' + JSON.stringify(roomContext || {}),
+    '- House Wall (-Z): solid left x=[-80.75,-32.375], French doors [-32.375,+33.125], solid right [+33.125,+80.75]. Door Wall (+X): Masonite door z=[-4.75,+29.25]. Keep doors unobstructed.',
+    'BUILT-IN CATALOG: ' + JSON.stringify(catalogSummary || [])
   ].join('\n');
 }
 
@@ -414,28 +1000,27 @@ async function handleAIStudio(req, env) {
   if (req.method === 'OPTIONS') return respond(200, { ok: true });
   if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
 
-  let body;
-  try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
-
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const auth = await authenticateRequest(req, env);
   const serverKey = String(env.USER_GEMINI_API_KEY || '').trim();
-  const hasServerAI = Boolean(serverKey);
   const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const auth = await verifyAccess(req, body, env);
 
   if (body.mode === 'verify') {
-    if (!hasServerAI) return respond(200, { ok: true, serverConfigured: false, unlocked: false, role: auth.role });
-    if (auth.needsServerConfig) {
-      return respond(200, { ok: false, serverConfigured: true, unlocked: false, needsServerConfig: true, message: 'Server APP_PASSCODE not configured.' });
+    if (!auth.ok) {
+      return respond(401, { ok: false, serverConfigured: Boolean(serverKey), unlocked: false, unauthorized: true, role: 'none', message: auth.error });
     }
-    if (auth.ok) {
-      return respond(200, { ok: true, serverConfigured: true, unlocked: true, role: auth.role, memberProfileId: auth.profileId, provider: 'google-gemini-direct' });
-    }
-    return respond(401, { ok: false, serverConfigured: true, unlocked: false, unauthorized: true, role: 'none', message: 'Invalid or missing access passcode / invite link.' });
+    return respond(200, {
+      ok: true,
+      serverConfigured: Boolean(serverKey),
+      unlocked: Boolean(serverKey),
+      role: auth.role,
+      memberProfileId: auth.profileId,
+      provider: 'google-gemini-direct'
+    });
   }
 
-  if (hasServerAI && !userKey) {
-    if (auth.needsServerConfig) return respond(200, { ok: false, unauthorized: true, needsServerConfig: true, message: 'Server APP_PASSCODE not set.' });
-    if (!auth.ok) return respond(401, { ok: false, unauthorized: true, message: 'Enter an access passcode or open your personal invite link to unlock Gemini AI.' });
+  if (!auth.ok) {
+    return respond(401, { ok: false, unauthorized: true, message: 'Sign in to use Timms Vision AI Studio.' });
   }
 
   const activeKey = userKey || serverKey;
@@ -447,39 +1032,25 @@ async function handleAIStudio(req, env) {
   try {
     if (mode === 'render') {
       const renderModel = String(body.renderModel || 'gemini-2.5-flash-image');
-      const parts = [
-        {
-          text:
-            'Transform this 3D sunroom architectural layout screenshot into a realistic, sunlit interior photograph while keeping the exact room geometry, windows, French doors, ceiling framing, and furniture positions. ' +
-            (body.prompt ? 'Style/details requested by user: ' + String(body.prompt) : 'Warm natural daylight, realistic wood grain, soft fabrics, cozy lived-in family sunroom look.')
-        }
-      ];
-      if (body.viewportImage) {
-        const vp = parseDataUrlParts(body.viewportImage);
-        if (vp) parts.push({ inlineData: vp });
-      }
-      for (const img of images) {
-        const parsed = parseDataUrlParts(img);
-        if (parsed) parts.push({ inlineData: parsed });
-      }
+      const parts = [{
+        text: 'Transform this 3D sunroom architectural layout screenshot into a realistic, sunlit interior photograph while keeping the exact room geometry, windows, French doors, ceiling framing, and furniture positions. ' +
+          (body.prompt ? 'Style: ' + String(body.prompt) : 'Warm natural daylight, realistic wood grain, soft fabrics, cozy sunroom.')
+      }];
+      if (body.viewportImage) { const vp = parseDataUrlParts(body.viewportImage); if (vp) parts.push({ inlineData: vp }); }
+      for (const img of images) { const parsed = parseDataUrlParts(img); if (parsed) parts.push({ inlineData: parsed }); }
 
       const data = await callGeminiDirect(activeKey, renderModel, {
         contents: [{ role: 'user', parts }],
         generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
       });
-
       const candParts = data?.candidates?.[0]?.content?.parts || [];
-      let outImg = null;
-      let outText = '';
+      let outImg = null, outText = '';
       for (const p of candParts) {
-        if (p.inlineData && p.inlineData.data) {
-          outImg = 'data:' + (p.inlineData.mimeType || 'image/png') + ';base64,' + p.inlineData.data;
-        } else if (p.text) {
-          outText += p.text + ' ';
-        }
+        if (p.inlineData && p.inlineData.data) outImg = 'data:' + (p.inlineData.mimeType || 'image/png') + ';base64,' + p.inlineData.data;
+        else if (p.text) outText += p.text + ' ';
       }
       if (!outImg) return respond(502, { ok: false, error: 'Model did not return an image. ' + outText.trim() });
-      return respond(200, { ok: true, image: outImg, notes: outText.trim(), provider: 'google-gemini-direct' });
+      return respond(200, { ok: true, image: outImg, imageDataUrl: outImg, notes: outText.trim(), provider: 'google-gemini-direct' });
     }
 
     const designModel = String(body.model || 'gemini-3.5-flash-lite');
@@ -490,29 +1061,27 @@ async function handleAIStudio(req, env) {
     if (Array.isArray(body.currentItems)) textLines.push('CURRENTLY PLACED ITEMS: ' + JSON.stringify(body.currentItems));
     if (!textLines.length) textLines.push('Analyze the attached image(s) and create a properly scaled custom 3D model or room layout.');
     userParts.push({ text: textLines.join('\n\n') });
-
-    for (const img of images) {
-      const parsed = parseDataUrlParts(img);
-      if (parsed) userParts.push({ inlineData: parsed });
-    }
+    for (const img of images) { const parsed = parseDataUrlParts(img); if (parsed) userParts.push({ inlineData: parsed }); }
 
     const data = await callGeminiDirect(activeKey, designModel, {
       systemInstruction: { parts: [{ text: buildDesignSystemPrompt(body.roomContext, body.catalogSummary) }] },
       contents: [{ role: 'user', parts: userParts }],
       generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
     });
-
     const rawText = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
     let parsedJson;
     try { parsedJson = JSON.parse(rawText); } catch {
       const m = rawText.match(/\{[\s\S]*\}/);
       parsedJson = m ? JSON.parse(m[0]) : { summary: 'No structured actions returned.', actions: [] };
     }
+    const cleanSummary = parsedJson.summary || 'Updated layout.';
+    const cleanActions = Array.isArray(parsedJson.actions) ? parsedJson.actions : [];
     return respond(200, {
       ok: true,
       provider: 'google-gemini-direct',
-      summary: parsedJson.summary || 'Updated layout.',
-      actions: Array.isArray(parsedJson.actions) ? parsedJson.actions : []
+      summary: cleanSummary,
+      actions: cleanActions,
+      result: { summary: cleanSummary, actions: cleanActions }
     });
   } catch (err) {
     return respond(502, { ok: false, error: err && err.message ? err.message : 'AI request failed' });
@@ -530,24 +1099,11 @@ const VALID_ELEC_WALLS = new Set(['house', 'main', 'smaller', 'door', 'ceiling',
 
 function buildElectricalSystemPrompt(ctx) {
   return [
-    'You are a licensed-code-aware residential electrical planning assistant for Timms Vision (3D sunroom / porch & custom room planner).',
-    'Given the user\'s US 5-digit ZIP code, room geometry, window sills, doors, furniture, and custom notes, return ONLY a valid JSON object matching this exact schema:',
-    '{',
-    '  "jurisdiction": "City, ST • Adopted NEC Edition (e.g. Columbus, OH • NEC 2023)",',
-    '  "codeEdition": "NEC 2023",',
-    '  "preferEMT": boolean,',
-    '  "notes": ["3 to 6 concise code bullet points specific to this ZIP code, state amendments, AFCI/GFCI/WR sunroom rules, permit/inspection tip"],',
-    '  "devices": [{ "type": "gfci-20a|duplex-15a|usb-outlet|tv-recessed|floor-outlet|switch-3way|switch-1g|dimmer-fan|recessed-6in|ceiling-fan-box|pendant-light|wall-sconce|exterior-lantern|subpanel-feed|junction-box", "label": "Short label", "wall": "house|main|smaller|door|ceiling|floor", "x": num, "y": num, "z": num, "circuit": "C1: 20A Outlets (12/2)|C2: 15A Lighting (14/2)|C3: Dedicated 20A Heater/AC (12/2)|C4: Exterior / Porch 20A GFCI (12/2)|Home Run Feed", "gauge": "12/2|14/2|14/3|12/3|EMT", "gfci": boolean, "wr": boolean }]',
-    '}',
-    'ROOM COORDINATES & OBSTACLE RULES (inches, origin at center):',
-    JSON.stringify(ctx.roomBounds || {}),
-    '- Room type: ' + (ctx.isCustomRoom ? 'Custom Interior Room' : 'Enclosed Porch / Sunroom (161.5" W x 141.75" D, 84" header laser line)'),
-    '- House wall (-Z): French doors span x=[-32.375, +33.125] — NEVER put devices inside x=[-34, +34]! Solid wall at [-78,-36] and [+36,+78].',
-    '- Main wall (+Z) & Smaller wall (-X): Window sills at ~36.25" — place outlets at y=16"-18" AFF cleanly beneath sills!',
-    '- Door wall (+X): Masonite exterior door spans z=[-5, +30] (NEVER place devices inside door!); window bays sills at 32" -> outlets at y=16" AFF; exterior entry switch at y=48" AFF beside door; exterior coach light at y=66" AFF.',
-    '- Ceiling: y = ceilY - 0.6. Include 1 subpanel-feed on house wall (x=-68, y=78) and 10-22 total devices.',
-    'PLACED FURNITURE:',
-    JSON.stringify((ctx.furniture || []).slice(0, 20))
+    'You are a licensed-code-aware residential electrical planning assistant for Timms Vision.',
+    'Return ONLY valid JSON: { "jurisdiction": "City, ST • NEC Edition", "codeEdition": "NEC 2023", "preferEMT": bool, "notes": ["3-6 local code notes"], "devices": [{ "type": "...", "label": "...", "wall": "house|main|smaller|door|ceiling|floor", "x": num, "y": num, "z": num, "circuit": "...", "gauge": "12/2|14/2|14/3|12/3|EMT", "gfci": bool, "wr": bool }] }',
+    'ROOM BOUNDS: ' + JSON.stringify(ctx.roomBounds || {}) + ' | Custom: ' + Boolean(ctx.isCustomRoom),
+    '- Porch rules: House wall French doors x=[-34,+34] (no devices inside); Main/Smaller window sills ~36.25" -> outlets at y=16-18"; Door wall Masonite door z=[-5,+30] (no devices inside), sills 32" -> outlets at y=16". Include 1 subpanel-feed on house wall and 10-22 total devices.',
+    'FURNITURE: ' + JSON.stringify((ctx.furniture || []).slice(0, 20))
   ].join('\n');
 }
 
@@ -555,19 +1111,14 @@ async function handleElectricalAI(req, env) {
   if (req.method === 'OPTIONS') return respond(200, { ok: true });
   if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
 
-  let body;
-  try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
-
-  const serverKey = String(env.USER_GEMINI_API_KEY || '').trim();
-  const hasServerAI = Boolean(serverKey);
-  const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const auth = await verifyAccess(req, body, env);
-
-  if (hasServerAI && !userKey) {
-    if (auth.needsServerConfig) return respond(200, { ok: false, unauthorized: true, error: 'Server APP_PASSCODE not configured.' });
-    if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: 'Sign in with your passcode or personal invite link to use AI Electrical Designer.' });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) {
+    return respond(401, { ok: false, unauthorized: true, error: 'Sign in to use the AI Electrical Designer.' });
   }
 
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const serverKey = String(env.USER_GEMINI_API_KEY || '').trim();
+  const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const activeKey = userKey || serverKey;
   if (!activeKey) return respond(200, { ok: false, noKey: true, error: 'No Gemini API key configured.' });
 
@@ -579,15 +1130,13 @@ async function handleElectricalAI(req, env) {
     const promptLines = [
       zipCode ? ('Target US ZIP Code: ' + zipCode) : 'Target Location: US General (NEC 2023 baseline)',
       'Room Use: ' + String(body.roomUse || 'sunroom'),
-      userPrompt ? ('User Special Requests: ' + userPrompt) : 'Generate a complete, practical, code-compliant residential electrical plan.'
+      userPrompt ? ('User Special Requests: ' + userPrompt) : 'Generate a complete code-compliant residential electrical plan.'
     ];
-
     const data = await callGeminiDirect(activeKey, model, {
       systemInstruction: { parts: [{ text: buildElectricalSystemPrompt(body) }] },
       contents: [{ role: 'user', parts: [{ text: promptLines.join('\n') }] }],
       generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
     });
-
     const rawText = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
     let parsed;
     try { parsed = JSON.parse(rawText); } catch {
@@ -630,8 +1179,7 @@ async function handleElectricalAI(req, env) {
 function slugTitleFromUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
-    const segs = u.pathname.split('/').filter(Boolean);
-    const best = segs
+    const best = u.pathname.split('/').filter(Boolean)
       .map((s) => s.replace(/\.html?$/i, '').replace(/-[a-z0-9]{6,}$/i, ''))
       .sort((a, b) => b.length - a.length)[0] || u.hostname;
     const words = best.replace(/[-_+]+/g, ' ').replace(/\b\d{5,}\b/g, '').trim();
@@ -661,52 +1209,44 @@ async function handleFetchProduct(req, env) {
   if (req.method === 'OPTIONS') return respond(200, { ok: true });
   if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
 
-  let body;
-  try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: 'Sign in required.' });
 
-  const auth = await verifyAccess(req, body, env);
-  if (!auth.ok && !auth.needsServerConfig) {
-    return respond(401, { ok: false, unauthorized: true, error: 'Passcode or invite link required.' });
-  }
-
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
   const rawUrl = String(body.url || '').trim();
   if (!/^https?:\/\//i.test(rawUrl)) return respond(400, { ok: false, error: 'Please provide a valid http(s) product URL.' });
 
-  let hostname = '';
-  try { hostname = new URL(rawUrl).hostname.replace(/^www\./, ''); } catch {}
+  let hostname = ''; try { hostname = new URL(rawUrl).hostname.replace(/^www\./, ''); } catch {}
   const fallbackTitle = slugTitleFromUrl(rawUrl);
 
   try {
     const res = await fetch(rawUrl, {
       redirect: 'follow',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'text/html,*/*;q=0.8'
       }
     });
     if (!res.ok) {
       return respond(200, {
         ok: true, blocked: true, status: res.status, url: rawUrl, retailer: hostname,
         title: fallbackTitle, description: '', image: '', dimensions: extractDimensionsInches(fallbackTitle),
-        note: `${hostname || 'This retailer'} blocked automated scraping (HTTP ${res.status}). Keywords were inferred from the URL — drop a screenshot for exact visual matching!`
+        note: `${hostname || 'Retailer'} blocked automated scraping (HTTP ${res.status}). Drop a screenshot for exact visual matching!`
       });
     }
     const html = (await res.text()).slice(0, 350000);
     const lower = html.toLowerCase();
     const looksBlocked = lower.includes('captcha') || lower.includes('perimeterx') || lower.includes('access denied') || lower.includes('robot check') || lower.includes('verify you are human');
-
     const ogTitle = getMeta(html, 'og:title') || getMeta(html, 'twitter:title');
     const titleTag = (html.match(/<title[^>]*>([^<]+)<\/title>/i) || [])[1] || '';
     const title = (ogTitle || titleTag || fallbackTitle).replace(/\s*[|\-–]\s*(Wayfair|Amazon|IKEA|Target|Pottery Barn).*$/i, '').trim() || fallbackTitle;
     const description = getMeta(html, 'og:description') || getMeta(html, 'description') || '';
     const image = getMeta(html, 'og:image') || getMeta(html, 'twitter:image') || '';
     const dimensions = extractDimensionsInches(title + ' ' + description + ' ' + html.slice(0, 60000));
-
     return respond(200, {
       ok: true, blocked: looksBlocked && !ogTitle, url: rawUrl, retailer: hostname,
       title, description: description.slice(0, 500), image, dimensions,
-      note: looksBlocked && !ogTitle ? `${hostname || 'Retailer'} showed an anti-bot page. Inferred "${title}" from URL — drop a screenshot for best accuracy.` : ''
+      note: looksBlocked && !ogTitle ? `Anti-bot page detected; inferred "${title}" from URL.` : ''
     });
   } catch (err) {
     return respond(200, {
@@ -723,19 +1263,21 @@ export default {
     const url = new URL(request.url);
     const p = url.pathname;
 
-    // API routes (support both /api/* and legacy /.netlify/functions/* seamlessly!)
-    if (p === '/api/projects' || p === '/.netlify/functions/projects') {
-      return handleProjects(request, env);
-    }
-    if (p === '/api/ai-studio' || p === '/.netlify/functions/ai-studio') {
-      return handleAIStudio(request, env);
-    }
-    if (p === '/api/electrical-ai' || p === '/.netlify/functions/electrical-ai') {
-      return handleElectricalAI(request, env);
-    }
-    if (p === '/api/fetch-product' || p === '/.netlify/functions/fetch-product') {
-      return handleFetchProduct(request, env);
-    }
+    // Auth endpoints
+    if (p === '/api/auth/me') return handleAuthMe(request, env);
+    if (p === '/api/auth/login') return handleAuthLogin(request, env);
+    if (p === '/api/auth/signup') return handleAuthSignup(request, env);
+    if (p === '/api/auth/logout') return handleAuthLogout(request);
+    if (p === '/api/auth/claim-setup') return handleAuthClaimSetup(request, env);
+    if (p === '/api/auth/bootstrap-admin') return handleBootstrapAdmin(request, env);
+    if (p === '/api/auth/change-password') return handleChangePassword(request, env);
+    if (p === '/api/admin/users') return handleAdminUsers(request, env);
+
+    // App data & AI endpoints (session-cookie protected)
+    if (p === '/api/projects' || p === '/.netlify/functions/projects') return handleProjects(request, env);
+    if (p === '/api/ai-studio' || p === '/.netlify/functions/ai-studio') return handleAIStudio(request, env);
+    if (p === '/api/electrical-ai' || p === '/.netlify/functions/electrical-ai') return handleElectricalAI(request, env);
+    if (p === '/api/fetch-product' || p === '/.netlify/functions/fetch-product') return handleFetchProduct(request, env);
 
     // Static assets (index.html, JS modules, icons, manifest, sw.js)
     const assetRes = await env.ASSETS.fetch(request);

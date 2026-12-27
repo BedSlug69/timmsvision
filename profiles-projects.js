@@ -12,23 +12,7 @@
 
   var PROFILE_COLORS = ['#38bdf8', '#f472b6', '#34d399', '#f59e0b', '#a78bfa', '#fb7185'];
 
-  // Capture reusable ?join=<token> link on page load, persist across any SW update reload, and strip cleanly from URL bar
-  var PENDING_JOIN_KEY = 'timms_vision_pending_join_v1';
-  var pendingJoinToken = '';
-  try {
-    var jp = new URLSearchParams(window.location.search);
-    var jt = jp.get('join');
-    if (jt && jt.trim()) {
-      pendingJoinToken = jt.trim();
-      sessionStorage.setItem(PENDING_JOIN_KEY, pendingJoinToken);
-      jp.delete('join');
-      var jqs = jp.toString();
-      var jClean = window.location.pathname + (jqs ? '?' + jqs : '') + (window.location.hash || '');
-      window.history.replaceState({}, document.title, jClean);
-    } else {
-      pendingJoinToken = sessionStorage.getItem(PENDING_JOIN_KEY) || '';
-    }
-  } catch (e) {}
+  // Auth & ?setup= / ?join= / ?code= handling is now owned by auth-ui.js (HttpOnly session cookies)
 
   // Unauthenticated / offline fallback starts with a single private local space (never exposes other people's names)
   var profileIndex = [
@@ -138,19 +122,13 @@
     try { localStorage.setItem(ACTIVE_PROFILE_KEY, activeProfile.id); } catch (e) {}
   }
 
-  // ---- Cloud Sync (Netlify Blobs Function with strict Admin/Member RBAC) ----
+  // ---- Cloud Sync (Cloudflare KV via HttpOnly Session Cookie) ----
   function callCloud(payload) {
-    var auth = getSavedAuth();
-    var headers = { 'Content-Type': 'application/json' };
-    if (auth.passcode) headers['x-app-passcode'] = auth.passcode;
-    if (auth.inviteToken) headers['x-invite-token'] = auth.inviteToken;
     return fetch('/api/projects', {
       method: 'POST',
-      headers: headers,
-      body: JSON.stringify(Object.assign({}, payload, {
-        passcode: auth.passcode,
-        inviteToken: auth.inviteToken
-      }))
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
     }).then(function(r) {
       return r.json().catch(function() { return null; }).then(function(data) {
         return { status: r.status, ok: r.ok, data: data };
@@ -963,7 +941,12 @@
 
   // ---- Wire Events & Boot ----
   var pillBtn = document.getElementById('profile-pill-btn');
-  if (pillBtn) pillBtn.addEventListener('click', openProfileModal);
+  if (pillBtn) {
+    pillBtn.addEventListener('click', function() {
+      if (TV.Auth && TV.Auth.openAccountModal) TV.Auth.openAccountModal();
+      else openProfileModal();
+    });
+  }
 
   var profModal = document.getElementById('profile-modal');
   if (profModal) {
@@ -976,7 +959,7 @@
     Planner.onChange(scheduleAutoSave);
   }
 
-  // Boot: load local profile first, then hydrate from Netlify Blobs respecting Admin vs Member role
+  // Boot: load safe local space first, then hydrate strictly from HttpOnly session auth (auth-ui.js)
   var initStore = loadLocalStore();
   profileIndex = initStore.index;
   var savedPid = '';
@@ -987,40 +970,30 @@
   var initialProf = initStore.profiles[savedPid] || makeInitialProfile(profileIndex[0]);
   activateProfileObject(initialProf, true);
 
-  // Determine requested cloud profileId: members leave blank (server forces their own profile); admin defaults to montgomery or savedPid
-  var bootAuth = getSavedAuth();
-  if (pendingJoinToken) {
-    // User clicked the shareable signup link — prompt them to create their own private profile
-    setTimeout(function() { openJoinWelcomeModal(pendingJoinToken); }, 180);
-  }
-  var bootTargetId = bootAuth.inviteToken ? '' : (savedPid === 'my-space' ? 'montgomery' : savedPid);
-  callCloud({ action: 'get_profile', profileId: bootTargetId }).then(function(res) {
-    if (res.ok && res.data && res.data.ok && res.data.profile) {
-      cloudMode = 'cloud';
-      userRole = res.data.role || 'member';
-      memberProfileId = res.data.memberProfileId || null;
-      if (Array.isArray(res.data.profiles)) profileIndex = res.data.profiles;
-      // Always switch immediately if switching from unauthenticated local fallback or member locked profile
-      var sameId = activeProfile && activeProfile.id === res.data.profile.id;
-      var cloudTime = Date.parse(res.data.profile.updatedAt || 0) || 0;
-      var localTime = Date.parse(activeProfile.updatedAt || 0) || 0;
-      var localEmpty = activeProfile.projects.length === 1 && (!activeProfile.projects[0].items || activeProfile.projects[0].items.length === 0);
-      if (!sameId || cloudTime > localTime || localEmpty) {
-        activateProfileObject(res.data.profile, true);
-      } else {
-        updateProfilePill();
+  if (TV.Auth && TV.Auth.onAuthChange) {
+    TV.Auth.onAuthChange(function(ev) {
+      if (ev && ev.authenticated && ev.data && ev.data.profile) {
+        cloudMode = 'cloud';
+        userRole = ev.data.role || (ev.user && ev.user.role) || 'member';
+        memberProfileId = ev.user ? ev.user.id : ev.data.profile.id;
+        if (Array.isArray(ev.data.profiles)) profileIndex = ev.data.profiles;
+        activateProfileObject(ev.data.profile, true);
+        if (TV.AIStudio && TV.AIStudio.refreshAuth) TV.AIStudio.refreshAuth();
+      } else if (ev && ev.localStatic) {
+        cloudMode = 'local';
+        userRole = 'local';
         renderProjectsTab();
+      } else {
+        // Signed out: reset to neutral empty space so previous user's projects aren't left on screen
+        cloudMode = 'locked';
+        userRole = 'local';
+        memberProfileId = null;
+        profileIndex = [{ id: 'my-space', name: 'Sign In', color: '#64748b' }];
+        activateProfileObject(makeInitialProfile(profileIndex[0]), true);
       }
-    } else if (res.status === 401 || (res.data && res.data.unauthorized)) {
-      cloudMode = 'locked';
-      userRole = 'local';
-      renderProjectsTab();
-    }
-  }).catch(function() {
-    cloudMode = 'local';
-    userRole = 'local';
-    renderProjectsTab();
-  });
+    });
+    TV.Auth.boot();
+  }
 
   TV.Projects = {
     openProfileModal: openProfileModal,

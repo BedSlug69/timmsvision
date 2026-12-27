@@ -1214,6 +1214,7 @@
 
     fetch('/api/electrical-ai', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: headers,
       body: JSON.stringify(payload)
     }).then(function(r) {

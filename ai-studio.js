@@ -31,38 +31,7 @@
     }
   } catch (e) {}
 
-  // Capture admin (?code=...) or private member (?invite=...) URL parameter once, save, and strip from URL
-  try {
-    var params = new URLSearchParams(window.location.search);
-    var inviteTok = params.get('invite');
-    var adminCode = params.get('code');
-    var changedUrl = false;
-    if (inviteTok && inviteTok.trim()) {
-      settings.inviteToken = inviteTok.trim();
-      settings.passcode = '';
-      localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
-      params.delete('invite');
-      params.delete('code');
-      changedUrl = true;
-      setTimeout(function() {
-        if (TV.showToast) TV.showToast('Personal invite unlocked!');
-      }, 250);
-    } else if (adminCode && adminCode.trim()) {
-      settings.passcode = adminCode.trim();
-      settings.inviteToken = '';
-      localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
-      params.delete('code');
-      changedUrl = true;
-      setTimeout(function() {
-        if (TV.showToast) TV.showToast('Admin access saved!');
-      }, 250);
-    }
-    if (changedUrl) {
-      var qs = params.toString();
-      var cleanUrl = window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || '');
-      window.history.replaceState({}, document.title, cleanUrl);
-    }
-  } catch (e) {}
+  // Auth is now managed via HttpOnly session cookies in auth-ui.js (keep personal API key override in localStorage)
 
   var serverUnlocked = false;
   var serverNeedsPasscode = false;
@@ -99,8 +68,9 @@
     }
     return fetch('/api/ai-studio', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: functionHeaders(),
-      body: JSON.stringify({ mode: 'verify', passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' })
+      body: JSON.stringify({ mode: 'verify' })
     }).then(function(r) {
       return r.json().catch(function() { return null; }).then(function(data) {
         return { status: r.status, data: data };
@@ -706,8 +676,9 @@
   function fetchProductInfo(url) {
     return fetch('/api/fetch-product', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: functionHeaders(),
-      body: JSON.stringify({ url: url, passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' })
+      body: JSON.stringify({ url: url })
     }).then(function(r) {
       if (r.status === 401) {
         return r.json().catch(function() { return null; }).then(function(d) {
@@ -918,8 +889,9 @@
       // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured & passcode/invite valid)
       return fetch('/api/ai-studio', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: functionHeaders(),
-        body: JSON.stringify(Object.assign({}, payload, { passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' }))
+        body: JSON.stringify(payload)
       }).then(function(r) {
         if (r.status === 401) {
           return r.json().catch(function() { return {}; }).then(function(d) {
@@ -930,12 +902,13 @@
         return r.json().then(function(d) { return { _status: r.status, data: d }; });
       }).then(function(res) {
         var data = res.data;
-        if (data && data.ok && data.result) {
+        var outObj = (data && data.result) ? data.result : data;
+        if (data && data.ok && outObj && Array.isArray(outObj.actions)) {
           serverUnlocked = true;
           serverNeedsPasscode = false;
           setUnlockBoxVisible(false);
           updateStatusBadge();
-          applyActions(data.result.actions, data.result.summary);
+          applyActions(outObj.actions, outObj.summary);
         } else if (res._status === 401 || (data && data.unauthorized)) {
           serverUnlocked = false;
           serverNeedsPasscode = true;
@@ -1007,15 +980,15 @@
     setBusy(true, 'Checking AI...');
     fetch('/api/ai-studio', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: functionHeaders(),
       body: JSON.stringify({
         mode: 'render',
         prompt: stylePrompt,
-        images: imgs,
+        viewportImage: snapshot,
+        images: attachments.map(function(a) { return a.dataUrl; }),
         apiKey: settings.apiKey || '',
-        renderModel: settings.renderModel,
-        passcode: settings.passcode || '',
-        inviteToken: settings.inviteToken || ''
+        renderModel: settings.renderModel
       })
     }).then(function(r) {
       if (r.status === 401) {
@@ -1027,12 +1000,13 @@
       return r.json().then(function(d) { return { _status: r.status, data: d }; });
     }).then(function(res) {
       var data = res.data;
-      if (data && data.ok && data.imageDataUrl) {
+      var renderImg = data && (data.imageDataUrl || data.image);
+      if (data && data.ok && renderImg) {
         serverUnlocked = true;
         serverNeedsPasscode = false;
         setUnlockBoxVisible(false);
         updateStatusBadge();
-        showRenderModal(snapshot, data.imageDataUrl, '');
+        showRenderModal(snapshot, renderImg, '');
       } else if (res._status === 401 || (data && data.unauthorized)) {
         serverUnlocked = false;
         serverNeedsPasscode = true;
@@ -1149,11 +1123,10 @@
       '</div>' +
 
       '<div id="ai-unlock-box" class="ai-card" style="display:none;margin-top:0;margin-bottom:8px;border-color:#f59e0b;">' +
-        '<h4 style="color:#fde68a;">Unlock Shared Gemini AI</h4>' +
-        '<div id="ai-unlock-note" style="font-size:10px;color:var(--muted);margin-bottom:6px;">Enter the access passcode to unlock shared Gemini AI &amp; live product link fetch.</div>' +
+        '<h4 style="color:#fde68a;">Sign In for Cloud Gemini AI</h4>' +
+        '<div id="ai-unlock-note" style="font-size:10px;color:var(--muted);margin-bottom:6px;">Sign in to your Timms Vision account to unlock cloud Gemini AI &amp; photorealistic Concept Renders.</div>' +
         '<div class="mini-row">' +
-          '<input type="password" class="text-input" id="ai-passcode-inp" placeholder="Access passcode..." value="' + escHtml(settings.passcode) + '" />' +
-          '<button class="mini-btn primary" id="ai-unlock-btn" style="flex:0 0 auto;">Unlock</button>' +
+          '<button class="mini-btn primary" id="ai-unlock-btn">Sign In / Create Account</button>' +
         '</div>' +
       '</div>' +
 
@@ -1192,16 +1165,8 @@
 
     document.getElementById('ai-settings-btn').addEventListener('click', openSettingsModal);
     document.getElementById('ai-unlock-btn').addEventListener('click', function() {
-      var inp = document.getElementById('ai-passcode-inp');
-      settings.passcode = inp ? inp.value.trim() : '';
-      saveSettings();
-      verifyServerPasscode(true);
-    });
-    document.getElementById('ai-passcode-inp').addEventListener('keydown', function(e) {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        document.getElementById('ai-unlock-btn').click();
-      }
+      if (TV.Auth && TV.Auth.showAuthScreen) TV.Auth.showAuthScreen({ mode: 'login' });
+      else verifyServerPasscode(true);
     });
     if (!settings.apiKey) {
       verifyServerPasscode(false);
@@ -1252,8 +1217,13 @@
 
   mountAITab();
 
+  if (TV.Auth && TV.Auth.onAuthChange) {
+    TV.Auth.onAuthChange(function() { verifyServerPasscode(false); });
+  }
+
   TV.AIStudio = {
     openSettings: openSettingsModal,
+    refreshAuth: function() { return verifyServerPasscode(false); },
     applyPrompt: function(txt) {
       var el = document.getElementById('ai-prompt');
       if (el) el.value = txt;
