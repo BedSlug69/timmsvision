@@ -13,6 +13,7 @@
 
   var settings = {
     apiKey: '',
+    passcode: '',
     model: DEFAULT_MODEL,
     renderModel: DEFAULT_RENDER_MODEL
   };
@@ -21,14 +22,111 @@
     var saved = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || 'null');
     if (saved && typeof saved === 'object') {
       settings.apiKey = String(saved.apiKey || '').trim();
+      settings.passcode = String(saved.passcode || '').trim();
       settings.model = String(saved.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
       settings.renderModel = String(saved.renderModel || DEFAULT_RENDER_MODEL).trim() || DEFAULT_RENDER_MODEL;
     }
   } catch (e) {}
 
+  // Capture shareable invite link parameter (?code=...) once, save to localStorage, strip from URL
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var inviteCode = params.get('code');
+    if (inviteCode && inviteCode.trim()) {
+      settings.passcode = inviteCode.trim();
+      localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+      params.delete('code');
+      var qs = params.toString();
+      var cleanUrl = window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || '');
+      window.history.replaceState({}, document.title, cleanUrl);
+      setTimeout(function() {
+        if (TV.showToast) TV.showToast('Invite code saved for AI Studio');
+      }, 250);
+    }
+  } catch (e) {}
+
+  var serverUnlocked = false;
+  var serverNeedsPasscode = false;
+
   function saveSettings() {
     try { localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
     updateStatusBadge();
+  }
+
+  function functionHeaders() {
+    var h = { 'Content-Type': 'application/json' };
+    if (settings.passcode) h['x-app-passcode'] = settings.passcode;
+    return h;
+  }
+
+  function setUnlockBoxVisible(show, noteText) {
+    var box = document.getElementById('ai-unlock-box');
+    if (!box) return;
+    box.style.display = show ? 'block' : 'none';
+    if (noteText) {
+      var nt = document.getElementById('ai-unlock-note');
+      if (nt) nt.textContent = noteText;
+    }
+  }
+
+  function verifyServerPasscode(isUserAction) {
+    if (settings.apiKey) {
+      serverUnlocked = true;
+      serverNeedsPasscode = false;
+      setUnlockBoxVisible(false);
+      updateStatusBadge();
+      return Promise.resolve({ unlocked: true });
+    }
+    return fetch('/.netlify/functions/ai-studio', {
+      method: 'POST',
+      headers: functionHeaders(),
+      body: JSON.stringify({ mode: 'verify', passcode: settings.passcode || '' })
+    }).then(function(r) {
+      return r.json().catch(function() { return null; }).then(function(data) {
+        return { status: r.status, data: data };
+      });
+    }).then(function(res) {
+      var d = res.data;
+      if (!d) {
+        serverUnlocked = false;
+        serverNeedsPasscode = false;
+        updateStatusBadge();
+        return { unlocked: false };
+      }
+      if (d.unlocked) {
+        serverUnlocked = true;
+        serverNeedsPasscode = false;
+        setUnlockBoxVisible(false);
+        updateStatusBadge();
+        if (isUserAction) {
+          addLog('Unlocked shared Gemini AI.');
+          if (TV.showToast) TV.showToast('Shared Gemini AI unlocked!');
+        }
+        return { unlocked: true };
+      }
+      if (d.unauthorized || res.status === 401) {
+        serverUnlocked = false;
+        serverNeedsPasscode = true;
+        setUnlockBoxVisible(true, d.message || 'Enter the Timms Vision access passcode to unlock shared Gemini AI.');
+        updateStatusBadge();
+        if (isUserAction) {
+          addLog(d.message || 'Invalid access passcode.', true);
+          if (TV.showToast) TV.showToast(d.needsServerConfig ? 'Server passcode not set yet' : 'Invalid access passcode');
+        }
+        return { unlocked: false, unauthorized: true };
+      }
+      serverUnlocked = false;
+      serverNeedsPasscode = false;
+      setUnlockBoxVisible(false);
+      updateStatusBadge();
+      return { unlocked: false };
+    }).catch(function() {
+      // Static localhost without Netlify Functions — keep Local Smart Mode quietly
+      serverUnlocked = false;
+      serverNeedsPasscode = false;
+      updateStatusBadge();
+      return { unlocked: false };
+    });
   }
 
   var attachments = [];    // [{ id, name, dataUrl, w, h }]
@@ -264,6 +362,10 @@
     if (!el) return;
     if (settings.apiKey) {
       el.innerHTML = '<span class="ai-dot"></span>Gemini AI (Personal Key)';
+    } else if (serverUnlocked) {
+      el.innerHTML = '<span class="ai-dot"></span>Gemini AI (Unlocked)';
+    } else if (serverNeedsPasscode) {
+      el.innerHTML = '<span class="ai-dot local" style="background:#f59e0b;"></span>Shared AI (Passcode Locked)';
     } else {
       el.innerHTML = '<span class="ai-dot local"></span>Local Smart Mode (Ready)';
     }
@@ -584,13 +686,22 @@
   function fetchProductInfo(url) {
     return fetch('/.netlify/functions/fetch-product', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: url })
+      headers: functionHeaders(),
+      body: JSON.stringify({ url: url, passcode: settings.passcode || '' })
     }).then(function(r) {
+      if (r.status === 401) {
+        return r.json().catch(function() { return null; }).then(function(d) {
+          serverNeedsPasscode = true;
+          serverUnlocked = false;
+          setUnlockBoxVisible(true, (d && d.message) || 'Enter the access passcode to enable live product link fetching.');
+          updateStatusBadge();
+          return (d && d.title) ? d : clientSlugParse(url);
+        });
+      }
       if (!r.ok) throw new Error('status ' + r.status);
       return r.json();
     }).then(function(data) {
-      if (data && data.ok) return data;
+      if (data && (data.ok || data.title)) return data;
       return clientSlugParse(url);
     }).catch(function() {
       return clientSlugParse(url);
@@ -784,17 +895,34 @@
           });
       }
 
-      // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured)
+      // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured & passcode valid)
       return fetch('/.netlify/functions/ai-studio', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        headers: functionHeaders(),
+        body: JSON.stringify(Object.assign({}, payload, { passcode: settings.passcode || '' }))
       }).then(function(r) {
+        if (r.status === 401) {
+          return r.json().catch(function() { return {}; }).then(function(d) {
+            return { _status: 401, data: d };
+          });
+        }
         if (!r.ok) throw new Error('no-fn');
-        return r.json();
-      }).then(function(data) {
+        return r.json().then(function(d) { return { _status: r.status, data: d }; });
+      }).then(function(res) {
+        var data = res.data;
         if (data && data.ok && data.result) {
+          serverUnlocked = true;
+          serverNeedsPasscode = false;
+          setUnlockBoxVisible(false);
+          updateStatusBadge();
           applyActions(data.result.actions, data.result.summary);
+        } else if (res._status === 401 || (data && data.unauthorized)) {
+          serverUnlocked = false;
+          serverNeedsPasscode = true;
+          setUnlockBoxVisible(true, (data && data.message) || 'Enter the Timms Vision access passcode to unlock shared Gemini AI.');
+          updateStatusBadge();
+          addLog((data && data.message) || 'Passcode required for shared Gemini AI — using Local Smart Mode.', true);
+          runLocalSmartParser(promptText, productInfo);
         } else {
           // Path 3: Graceful Local Smart Mode fallback
           runLocalSmartParser(promptText, productInfo);
@@ -859,19 +987,36 @@
     setBusy(true, 'Checking AI...');
     fetch('/.netlify/functions/ai-studio', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: functionHeaders(),
       body: JSON.stringify({
         mode: 'render',
         prompt: stylePrompt,
         images: imgs,
-        renderModel: settings.renderModel
+        renderModel: settings.renderModel,
+        passcode: settings.passcode || ''
       })
     }).then(function(r) {
+      if (r.status === 401) {
+        return r.json().catch(function() { return {}; }).then(function(d) {
+          return { _status: 401, data: d };
+        });
+      }
       if (!r.ok) throw new Error('local');
-      return r.json();
-    }).then(function(data) {
+      return r.json().then(function(d) { return { _status: r.status, data: d }; });
+    }).then(function(res) {
+      var data = res.data;
       if (data && data.ok && data.imageDataUrl) {
+        serverUnlocked = true;
+        serverNeedsPasscode = false;
+        setUnlockBoxVisible(false);
+        updateStatusBadge();
         showRenderModal(snapshot, data.imageDataUrl, '');
+      } else if (res._status === 401 || (data && data.unauthorized)) {
+        serverUnlocked = false;
+        serverNeedsPasscode = true;
+        setUnlockBoxVisible(true, (data && data.message) || 'Enter the Timms Vision access passcode to unlock shared Gemini AI.');
+        updateStatusBadge();
+        showRenderModal(snapshot, '', (data && data.message) || 'Enter the access passcode in AI Studio or Settings to unlock shared Gemini Concept Renders.');
       } else if (data && data.noKey) {
         showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or set GEMINI_API_KEY in Netlify.');
       } else {
@@ -895,9 +1040,15 @@
           '<button class="icon-btn" id="set-close">✕</button>' +
         '</div>' +
         '<div style="font-size:11.5px;color:var(--muted);line-height:1.4;margin-bottom:10px;">' +
-          'Timms Vision works out of the box in <strong>Local Smart Mode</strong>. Add a personal Gemini API key to unlock AI-designed custom 3D furniture blueprints, full photo understanding, and Photorealistic Concept Renders. Stored only in your browser\'s localStorage.' +
+          'Timms Vision works out of the box in <strong>Local Smart Mode</strong>. Enter the shared <strong>Access Passcode</strong> (or use an invite link) to unlock Netlify\'s shared Gemini AI, or enter your own personal Gemini API key below. Stored only in your browser\'s localStorage.' +
         '</div>' +
-        '<div class="door-cfg-row"><label>Gemini API Key (Optional)</label>' +
+        '<div class="door-cfg-row"><label>Access Passcode (Shared AI)</label>' +
+          '<input type="password" class="text-input" id="set-passcode" value="' + escHtml(settings.passcode) + '" placeholder="Enter access passcode..." />' +
+        '</div>' +
+        '<div id="set-invite-wrap" style="margin:6px 0 8px;display:' + (settings.passcode ? 'block' : 'none') + ';">' +
+          '<button class="mini-btn" id="set-copy-invite" style="width:100%;">🔗 Copy Invite Link (?code=...)</button>' +
+        '</div>' +
+        '<div class="door-cfg-row"><label>Personal Gemini API Key (Optional Override)</label>' +
           '<input type="password" class="text-input" id="set-key" value="' + escHtml(settings.apiKey) + '" placeholder="AIza..." />' +
         '</div>' +
         '<div class="door-cfg-row"><label>Design / Layout Model</label>' +
@@ -908,24 +1059,58 @@
         '</div>' +
         '<div class="mini-row" style="margin-top:12px;">' +
           '<button class="mini-btn primary" id="set-save">Save Settings</button>' +
-          '<button class="mini-btn danger" id="set-clear">Clear Key</button>' +
+          '<button class="mini-btn danger" id="set-clear">Clear Key &amp; Code</button>' +
         '</div>' +
       '</div>';
     modal.classList.add('show');
     document.getElementById('set-close').onclick = function() { modal.classList.remove('show'); };
+    var pcInp = document.getElementById('set-passcode');
+    var invWrap = document.getElementById('set-invite-wrap');
+    pcInp.oninput = function() {
+      invWrap.style.display = this.value.trim() ? 'block' : 'none';
+    };
+    document.getElementById('set-copy-invite').onclick = function() {
+      var code = pcInp.value.trim();
+      if (!code) return;
+      var inviteUrl = window.location.origin + window.location.pathname + '?code=' + encodeURIComponent(code);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(inviteUrl).then(function() {
+          if (TV.showToast) TV.showToast('Invite link copied!');
+        }).catch(function() {
+          window.prompt('Copy invite link:', inviteUrl);
+        });
+      } else {
+        window.prompt('Copy invite link:', inviteUrl);
+      }
+    };
     document.getElementById('set-save').onclick = function() {
+      settings.passcode = pcInp.value.trim();
       settings.apiKey = document.getElementById('set-key').value.trim();
       settings.model = document.getElementById('set-model').value.trim() || DEFAULT_MODEL;
       settings.renderModel = document.getElementById('set-render-model').value.trim() || DEFAULT_RENDER_MODEL;
       saveSettings();
       modal.classList.remove('show');
-      if (TV.showToast) TV.showToast(settings.apiKey ? 'Gemini API key saved locally' : 'Using Local Smart Mode');
+      if (settings.apiKey) {
+        serverUnlocked = true;
+        serverNeedsPasscode = false;
+        setUnlockBoxVisible(false);
+        updateStatusBadge();
+        if (TV.showToast) TV.showToast('Gemini API key saved locally');
+      } else {
+        verifyServerPasscode(!!settings.passcode);
+        if (!settings.passcode && TV.showToast) TV.showToast('Using Local Smart Mode');
+      }
     };
     document.getElementById('set-clear').onclick = function() {
       settings.apiKey = '';
+      settings.passcode = '';
+      serverUnlocked = false;
       saveSettings();
       document.getElementById('set-key').value = '';
-      if (TV.showToast) TV.showToast('Cleared personal Gemini key');
+      pcInp.value = '';
+      invWrap.style.display = 'none';
+      verifyServerPasscode(false);
+      if (TV.showToast) TV.showToast('Cleared personal key & passcode');
     };
   }
 
@@ -938,6 +1123,15 @@
       '<div class="ai-status">' +
         '<span class="ai-badge" id="ai-status-badge"></span>' +
         '<button class="mini-btn" id="ai-settings-btn" style="flex:0 0 auto;padding:3px 8px;">⚙ Settings</button>' +
+      '</div>' +
+
+      '<div id="ai-unlock-box" class="ai-card" style="display:none;margin-top:0;margin-bottom:8px;border-color:#f59e0b;">' +
+        '<h4 style="color:#fde68a;">Unlock Shared Gemini AI</h4>' +
+        '<div id="ai-unlock-note" style="font-size:10px;color:var(--muted);margin-bottom:6px;">Enter the access passcode to unlock shared Gemini AI &amp; live product link fetch.</div>' +
+        '<div class="mini-row">' +
+          '<input type="password" class="text-input" id="ai-passcode-inp" placeholder="Access passcode..." value="' + escHtml(settings.passcode) + '" />' +
+          '<button class="mini-btn primary" id="ai-unlock-btn" style="flex:0 0 auto;">Unlock</button>' +
+        '</div>' +
       '</div>' +
 
       '<div class="section">' +
@@ -974,6 +1168,21 @@
     updateStatusBadge();
 
     document.getElementById('ai-settings-btn').addEventListener('click', openSettingsModal);
+    document.getElementById('ai-unlock-btn').addEventListener('click', function() {
+      var inp = document.getElementById('ai-passcode-inp');
+      settings.passcode = inp ? inp.value.trim() : '';
+      saveSettings();
+      verifyServerPasscode(true);
+    });
+    document.getElementById('ai-passcode-inp').addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('ai-unlock-btn').click();
+      }
+    });
+    if (!settings.apiKey) {
+      verifyServerPasscode(false);
+    }
     document.getElementById('ai-apply-btn').addEventListener('click', handleApply);
     document.getElementById('ai-render-btn').addEventListener('click', handleConceptRender);
 

@@ -1,12 +1,21 @@
 'use strict';
 
+const crypto = require('crypto');
+
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store'
 };
+
+function passcodeMatches(expected, provided) {
+  if (!expected || !provided) return false;
+  const a = crypto.createHash('sha256').update(String(expected)).digest();
+  const b = crypto.createHash('sha256').update(String(provided)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 function respond(statusCode, body) {
   return {
@@ -181,6 +190,24 @@ exports.handler = async function(event) {
   const slugTitle = titleFromSlug(parsed);
   const keywords = extractKeywords(slugTitle);
   const fallbackDims = parseDimsFromText(slugTitle);
+
+  const serverPasscode = (process.env.APP_PASSCODE || '').trim();
+  const hdrs = event.headers || {};
+  const providedPasscode = String(hdrs['x-app-passcode'] || hdrs['X-App-Passcode'] || body.passcode || '').trim();
+  if (serverPasscode && !passcodeMatches(serverPasscode, providedPasscode)) {
+    return respond(401, {
+      ok: false,
+      unauthorized: true,
+      blocked: true,
+      url: rawUrl,
+      title: slugTitle,
+      keywords: keywords,
+      dimensions: fallbackDims,
+      image: '',
+      description: '',
+      message: 'Access passcode required for live link fetch — parsed details from link slug instead.'
+    });
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(function() { controller.abort(); }, 6000);

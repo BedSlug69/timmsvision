@@ -1,12 +1,21 @@
 'use strict';
 
+const crypto = require('crypto');
+
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store'
 };
+
+function passcodeMatches(expected, provided) {
+  if (!expected || !provided) return false;
+  const a = crypto.createHash('sha256').update(String(expected)).digest();
+  const b = crypto.createHash('sha256').update(String(provided)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 function respond(statusCode, body) {
   return {
@@ -78,7 +87,57 @@ exports.handler = async function(event) {
 
   const envKey = (process.env.GEMINI_API_KEY || '').trim();
   const userKey = (typeof body.apiKey === 'string' ? body.apiKey.trim() : '');
-  const apiKey = envKey || userKey;
+  const serverPasscode = (process.env.APP_PASSCODE || '').trim();
+  const hdrs = event.headers || {};
+  const providedPasscode = String(hdrs['x-app-passcode'] || hdrs['X-App-Passcode'] || body.passcode || '').trim();
+
+  // Lightweight unlock check for the UI
+  if (body.mode === 'verify') {
+    if (!envKey) {
+      return respond(200, { ok: true, serverConfigured: false, unlocked: false });
+    }
+    if (!serverPasscode) {
+      return respond(200, {
+        ok: false,
+        serverConfigured: true,
+        unlocked: false,
+        unauthorized: true,
+        needsServerConfig: true,
+        message: 'Server APP_PASSCODE is not set in Netlify environment variables yet.'
+      });
+    }
+    if (passcodeMatches(serverPasscode, providedPasscode)) {
+      return respond(200, { ok: true, serverConfigured: true, unlocked: true });
+    }
+    return respond(401, {
+      ok: false,
+      serverConfigured: true,
+      unlocked: false,
+      unauthorized: true,
+      message: 'Invalid or missing access passcode.'
+    });
+  }
+
+  // Fail-closed passcode gate whenever using the server-side GEMINI_API_KEY
+  if (envKey && !userKey) {
+    if (!serverPasscode) {
+      return respond(200, {
+        ok: false,
+        unauthorized: true,
+        needsServerConfig: true,
+        message: 'Server APP_PASSCODE is not set in Netlify environment variables yet.'
+      });
+    }
+    if (!providedPasscode || !passcodeMatches(serverPasscode, providedPasscode)) {
+      return respond(401, {
+        ok: false,
+        unauthorized: true,
+        message: 'Enter the Timms Vision access passcode to unlock shared Gemini AI.'
+      });
+    }
+  }
+
+  const apiKey = userKey || envKey;
   if (!apiKey) {
     return respond(200, { ok: false, noKey: true, message: 'No Gemini API key configured on server.' });
   }
