@@ -14,6 +14,7 @@
   var settings = {
     apiKey: '',
     passcode: '',
+    inviteToken: '',
     model: DEFAULT_MODEL,
     renderModel: DEFAULT_RENDER_MODEL
   };
@@ -23,26 +24,43 @@
     if (saved && typeof saved === 'object') {
       settings.apiKey = String(saved.apiKey || '').trim();
       settings.passcode = String(saved.passcode || '').trim();
+      settings.inviteToken = String(saved.inviteToken || '').trim();
       var savedModel = String(saved.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
       settings.model = (savedModel === 'gemini-3.8-flash' || savedModel === 'gemini-2.5-flash') ? DEFAULT_MODEL : savedModel;
       settings.renderModel = String(saved.renderModel || DEFAULT_RENDER_MODEL).trim() || DEFAULT_RENDER_MODEL;
     }
   } catch (e) {}
 
-  // Capture shareable invite link parameter (?code=...) once, save to localStorage, strip from URL
+  // Capture admin (?code=...) or private member (?invite=...) URL parameter once, save, and strip from URL
   try {
     var params = new URLSearchParams(window.location.search);
-    var inviteCode = params.get('code');
-    if (inviteCode && inviteCode.trim()) {
-      settings.passcode = inviteCode.trim();
+    var inviteTok = params.get('invite');
+    var adminCode = params.get('code');
+    var changedUrl = false;
+    if (inviteTok && inviteTok.trim()) {
+      settings.inviteToken = inviteTok.trim();
+      settings.passcode = '';
+      localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+      params.delete('invite');
+      params.delete('code');
+      changedUrl = true;
+      setTimeout(function() {
+        if (TV.showToast) TV.showToast('Personal invite unlocked!');
+      }, 250);
+    } else if (adminCode && adminCode.trim()) {
+      settings.passcode = adminCode.trim();
+      settings.inviteToken = '';
       localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
       params.delete('code');
+      changedUrl = true;
+      setTimeout(function() {
+        if (TV.showToast) TV.showToast('Admin access saved!');
+      }, 250);
+    }
+    if (changedUrl) {
       var qs = params.toString();
       var cleanUrl = window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || '');
       window.history.replaceState({}, document.title, cleanUrl);
-      setTimeout(function() {
-        if (TV.showToast) TV.showToast('Invite code saved for AI Studio');
-      }, 250);
     }
   } catch (e) {}
 
@@ -57,6 +75,7 @@
   function functionHeaders() {
     var h = { 'Content-Type': 'application/json' };
     if (settings.passcode) h['x-app-passcode'] = settings.passcode;
+    if (settings.inviteToken) h['x-invite-token'] = settings.inviteToken;
     return h;
   }
 
@@ -81,7 +100,7 @@
     return fetch('/.netlify/functions/ai-studio', {
       method: 'POST',
       headers: functionHeaders(),
-      body: JSON.stringify({ mode: 'verify', passcode: settings.passcode || '' })
+      body: JSON.stringify({ mode: 'verify', passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' })
     }).then(function(r) {
       return r.json().catch(function() { return null; }).then(function(data) {
         return { status: r.status, data: data };
@@ -688,7 +707,7 @@
     return fetch('/.netlify/functions/fetch-product', {
       method: 'POST',
       headers: functionHeaders(),
-      body: JSON.stringify({ url: url, passcode: settings.passcode || '' })
+      body: JSON.stringify({ url: url, passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' })
     }).then(function(r) {
       if (r.status === 401) {
         return r.json().catch(function() { return null; }).then(function(d) {
@@ -896,11 +915,11 @@
           });
       }
 
-      // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured & passcode valid)
+      // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured & passcode/invite valid)
       return fetch('/.netlify/functions/ai-studio', {
         method: 'POST',
         headers: functionHeaders(),
-        body: JSON.stringify(Object.assign({}, payload, { passcode: settings.passcode || '' }))
+        body: JSON.stringify(Object.assign({}, payload, { passcode: settings.passcode || '', inviteToken: settings.inviteToken || '' }))
       }).then(function(r) {
         if (r.status === 401) {
           return r.json().catch(function() { return {}; }).then(function(d) {
@@ -995,7 +1014,8 @@
         images: imgs,
         apiKey: settings.apiKey || '',
         renderModel: settings.renderModel,
-        passcode: settings.passcode || ''
+        passcode: settings.passcode || '',
+        inviteToken: settings.inviteToken || ''
       })
     }).then(function(r) {
       if (r.status === 401) {
@@ -1106,13 +1126,14 @@
     document.getElementById('set-clear').onclick = function() {
       settings.apiKey = '';
       settings.passcode = '';
+      settings.inviteToken = '';
       serverUnlocked = false;
       saveSettings();
       document.getElementById('set-key').value = '';
       pcInp.value = '';
       invWrap.style.display = 'none';
       verifyServerPasscode(false);
-      if (TV.showToast) TV.showToast('Cleared personal key & passcode');
+      if (TV.showToast) TV.showToast('Cleared personal key & access code');
     };
   }
 

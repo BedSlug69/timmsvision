@@ -1,9 +1,9 @@
-import crypto from 'node:crypto';
+import { getEnv, verifyAccess } from '../lib/auth.mjs';
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode',
+  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode, x-invite-token',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store'
 };
@@ -13,23 +13,6 @@ function respond(status, body) {
     status,
     headers: JSON_HEADERS
   });
-}
-
-function getEnv(name) {
-  try {
-    if (typeof Netlify !== 'undefined' && Netlify.env && typeof Netlify.env.get === 'function') {
-      const val = Netlify.env.get(name);
-      if (val !== undefined) return String(val).trim();
-    }
-  } catch (e) {}
-  return String((typeof process !== 'undefined' && process.env && process.env[name]) || '').trim();
-}
-
-function passcodeMatches(expected, provided) {
-  if (!expected || !provided) return false;
-  const a = crypto.createHash('sha256').update(String(expected)).digest();
-  const b = crypto.createHash('sha256').update(String(provided)).digest();
-  return crypto.timingSafeEqual(a, b);
 }
 
 function isBlockedHost(hostname) {
@@ -189,8 +172,8 @@ export default async (req) => {
   const fallbackDims = parseDimsFromText(slugTitle);
 
   const serverPasscode = getEnv('APP_PASSCODE');
-  const providedPasscode = String(req.headers.get('x-app-passcode') || body.passcode || '').trim();
-  if (serverPasscode && !passcodeMatches(serverPasscode, providedPasscode)) {
+  const auth = verifyAccess(req, body);
+  if (serverPasscode && !auth.ok) {
     return respond(401, {
       ok: false,
       unauthorized: true,
@@ -201,7 +184,7 @@ export default async (req) => {
       dimensions: fallbackDims,
       image: '',
       description: '',
-      message: 'Access passcode required for live link fetch — parsed details from link slug instead.'
+      message: 'Access passcode or invite link required for live link fetch — parsed details from link slug instead.'
     });
   }
 

@@ -1,10 +1,10 @@
-import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
+import { getEnv, verifyAccess } from '../lib/auth.mjs';
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode',
+  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode, x-invite-token',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store'
 };
@@ -14,23 +14,6 @@ function respond(status, body) {
     status,
     headers: JSON_HEADERS
   });
-}
-
-function getEnv(name) {
-  try {
-    if (typeof Netlify !== 'undefined' && Netlify.env && typeof Netlify.env.get === 'function') {
-      const val = Netlify.env.get(name);
-      if (val !== undefined) return String(val).trim();
-    }
-  } catch (e) {}
-  return String((typeof process !== 'undefined' && process.env && process.env[name]) || '').trim();
-}
-
-function passcodeMatches(expected, provided) {
-  if (!expected || !provided) return false;
-  const a = crypto.createHash('sha256').update(String(expected)).digest();
-  const b = crypto.createHash('sha256').update(String(provided)).digest();
-  return crypto.timingSafeEqual(a, b);
 }
 
 function buildDesignSystemPrompt(roomContext, catalogSummary) {
@@ -96,15 +79,14 @@ export default async (req) => {
   const serverKey = getEnv('USER_GEMINI_API_KEY');
   const hasServerAI = Boolean(serverKey);
   const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const serverPasscode = getEnv('APP_PASSCODE');
-  const providedPasscode = String(req.headers.get('x-app-passcode') || body.passcode || '').trim();
+  const auth = verifyAccess(req, body);
 
   // Lightweight unlock check for the UI
   if (body.mode === 'verify') {
     if (!hasServerAI) {
-      return respond(200, { ok: true, serverConfigured: false, unlocked: false });
+      return respond(200, { ok: true, serverConfigured: false, unlocked: false, role: auth.role });
     }
-    if (!serverPasscode) {
+    if (auth.needsServerConfig) {
       return respond(200, {
         ok: false,
         serverConfigured: true,
@@ -114,11 +96,13 @@ export default async (req) => {
         message: 'Server APP_PASSCODE is not set in Netlify environment variables yet.'
       });
     }
-    if (passcodeMatches(serverPasscode, providedPasscode)) {
+    if (auth.ok) {
       return respond(200, {
         ok: true,
         serverConfigured: true,
         unlocked: true,
+        role: auth.role,
+        profileId: auth.profileId,
         provider: 'google-gemini-direct'
       });
     }
@@ -127,13 +111,14 @@ export default async (req) => {
       serverConfigured: true,
       unlocked: false,
       unauthorized: true,
-      message: 'Invalid or missing access passcode.'
+      role: 'none',
+      message: 'Invalid or missing access passcode / invite link.'
     });
   }
 
-  // Fail-closed passcode gate whenever using server-side AI credentials
+  // Fail-closed gate whenever using server-side AI credentials
   if (hasServerAI && !userKey) {
-    if (!serverPasscode) {
+    if (auth.needsServerConfig) {
       return respond(200, {
         ok: false,
         unauthorized: true,
@@ -141,11 +126,11 @@ export default async (req) => {
         message: 'Server APP_PASSCODE is not set in Netlify environment variables yet.'
       });
     }
-    if (!providedPasscode || !passcodeMatches(serverPasscode, providedPasscode)) {
+    if (!auth.ok) {
       return respond(401, {
         ok: false,
         unauthorized: true,
-        message: 'Enter the Timms Vision access passcode to unlock shared Gemini AI.'
+        message: 'Enter an access passcode or open your personal invite link to unlock Gemini AI.'
       });
     }
   }

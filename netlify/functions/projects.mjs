@@ -1,5 +1,5 @@
-import crypto from 'node:crypto';
 import { getStore } from '@netlify/blobs';
+import { getEnv, slugifyId, verifyAccess, mintMemberToken } from '../lib/auth.mjs';
 
 const STORE_NAME = 'timms-vision-profiles-v1';
 const INDEX_KEY = 'profiles/index.json';
@@ -7,38 +7,13 @@ const INDEX_KEY = 'profiles/index.json';
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode',
+  'Access-Control-Allow-Headers': 'Content-Type, x-app-passcode, x-invite-token',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store'
 };
 
 function respond(status, body) {
   return new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
-}
-
-function getEnv(name) {
-  try {
-    if (typeof Netlify !== 'undefined' && Netlify.env && typeof Netlify.env.get === 'function') {
-      const val = Netlify.env.get(name);
-      if (val !== undefined) return String(val).trim();
-    }
-  } catch (e) {}
-  return String((typeof process !== 'undefined' && process.env && process.env[name]) || '').trim();
-}
-
-function passcodeMatches(expected, provided) {
-  if (!expected || !provided) return false;
-  const a = crypto.createHash('sha256').update(String(expected)).digest();
-  const b = crypto.createHash('sha256').update(String(provided)).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-function slugifyId(raw) {
-  return String(raw || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || ('user-' + Date.now());
 }
 
 function defaultPorchProject() {
@@ -97,14 +72,13 @@ export default async (req) => {
     return respond(400, { ok: false, error: 'Invalid JSON body' });
   }
 
-  // Enforce APP_PASSCODE server-side for cloud profile sync
-  const serverPasscode = getEnv('APP_PASSCODE');
-  const providedPasscode = String(req.headers.get('x-app-passcode') || body.passcode || '').trim();
-  if (serverPasscode && !passcodeMatches(serverPasscode, providedPasscode)) {
+  const auth = verifyAccess(req, body);
+  if (!auth.ok) {
     return respond(401, {
       ok: false,
       unauthorized: true,
-      message: 'Access passcode required for cloud profile sync.'
+      role: 'none',
+      message: 'Valid access passcode or invite link required for cloud profiles.'
     });
   }
 
@@ -116,6 +90,7 @@ export default async (req) => {
   }
 
   const action = String(body.action || 'list_profiles');
+  const isAdmin = auth.role === 'admin';
 
   try {
     let index = await store.get(INDEX_KEY, { type: 'json' });
@@ -124,12 +99,56 @@ export default async (req) => {
       await store.setJSON(INDEX_KEY, index);
     }
 
+    // If caller is a member, confirm their profile still exists (deleting profile revokes invite!)
+    if (!isAdmin) {
+      const memberMeta = index.find((p) => p.id === auth.profileId);
+      if (!memberMeta) {
+        return respond(401, {
+          ok: false,
+          unauthorized: true,
+          revoked: true,
+          message: 'This invite link is no longer active.'
+        });
+      }
+    }
+
     if (action === 'list_profiles') {
-      return respond(200, { ok: true, profiles: index });
+      const visible = isAdmin ? index : index.filter((p) => p.id === auth.profileId);
+      return respond(200, {
+        ok: true,
+        role: auth.role,
+        memberProfileId: auth.profileId,
+        profiles: visible
+      });
+    }
+
+    if (action === 'mint_invite') {
+      if (!isAdmin) {
+        return respond(403, { ok: false, error: 'Admin access required to create invite links.' });
+      }
+      const pid = slugifyId(body.profileId || '');
+      if (!pid || pid === 'montgomery') {
+        return respond(400, { ok: false, error: 'Choose a non-admin member profile to invite.' });
+      }
+      if (!index.some((p) => p.id === pid)) {
+        const cleanName = String(body.name || pid).trim().slice(0, 40) || pid;
+        const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#34d399';
+        const meta = { id: pid, name: cleanName, color: cleanColor };
+        index.push(meta);
+        await store.setJSON(INDEX_KEY, index);
+        await store.setJSON('profiles/' + pid + '.json', makeInitialProfile(meta));
+      }
+      const token = mintMemberToken(getEnv('APP_PASSCODE'), pid);
+      return respond(200, { ok: true, profileId: pid, inviteToken: token, profiles: index });
     }
 
     if (action === 'get_profile') {
-      const pid = slugifyId(body.profileId || 'montgomery');
+      const requestedId = slugifyId(body.profileId || (isAdmin ? 'montgomery' : auth.profileId));
+      // Strict isolation: members can ONLY access their own profile
+      if (!isAdmin && requestedId !== auth.profileId) {
+        return respond(403, { ok: false, forbidden: true, error: 'You can only access your own profile.' });
+      }
+      const pid = isAdmin ? (requestedId || 'montgomery') : auth.profileId;
       const key = 'profiles/' + pid + '.json';
       let prof = await store.get(key, { type: 'json' });
       if (!prof || typeof prof !== 'object') {
@@ -145,7 +164,14 @@ export default async (req) => {
           await store.setJSON(INDEX_KEY, index);
         }
       }
-      return respond(200, { ok: true, profiles: index, profile: prof });
+      const visible = isAdmin ? index : index.filter((p) => p.id === auth.profileId);
+      return respond(200, {
+        ok: true,
+        role: auth.role,
+        memberProfileId: auth.profileId,
+        profiles: visible,
+        profile: prof
+      });
     }
 
     if (action === 'save_profile') {
@@ -153,7 +179,11 @@ export default async (req) => {
       if (!incoming || typeof incoming !== 'object') {
         return respond(400, { ok: false, error: 'Missing profile payload' });
       }
-      const pid = slugifyId(incoming.id || body.profileId || incoming.name);
+      const requestedId = slugifyId(incoming.id || body.profileId || incoming.name);
+      if (!isAdmin && requestedId !== auth.profileId) {
+        return respond(403, { ok: false, forbidden: true, error: 'You can only save your own profile.' });
+      }
+      const pid = isAdmin ? (requestedId || 'montgomery') : auth.profileId;
       const cleanName = String(incoming.name || pid).trim().slice(0, 40) || pid;
       const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(incoming.color || '')) ? incoming.color : '#38bdf8';
       const projects = Array.isArray(incoming.projects) && incoming.projects.length
@@ -173,22 +203,32 @@ export default async (req) => {
       const existingIdx = index.findIndex((p) => p.id === pid);
       if (existingIdx >= 0) {
         index[existingIdx] = { id: pid, name: cleanName, color: cleanColor };
-      } else {
+      } else if (isAdmin) {
         index.push({ id: pid, name: cleanName, color: cleanColor });
       }
       await store.setJSON(INDEX_KEY, index);
-      return respond(200, { ok: true, profiles: index, profile: cleanProfile });
+      const visible = isAdmin ? index : index.filter((p) => p.id === auth.profileId);
+      return respond(200, {
+        ok: true,
+        role: auth.role,
+        memberProfileId: auth.profileId,
+        profiles: visible,
+        profile: cleanProfile
+      });
     }
 
     if (action === 'delete_profile') {
+      if (!isAdmin) {
+        return respond(403, { ok: false, forbidden: true, error: 'Admin access required to delete profiles.' });
+      }
       const pid = slugifyId(body.profileId || '');
-      if (!pid || index.length <= 1) {
-        return respond(400, { ok: false, error: 'Cannot delete the last remaining profile.' });
+      if (!pid || pid === 'montgomery' || index.length <= 1) {
+        return respond(400, { ok: false, error: 'Cannot delete the primary admin profile.' });
       }
       index = index.filter((p) => p.id !== pid);
       await store.delete('profiles/' + pid + '.json');
       await store.setJSON(INDEX_KEY, index);
-      return respond(200, { ok: true, profiles: index });
+      return respond(200, { ok: true, role: auth.role, profiles: index });
     }
 
     return respond(400, { ok: false, error: 'Unknown action: ' + action });
