@@ -480,6 +480,8 @@
     </div>
     <div class="sb-body" id="tab-projects" style="display:none;"></div>
     <div class="sb-body" id="tab-layers">
+      <div id="custom-room-editor" style="display:none;"></div>
+      <div id="porch-layers-wrap">
       <div class="section">
         <div class="section-title">Build Stage</div>
         <div class="stage-row">
@@ -549,6 +551,7 @@
             <div class="color-row"><span>Floor Paint Color</span><input type="color" id="col-floorpaint" value="#64748b" /></div>
           </div>
         </div>
+      </div>
       </div>
     </div>
 
@@ -2248,6 +2251,26 @@
 
     // Render loop + projected labels
     var proj = new THREE.Vector3();
+    var zoneLabels = [];
+    var roomChangeListeners = [];
+    function clearZoneLabels() {
+      for (var zi = 0; zi < zoneLabels.length; zi++) {
+        if (zoneLabels[zi].el && zoneLabels[zi].el.parentNode) zoneLabels[zi].el.parentNode.removeChild(zoneLabels[zi].el);
+      }
+      zoneLabels = [];
+    }
+    function addZoneLabel(text, x, y, z) {
+      var el = document.createElement('div');
+      el.className = 'lbl-wall';
+      el.style.background = 'rgba(14,165,233,0.88)';
+      el.style.color = '#0f172a';
+      el.style.fontWeight = '700';
+      el.style.fontSize = '10.5px';
+      el.textContent = text;
+      var host = document.getElementById('labels-layer');
+      if (host) host.appendChild(el);
+      zoneLabels.push({ el: el, pos: new THREE.Vector3(x, y, z) });
+    }
     function updateLabels() {
       var w = wrap.clientWidth, h = wrap.clientHeight;
       var showDims = document.getElementById('tg-dims').checked;
@@ -2260,6 +2283,17 @@
           wl.el.style.top = ((-proj.y * 0.5 + 0.5) * h) + 'px';
         } else {
           wl.el.style.display = 'none';
+        }
+      }
+      for (var zi = 0; zi < zoneLabels.length; zi++) {
+        var zl = zoneLabels[zi];
+        proj.copy(zl.pos).project(camera);
+        if (proj.z < 1 && proj.z > -1) {
+          zl.el.style.display = 'block';
+          zl.el.style.left = ((proj.x * 0.5 + 0.5) * w) + 'px';
+          zl.el.style.top = ((-proj.y * 0.5 + 0.5) * h) + 'px';
+        } else {
+          zl.el.style.display = 'none';
         }
       }
       for (var j = 0; j < dimLabels.length; j++) {
@@ -2349,6 +2383,7 @@
           }
         });
       }
+      clearZoneLabels();
       customBackWallMesh = null;
       var rs = roomSpec && typeof roomSpec === 'object' ? roomSpec : {};
       var hw = cw / 2, hd = cd / 2, wt = 3.0;
@@ -2358,37 +2393,98 @@
       var floorCol = /^#[0-9a-fA-F]{6}$/.test(String(rs.floorColor || '')) ? rs.floorColor : '';
       var accent = (rs.accentWall && rs.accentWall.wall && /^#[0-9a-fA-F]{6}$/.test(String(rs.accentWall.color || ''))) ? rs.accentWall : null;
 
+      var isL = rs.shape === 'l-shape';
+      var cutCorner = (rs.cutout && ['back-right', 'back-left', 'front-right', 'front-left'].indexOf(rs.cutout.corner) >= 0) ? rs.cutout.corner : 'back-right';
+      var cutW = isL ? Math.max(24, Math.min(cw - 36, Number(rs.cutout && rs.cutout.w) || Math.round(cw * 0.38))) : 0;
+      var cutD = isL ? Math.max(24, Math.min(cd - 36, Number(rs.cutout && rs.cutout.d) || Math.round(cd * 0.4))) : 0;
+
       function wallMatFor(wName) {
         var col = (accent && accent.wall === wName) ? accent.color : wallCol;
         return new THREE.MeshLambertMaterial({ color: col, side: THREE.FrontSide });
       }
+      var mPartWall = new THREE.MeshLambertMaterial({ color: wallCol });
       var mBase = new THREE.MeshLambertMaterial({ color: trimCol, side: THREE.FrontSide });
       var mTrim3D = new THREE.MeshLambertMaterial({ color: trimCol });
-      var mFloor = floorType === 'plywood' && !floorCol
-        ? new THREE.MeshLambertMaterial({ map: plyTex })
-        : new THREE.MeshLambertMaterial({ map: makeCustomFloorTex(floorType, floorCol) });
 
-      // Flat floor at y = 0
-      var fl = new THREE.Mesh(new THREE.BoxGeometry(cw + wt * 2, 1.5, cd + wt * 2), mFloor);
-      fl.position.set(0, -0.75, 0);
-      groups.customRoom.add(fl);
+      // Floor geometry (Rectangle or true L-Shaped extruded polygon at y = 0)
+      var floorTex = (floorType === 'plywood' && !floorCol) ? plyTex : makeCustomFloorTex(floorType, floorCol);
+      var wallSpecs = [];
+      var polyPts = [];
 
-      // Wall containers (back is toggleable with Z hotkey)
-      var wallGroups = {
-        left: new THREE.Group(),
-        right: new THREE.Group(),
-        front: new THREE.Group(),
-        back: new THREE.Group()
-      };
-      var wallSpecs = [
-        { name: 'left',  len: cd, rotY: Math.PI / 2,  pos: [-hw, 0, 0] },
-        { name: 'right', len: cd, rotY: -Math.PI / 2, pos: [hw, 0, 0] },
-        { name: 'front', len: cw, rotY: Math.PI,      pos: [0, 0, hd] },
-        { name: 'back',  len: cw, rotY: 0,            pos: [0, 0, -hd] }
-      ];
+      if (isL) {
+        if (cutCorner === 'back-right') {
+          polyPts = [[-hw, -hd], [hw - cutW, -hd], [hw - cutW, -hd + cutD], [hw, -hd + cutD], [hw, hd], [-hw, hd]];
+          wallSpecs = [
+            { name: 'back',  len: cw - cutW, rotY: 0,            pos: [-cutW / 2, 0, -hd] },
+            { name: 'cut-z', len: cutD,      rotY: -Math.PI / 2, pos: [hw - cutW, 0, -hd + cutD / 2] },
+            { name: 'cut-x', len: cutW,      rotY: 0,            pos: [hw - cutW / 2, 0, -hd + cutD] },
+            { name: 'right', len: cd - cutD, rotY: -Math.PI / 2, pos: [hw, 0, cutD / 2] },
+            { name: 'front', len: cw,        rotY: Math.PI,      pos: [0, 0, hd] },
+            { name: 'left',  len: cd,        rotY: Math.PI / 2,  pos: [-hw, 0, 0] }
+          ];
+        } else if (cutCorner === 'back-left') {
+          polyPts = [[-hw + cutW, -hd], [hw, -hd], [hw, hd], [-hw, hd], [-hw, -hd + cutD], [-hw + cutW, -hd + cutD]];
+          wallSpecs = [
+            { name: 'back',  len: cw - cutW, rotY: 0,            pos: [cutW / 2, 0, -hd] },
+            { name: 'right', len: cd,        rotY: -Math.PI / 2, pos: [hw, 0, 0] },
+            { name: 'front', len: cw,        rotY: Math.PI,      pos: [0, 0, hd] },
+            { name: 'left',  len: cd - cutD, rotY: Math.PI / 2,  pos: [-hw, 0, cutD / 2] },
+            { name: 'cut-x', len: cutW,      rotY: 0,            pos: [-hw + cutW / 2, 0, -hd + cutD] },
+            { name: 'cut-z', len: cutD,      rotY: Math.PI / 2,  pos: [-hw + cutW, 0, -hd + cutD / 2] }
+          ];
+        } else if (cutCorner === 'front-right') {
+          polyPts = [[-hw, -hd], [hw, -hd], [hw, hd - cutD], [hw - cutW, hd - cutD], [hw - cutW, hd], [-hw, hd]];
+          wallSpecs = [
+            { name: 'back',  len: cw,        rotY: 0,            pos: [0, 0, -hd] },
+            { name: 'right', len: cd - cutD, rotY: -Math.PI / 2, pos: [hw, 0, -cutD / 2] },
+            { name: 'cut-x', len: cutW,      rotY: Math.PI,      pos: [hw - cutW / 2, 0, hd - cutD] },
+            { name: 'cut-z', len: cutD,      rotY: -Math.PI / 2, pos: [hw - cutW, 0, hd - cutD / 2] },
+            { name: 'front', len: cw - cutW, rotY: Math.PI,      pos: [-cutW / 2, 0, hd] },
+            { name: 'left',  len: cd,        rotY: Math.PI / 2,  pos: [-hw, 0, 0] }
+          ];
+        } else {
+          // front-left
+          polyPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw + cutW, hd], [-hw + cutW, hd - cutD], [-hw, hd - cutD]];
+          wallSpecs = [
+            { name: 'back',  len: cw,        rotY: 0,            pos: [0, 0, -hd] },
+            { name: 'right', len: cd,        rotY: -Math.PI / 2, pos: [hw, 0, 0] },
+            { name: 'front', len: cw - cutW, rotY: Math.PI,      pos: [cutW / 2, 0, hd] },
+            { name: 'cut-z', len: cutD,      rotY: Math.PI / 2,  pos: [-hw + cutW, 0, hd - cutD / 2] },
+            { name: 'cut-x', len: cutW,      rotY: Math.PI,      pos: [-hw + cutW / 2, 0, hd - cutD] },
+            { name: 'left',  len: cd - cutD, rotY: Math.PI / 2,  pos: [-hw, 0, -cutD / 2] }
+          ];
+        }
+        var fShape = new THREE.Shape();
+        fShape.moveTo(polyPts[0][0], polyPts[0][1]);
+        for (var pi = 1; pi < polyPts.length; pi++) fShape.lineTo(polyPts[pi][0], polyPts[pi][1]);
+        fShape.closePath();
+        var fGeo = new THREE.ExtrudeGeometry(fShape, { depth: 1.5, bevelEnabled: false });
+        // Scale world-unit UVs so floor textures tile cleanly across the L-polygon
+        if (floorTex !== plyTex) floorTex.repeat.set(1 / 48, 1 / 48);
+        var mFloorL = new THREE.MeshLambertMaterial({ map: floorTex });
+        var flL = new THREE.Mesh(fGeo, mFloorL);
+        flL.rotation.x = Math.PI / 2;
+        flL.position.set(0, 0, 0);
+        groups.customRoom.add(flL);
+      } else {
+        polyPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+        wallSpecs = [
+          { name: 'left',  len: cd, rotY: Math.PI / 2,  pos: [-hw, 0, 0] },
+          { name: 'right', len: cd, rotY: -Math.PI / 2, pos: [hw, 0, 0] },
+          { name: 'front', len: cw, rotY: Math.PI,      pos: [0, 0, hd] },
+          { name: 'back',  len: cw, rotY: 0,            pos: [0, 0, -hd] }
+        ];
+        var mFloor = new THREE.MeshLambertMaterial({ map: floorTex });
+        var fl = new THREE.Mesh(new THREE.BoxGeometry(cw + wt * 2, 1.5, cd + wt * 2), mFloor);
+        fl.position.set(0, -0.75, 0);
+        groups.customRoom.add(fl);
+      }
 
+      // Build perimeter walls (back is toggleable with Z hotkey)
+      var wallGroups = {};
+      var wallLens = {};
       wallSpecs.forEach(function(ws) {
-        var wg = wallGroups[ws.name];
+        var wg = new THREE.Group();
         wg.position.set(ws.pos[0], 0, ws.pos[2]);
         wg.rotation.y = ws.rotY;
         var mW = wallMatFor(ws.name);
@@ -2403,11 +2499,13 @@
         cr.position.set(0, ch - 1.25, 0.14);
         wg.add(cr);
         groups.customRoom.add(wg);
+        wallGroups[ws.name] = wg;
+        wallLens[ws.name] = ws.len;
       });
-      customBackWallMesh = wallGroups.back;
+      customBackWallMesh = wallGroups.back || null;
 
       // Render architectural openings (windows, doors, French doors, archways) cleanly on each wall
-      var openings = Array.isArray(rs.openings) ? rs.openings.slice(0, 14) : [];
+      var openings = Array.isArray(rs.openings) ? rs.openings.slice(0, 18) : [];
       var mWinGlass = new THREE.MeshLambertMaterial({ color: 0xbfe6ff, emissive: 0x7dd3fc, emissiveIntensity: 0.25, side: THREE.FrontSide });
       var mDoorFace = new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.FrontSide });
       var mArchDark = new THREE.MeshLambertMaterial({ color: 0x1e293b, side: THREE.FrontSide });
@@ -2415,8 +2513,8 @@
       openings.forEach(function(op) {
         if (!op || !wallGroups[op.wall]) return;
         var wg = wallGroups[op.wall];
-        var wallLen = (op.wall === 'left' || op.wall === 'right') ? cd : cw;
-        var ow = Math.max(18, Math.min(wallLen - 12, Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36)));
+        var wallLen = wallLens[op.wall] || cw;
+        var ow = Math.max(18, Math.min(wallLen - 10, Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36)));
         var oh = Math.max(24, Math.min(ch - 8, Number(op.h) || (op.type === 'window' ? 48 : 80)));
         var sy = op.type === 'window' ? Math.max(12, Math.min(ch - oh - 4, Number(op.sillY !== undefined ? op.sillY : 32))) : 0;
         var maxOff = Math.max(0, wallLen / 2 - ow / 2 - 4);
@@ -2424,7 +2522,7 @@
         var cy = sy + oh / 2;
         var cas = 2.6;
 
-        // Exterior-style interior casing frame
+        // Interior casing frame
         var casTop = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, cas, 0.6), mTrim3D);
         casTop.position.set(ox, sy + oh + cas / 2, 0.3);
         wg.add(casTop);
@@ -2466,7 +2564,6 @@
           arch.position.set(ox, cy, 0.2);
           wg.add(arch);
         } else {
-          // Standard interior/exterior door
           var slab = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), mDoorFace);
           slab.position.set(ox, cy, 0.22);
           wg.add(slab);
@@ -2476,18 +2573,140 @@
         }
       });
 
-      // Subtle top perimeter outline so room shape reads crisply from every angle
-      var rimPts = [
-        new THREE.Vector3(-hw, ch, -hd), new THREE.Vector3(hw, ch, -hd),
-        new THREE.Vector3(hw, ch, hd), new THREE.Vector3(-hw, ch, hd),
-        new THREE.Vector3(-hw, ch, -hd)
-      ];
+      // Render Interior Partitions, Closets, Open-Concept Archways & Half-Walls (true 3D cutouts!)
+      var partitions = Array.isArray(rs.partitions) ? rs.partitions.slice(0, 12) : [];
+      var mIntDoor = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+      partitions.forEach(function(pt) {
+        if (!pt) return;
+        var axis = pt.axis === 'z' ? 'z' : 'x';
+        var limAlong = axis === 'x' ? hw : hd;
+        var limPerp = axis === 'x' ? hd : hw;
+        var s0 = Math.max(-limAlong, Math.min(limAlong, Number(pt.start)));
+        var s1 = Math.max(-limAlong, Math.min(limAlong, Number(pt.end)));
+        if (isNaN(s0) || isNaN(s1)) return;
+        if (s1 < s0) { var tmp = s0; s0 = s1; s1 = tmp; }
+        var pLen = s1 - s0;
+        if (pLen < 8) return;
+        var pMid = (s0 + s1) / 2;
+        var pPos = Math.max(-limPerp + 6, Math.min(limPerp - 6, Number(pt.pos) || 0));
+        var ph = Math.max(24, Math.min(ch, Number(pt.h) || ch));
+        var th = Math.max(2.5, Math.min(10, Number(pt.thick) || 4.5));
+
+        var pg = new THREE.Group();
+        if (axis === 'x') {
+          pg.position.set(pMid, 0, pPos);
+          pg.rotation.y = 0;
+        } else {
+          pg.position.set(pPos, 0, pMid);
+          pg.rotation.y = Math.PI / 2;
+        }
+
+        function addWallBlock(wBlk, hBlk, cx, cy) {
+          if (wBlk <= 0.4 || hBlk <= 0.4) return;
+          var m = new THREE.Mesh(new THREE.BoxGeometry(wBlk, hBlk, th), mPartWall);
+          m.position.set(cx, cy, 0);
+          pg.add(m);
+        }
+        function addBaseStrip(wBlk, cx) {
+          if (wBlk <= 0.4) return;
+          var b1 = new THREE.Mesh(new THREE.BoxGeometry(wBlk, 4.5, th + 0.5), mTrim3D);
+          b1.position.set(cx, 2.25, 0);
+          pg.add(b1);
+        }
+
+        var op = pt.opening && pt.opening.type && pt.opening.type !== 'none' ? pt.opening : null;
+        if (op && pLen >= 24 && ph >= 54) {
+          var ow = Math.max(18, Math.min(pLen - 8, Number(op.w) || (op.type === 'archway' ? 54 : 30)));
+          var sy = op.type === 'pass-through' ? Math.max(24, Math.min(ph - 24, Number(op.sillY) || 36)) : 0;
+          var oh = Math.max(20, Math.min(ph - sy - 4, Number(op.h) || (op.type === 'pass-through' ? 36 : 80)));
+          var maxOff = Math.max(0, pLen / 2 - ow / 2 - 4);
+          var ox = Math.max(-maxOff, Math.min(maxOff, Number(op.offset) || 0));
+          var leftEnd = ox - ow / 2;
+          var rightStart = ox + ow / 2;
+          var leftW = leftEnd - (-pLen / 2);
+          var rightW = (pLen / 2) - rightStart;
+
+          addWallBlock(leftW, ph, -pLen / 2 + leftW / 2, ph / 2);
+          addWallBlock(rightW, ph, rightStart + rightW / 2, ph / 2);
+          addWallBlock(ow, ph - (sy + oh), ox, sy + oh + (ph - (sy + oh)) / 2);
+          if (sy > 0) addWallBlock(ow, sy, ox, sy / 2);
+
+          // Baseboards (interrupted at doorway/archway, continuous under pass-through)
+          if (sy > 4.5) {
+            addBaseStrip(pLen, 0);
+          } else {
+            addBaseStrip(leftW, -pLen / 2 + leftW / 2);
+            addBaseStrip(rightW, rightStart + rightW / 2);
+          }
+
+          // Trim casing around the true 3D cutout
+          var cas = 2.2;
+          var cTop = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, cas, th + 0.7), mTrim3D);
+          cTop.position.set(ox, sy + oh + cas / 2, 0);
+          pg.add(cTop);
+          var cL = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, th + 0.7), mTrim3D);
+          cL.position.set(ox - ow / 2 - cas / 2, sy + oh / 2, 0);
+          pg.add(cL);
+          var cR = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, th + 0.7), mTrim3D);
+          cR.position.set(ox + ow / 2 + cas / 2, sy + oh / 2, 0);
+          pg.add(cR);
+          if (op.type === 'pass-through' && sy > 0) {
+            var counter = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, 1.5, th + 4.0), mTrim3D);
+            counter.position.set(ox, sy - 0.75, 0);
+            pg.add(counter);
+          }
+          if (op.type === 'door') {
+            // Partially open interior door slab (angled 35 deg so passage is visibly open)
+            var pivot = new THREE.Group();
+            pivot.position.set(ox - ow / 2 + 0.5, 0, th / 2);
+            pivot.rotation.y = -0.62;
+            var dSlab = new THREE.Mesh(new THREE.BoxGeometry(ow - 1, oh - 1, 1.5), mIntDoor);
+            dSlab.position.set((ow - 1) / 2, (oh - 1) / 2, 0);
+            pivot.add(dSlab);
+            var dKnob = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), matHandle);
+            dKnob.position.set(ow - 4, 36, 1.1);
+            pivot.add(dKnob);
+            pg.add(pivot);
+          }
+        } else {
+          addWallBlock(pLen, ph, 0, ph / 2);
+          addBaseStrip(pLen, 0);
+        }
+
+        // Half-wall / knee-wall top cap
+        if (ph < ch - 2) {
+          var cap = new THREE.Mesh(new THREE.BoxGeometry(pLen + 1.2, 1.4, th + 2.4), mTrim3D);
+          cap.position.set(0, ph + 0.7, 0);
+          pg.add(cap);
+        }
+        groups.customRoom.add(pg);
+      });
+
+      // Floating zone labels (e.g. "Kitchen", "Living Area", "Walk-In Closet")
+      if (Array.isArray(rs.zones)) {
+        rs.zones.slice(0, 10).forEach(function(z) {
+          if (!z || !z.label) return;
+          addZoneLabel(String(z.label).slice(0, 28), Number(z.x) || 0, Math.min(ch - 10, 56), Number(z.z) || 0);
+        });
+      }
+
+      // Subtle top perimeter outline tracing the exact rectangle or L-polygon
+      var rimPts = polyPts.map(function(pt) { return new THREE.Vector3(pt[0], ch, pt[1]); });
+      if (rimPts.length) rimPts.push(rimPts[0].clone());
       groups.customRoom.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rimPts), new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+    }
+
+    function notifyRoomChange() {
+      for (var i = 0; i < roomChangeListeners.length; i++) {
+        try { roomChangeListeners[i](activeRoom); } catch (e) {}
+      }
     }
 
     function setRoomMode(spec) {
       spec = spec || { type: 'porch' };
       var subEl = document.getElementById('sb-subtitle');
+      var porchWrap = document.getElementById('porch-layers-wrap');
+      var customEd = document.getElementById('custom-room-editor');
       if (spec.type === 'custom') {
         var rs = spec.roomSpec && typeof spec.roomSpec === 'object' ? spec.roomSpec : {};
         var cw = Math.max(48, Math.min(480, Number(spec.w || rs.w) || 144));
@@ -2502,7 +2721,12 @@
         window.TimmsVision.room.WALL_TOP_Y = ch;
         window.TimmsVision.room.slopeAngle = 0;
         window.TimmsVision.room.isCustomRoom = true;
-        if (subEl) subEl.textContent = Math.round(cw) + '" W × ' + Math.round(cd) + '" D × ' + Math.round(ch) + '" H • Custom Room';
+        var shapeTag = activeRoom.roomSpec.shape === 'l-shape' ? 'L-Shape Room' : 'Custom Room';
+        if (subEl) subEl.textContent = Math.round(cw) + '" W × ' + Math.round(cd) + '" D × ' + Math.round(ch) + '" H • ' + shapeTag;
+        if (porchWrap) porchWrap.style.display = 'none';
+        if (customEd) customEd.style.display = 'block';
+        var layersTabBtn = document.querySelector('.tab[data-tab="layers"]');
+        if (layersTabBtn) layersTabBtn.textContent = 'Room';
         if (wallLabels.length >= 4) {
           wallLabels[0].el.textContent = 'BACK WALL (-Z)'; wallLabels[0].pos.set(0, ch + 8, -cd / 2);
           wallLabels[1].el.textContent = 'FRONT WALL (+Z)'; wallLabels[1].pos.set(0, ch + 8, cd / 2);
@@ -2510,6 +2734,7 @@
           wallLabels[3].el.textContent = 'LEFT WALL (-X)'; wallLabels[3].pos.set(-cw / 2, ch + 8, 0);
         }
       } else {
+        clearZoneLabels();
         activeRoom = { type: 'porch', w: W, d: D, h: WALL_TOP_Y, roomSpec: null };
         window.TimmsVision.room.W = W;
         window.TimmsVision.room.D = D;
@@ -2519,6 +2744,10 @@
         window.TimmsVision.room.slopeAngle = slopeAngle;
         window.TimmsVision.room.isCustomRoom = false;
         if (subEl) subEl.textContent = '161-1/2" W × 141-3/4" D • 84" Laser';
+        if (porchWrap) porchWrap.style.display = 'block';
+        if (customEd) customEd.style.display = 'none';
+        var layersTabBtn2 = document.querySelector('.tab[data-tab="layers"]');
+        if (layersTabBtn2) layersTabBtn2.textContent = 'Layers';
         if (wallLabels.length >= 4) {
           wallLabels[0].el.textContent = 'HOUSE WALL (-Z)'; wallLabels[0].pos.set(0, 102, Z_BACK);
           wallLabels[1].el.textContent = 'MAIN WALL (+Z)'; wallLabels[1].pos.set(0, 102, Z_FRONT);
@@ -2527,6 +2756,26 @@
         }
       }
       syncVisibility();
+      notifyRoomChange();
+    }
+
+    function updateCustomRoomSpec(nextSpec) {
+      if (!activeRoom || activeRoom.type !== 'custom' || !nextSpec) return;
+      var cw = Math.max(48, Math.min(480, Number(nextSpec.w) || activeRoom.w || 144));
+      var cd = Math.max(48, Math.min(480, Number(nextSpec.d) || activeRoom.d || 120));
+      var ch = Math.max(72, Math.min(144, Number(nextSpec.h) || activeRoom.h || 96));
+      var merged = Object.assign({}, nextSpec, { w: cw, d: cd, h: ch });
+      setRoomMode({ type: 'custom', w: cw, d: cd, h: ch, roomSpec: merged });
+      if (window.TimmsVision && window.TimmsVision.Projects) {
+        var proj = window.TimmsVision.Projects.getActiveProject && window.TimmsVision.Projects.getActiveProject();
+        if (proj && proj.type === 'custom') {
+          proj.roomDims = { w: cw, d: cd, h: ch };
+          proj.roomSpec = JSON.parse(JSON.stringify(merged));
+        }
+        if (window.TimmsVision.Projects.scheduleAutoSave) {
+          window.TimmsVision.Projects.scheduleAutoSave();
+        }
+      }
     }
 
     function getFinishState() {
@@ -2587,6 +2836,8 @@
       setSidebar: setSidebar,
       showToast: showToast,
       setRoomMode: setRoomMode,
+      updateCustomRoomSpec: updateCustomRoomSpec,
+      onRoomChange: function(fn) { if (typeof fn === 'function') roomChangeListeners.push(fn); },
       getRoomSpec: function() { return activeRoom && activeRoom.roomSpec ? JSON.parse(JSON.stringify(activeRoom.roomSpec)) : null; },
       getFinishState: getFinishState,
       applyFinishState: applyFinishState,
@@ -2723,6 +2974,7 @@
 <script src="./electrical-engine.js"></script>
 <script src="./auth-ui.js"></script>
 <script src="./profiles-projects.js"></script>
+<script src="./room-editor.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {

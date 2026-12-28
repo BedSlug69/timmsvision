@@ -941,7 +941,7 @@
           name: rawName || ('Custom Room (' + Math.round(rw / 12) + "'×" + Math.round(rd / 12) + "')"),
           type: 'custom',
           roomDims: { w: rw, d: rd, h: rh },
-          roomSpec: { w: rw, d: rd, h: rh, wallColor: '#e9e6df', trimColor: '#ffffff', floorType: 'hardwood', openings: [] },
+          roomSpec: { w: rw, d: rd, h: rh, shape: 'rectangle', cutout: null, wallColor: '#e9e6df', trimColor: '#ffffff', floorType: 'hardwood', openings: [], partitions: [], zones: [] },
           stage: 'finished',
           colors: null,
           doorSwings: { french: 'inswing', masonite: 'inswing' },

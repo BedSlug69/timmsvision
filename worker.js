@@ -988,22 +988,30 @@ function parseDataUrlParts(dataUrl) {
 function buildRoomGenSystemPrompt(catalogSummary) {
   return [
     'You are Timms Vision AI, an expert residential architect and 3D room reconstruction assistant.',
-    'Analyze the user\'s uploaded room photo(s), PDF floorplan/spec sheet, optional dimensions, and description to reconstruct the room as an interactive 3D custom room + matching starter furniture.',
+    'Analyze the user\'s uploaded room photo(s), PDF floorplan/spec sheet, optional dimensions, and description to reconstruct the room (including L-shaped rooms, walk-in closets, half-walls, or open-concept kitchen/living spaces) as an interactive 3D custom room + matching starter furniture.',
     'Respond ONLY with a valid JSON object matching this exact schema:',
     '{',
-    '  "projectName": "Short descriptive room name (e.g. Basement Playroom, Sunlit Living Room)",',
-    '  "summary": "2-sentence summary of the detected dimensions, finishes, windows/doors, and furniture placed",',
+    '  "projectName": "Short descriptive room name (e.g. Open-Concept Kitchen & Living, Basement Playroom)",',
+    '  "summary": "2-sentence summary of the detected shape, dimensions, finishes, partitions/closets, windows/doors, and furniture placed",',
     '  "roomSpec": {',
     '    "w": number_inches_48_to_480,',
     '    "d": number_inches_48_to_480,',
     '    "h": number_inches_72_to_144,',
+    '    "shape": "rectangle" | "l-shape",',
+    '    "cutout": null | { "corner": "back-right" | "back-left" | "front-right" | "front-left", "w": number_inches, "d": number_inches },',
     '    "wallColor": "#hex",',
     '    "trimColor": "#hex",',
     '    "floorType": "hardwood" | "carpet" | "tile" | "concrete" | "plywood",',
     '    "floorColor": "#hex",',
     '    "accentWall": null | { "wall": "back" | "front" | "left" | "right", "color": "#hex" },',
     '    "openings": [',
-    '      { "wall": "back" | "front" | "left" | "right", "type": "window" | "door" | "french-door" | "archway", "offset": number_inches_from_wall_center, "w": number_inches, "h": number_inches, "sillY": number_inches_0_for_doors }',
+    '      { "wall": "back" | "front" | "left" | "right" | "cut-x" | "cut-z", "type": "window" | "door" | "french-door" | "archway", "offset": number_inches_from_wall_center, "w": number_inches, "h": number_inches, "sillY": number_inches_0_for_doors }',
+    '    ],',
+    '    "partitions": [',
+    '      { "label": "Closet Wall | Kitchen Divider | Half-Wall", "axis": "x" | "z", "pos": number_inches_from_center, "start": number_inches, "end": number_inches, "h": number_inches_or_42_for_half_wall, "thick": 4.5, "opening": null | { "type": "door" | "archway" | "pass-through", "offset": number_inches, "w": number_inches, "h": number_inches, "sillY": number_inches } }',
+    '    ],',
+    '    "zones": [',
+    '      { "label": "Kitchen | Living | Closet", "x": number_inches, "z": number_inches }',
     '    ]',
     '  },',
     '  "actions": [',
@@ -1012,9 +1020,10 @@ function buildRoomGenSystemPrompt(catalogSummary) {
     '}',
     'COORDINATE RULES (inches, origin at center of room):',
     '- Back wall is z = -d/2 (rotY=0 faces into room); Front wall is z = +d/2 (rotY=180); Left wall is x = -w/2 (rotY=90); Right wall is x = +w/2 (rotY=-90).',
+    '- Use shape="l-shape" + cutout when the floorplan or photos show an L-shaped footprint. Use partitions[] for interior closets, dividing walls with doors/archways, or 42" kitchen half-walls/pass-throughs. Use zones[] to label connected areas (e.g., Kitchen, Living, Closet).',
     '- If the user supplied explicit dimensions (W, D, H), use those EXACT dimensions! Otherwise estimate realistic residential room dimensions from the photos or PDF.',
     '- Include visible windows, doors, French doors, or archways in roomSpec.openings on the appropriate walls.',
-    '- Place 3 to 10 key furniture/decor pieces visible in the photos/PDF (or requested by the user) inside the room bounds without blocking doors.',
+    '- Place 3 to 10 key furniture/decor pieces visible in the photos/PDF (or requested by the user) inside the room bounds without blocking doors or sitting inside an L-cutout.',
     'BUILT-IN CATALOG: ' + JSON.stringify(catalogSummary || [])
   ].join('\n');
 }
@@ -1104,11 +1113,21 @@ async function handleAIStudio(req, env) {
       const finalW = Math.max(48, Math.min(480, Number(userDims.w) || Number(rs.w) || 144));
       const finalD = Math.max(48, Math.min(480, Number(userDims.d) || Number(rs.d) || 120));
       const finalH = Math.max(72, Math.min(144, Number(userDims.h) || Number(rs.h) || 96));
-      const validWalls = new Set(['back', 'front', 'left', 'right']);
+      const validWalls = new Set(['back', 'front', 'left', 'right', 'cut-x', 'cut-z']);
       const validTypes = new Set(['window', 'door', 'french-door', 'archway']);
       const validFloors = new Set(['hardwood', 'carpet', 'tile', 'concrete', 'plywood']);
+      const validCorners = new Set(['back-right', 'back-left', 'front-right', 'front-left']);
+      const validPartOps = new Set(['door', 'archway', 'pass-through']);
+      const isL = rs.shape === 'l-shape';
+      const cleanCutout = isL
+        ? {
+            corner: (rs.cutout && validCorners.has(rs.cutout.corner)) ? rs.cutout.corner : 'back-right',
+            w: Math.max(24, Math.min(finalW - 36, Number(rs.cutout && rs.cutout.w) || Math.round(finalW * 0.38))),
+            d: Math.max(24, Math.min(finalD - 36, Number(rs.cutout && rs.cutout.d) || Math.round(finalD * 0.4)))
+          }
+        : null;
       const cleanOpenings = Array.isArray(rs.openings)
-        ? rs.openings.slice(0, 14).filter((o) => o && validWalls.has(o.wall)).map((o) => ({
+        ? rs.openings.slice(0, 18).filter((o) => o && validWalls.has(o.wall)).map((o) => ({
             wall: o.wall,
             type: validTypes.has(o.type) ? o.type : 'window',
             offset: Number(o.offset) || 0,
@@ -1117,10 +1136,43 @@ async function handleAIStudio(req, env) {
             sillY: o.type === 'window' ? Math.max(12, Math.min(finalH - 30, Number(o.sillY !== undefined ? o.sillY : 32))) : 0
           }))
         : [];
+      const cleanPartitions = Array.isArray(rs.partitions)
+        ? rs.partitions.slice(0, 12).filter((p) => p && !isNaN(Number(p.start)) && !isNaN(Number(p.end))).map((p, idx) => {
+            const pOp = (p.opening && validPartOps.has(p.opening.type))
+              ? {
+                  type: p.opening.type,
+                  offset: Number(p.opening.offset) || 0,
+                  w: Math.max(18, Math.min(144, Number(p.opening.w) || (p.opening.type === 'archway' ? 54 : 30))),
+                  h: Math.max(20, Math.min(finalH - 6, Number(p.opening.h) || (p.opening.type === 'pass-through' ? 36 : 80))),
+                  sillY: p.opening.type === 'pass-through' ? Math.max(24, Math.min(finalH - 24, Number(p.opening.sillY) || 36)) : 0
+                }
+              : null;
+            return {
+              id: 'pt-' + idx,
+              label: String(p.label || ('Wall ' + (idx + 1))).slice(0, 32),
+              axis: p.axis === 'z' ? 'z' : 'x',
+              pos: Number(p.pos) || 0,
+              start: Number(p.start),
+              end: Number(p.end),
+              h: Math.max(24, Math.min(finalH, Number(p.h) || finalH)),
+              thick: Math.max(2.5, Math.min(10, Number(p.thick) || 4.5)),
+              opening: pOp
+            };
+          })
+        : [];
+      const cleanZones = Array.isArray(rs.zones)
+        ? rs.zones.slice(0, 10).filter((z) => z && z.label).map((z) => ({
+            label: String(z.label).slice(0, 28),
+            x: Number(z.x) || 0,
+            z: Number(z.z) || 0
+          }))
+        : [];
       const cleanSpec = {
         w: finalW,
         d: finalD,
         h: finalH,
+        shape: isL ? 'l-shape' : 'rectangle',
+        cutout: cleanCutout,
         wallColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.wallColor || '')) ? rs.wallColor : '#e9e6df',
         trimColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.trimColor || '')) ? rs.trimColor : '#ffffff',
         floorType: validFloors.has(rs.floorType) ? rs.floorType : 'hardwood',
@@ -1128,7 +1180,9 @@ async function handleAIStudio(req, env) {
         accentWall: (rs.accentWall && validWalls.has(rs.accentWall.wall) && /^#[0-9a-fA-F]{6}$/.test(String(rs.accentWall.color || '')))
           ? { wall: rs.accentWall.wall, color: rs.accentWall.color }
           : null,
-        openings: cleanOpenings
+        openings: cleanOpenings,
+        partitions: cleanPartitions,
+        zones: cleanZones
       };
 
       return respond(200, {
