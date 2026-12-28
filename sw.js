@@ -1,4 +1,4 @@
-const CACHE_NAME = 'timms-vision-v21';
+const CACHE_NAME = 'timms-vision-v22';
 const ASSETS = [
   './',
   './index.html',
@@ -12,7 +12,8 @@ const ASSETS = [
   './electrical-engine.js',
   './auth-ui.js',
   './profiles-projects.js',
-  './room-editor.js'
+  './room-editor.js',
+  './blueprint-export.js'
 ];
 
 self.addEventListener('install', (event) => {

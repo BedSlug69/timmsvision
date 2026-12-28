@@ -443,34 +443,67 @@
   function clampAndSnapItem(item, tx, tz) {
     var b = room.getBounds();
     var ext = getRotatedHalfExtents(item.w, item.d, item.rotY);
+    var cut = room.getCutoutRect ? room.getCutoutRect() : null;
+    var parts = room.getPartitions ? room.getPartitions() : [];
 
     if (item.mount === 'wall') {
-      // Snap strictly to nearest interior wall plane & face inward
-      var dists = [
-        { wall: 'house', dist: Math.abs(tz - b.zHouse) },
-        { wall: 'front', dist: Math.abs(tz - b.zFront) },
-        { wall: 'left', dist: Math.abs(tx - b.xLeft) },
-        { wall: 'right', dist: Math.abs(tx - b.xRight) }
-      ];
-      dists.sort(function(a, c) { return a.dist - c.dist; });
-      var wName = dists[0].wall;
+      // Snap strictly to nearest interior wall plane (outer walls, L-notch walls, and interior partition faces)
       var hw = item.w / 2, hd = item.d / 2;
-      if (wName === 'house') {
-        item.rotY = 0;
-        item.z = b.zHouse + hd + 0.1;
-        item.x = Math.max(b.xLeft + hw, Math.min(b.xRight - hw, prefs.snapGrid ? snapValue(tx, 1) : tx));
-      } else if (wName === 'front') {
-        item.rotY = 180;
-        item.z = b.zFront - hd - 0.1;
-        item.x = Math.max(b.xLeft + hw, Math.min(b.xRight - hw, prefs.snapGrid ? snapValue(tx, 1) : tx));
-      } else if (wName === 'left') {
-        item.rotY = 90;
-        item.x = b.xLeft + hd + 0.1;
-        item.z = Math.max(b.zHouse + hw, Math.min(b.zFront - hw, prefs.snapGrid ? snapValue(tz, 1) : tz));
+      var candidates = [
+        { axis: 'x', pos: b.zHouse, minA: b.xLeft, maxA: b.xRight, dir: 1, rotY: 0 },
+        { axis: 'x', pos: b.zFront, minA: b.xLeft, maxA: b.xRight, dir: -1, rotY: 180 },
+        { axis: 'z', pos: b.xLeft,  minA: b.zHouse, maxA: b.zFront, dir: 1, rotY: 90 },
+        { axis: 'z', pos: b.xRight, minA: b.zHouse, maxA: b.zFront, dir: -1, rotY: -90 }
+      ];
+      if (cut) {
+        // Add inner L-notch faces as mountable walls
+        if (cut.corner === 'back-right') {
+          candidates.push({ axis: 'z', pos: cut.xMin, minA: cut.zMin, maxA: cut.zMax, dir: -1, rotY: -90 });
+          candidates.push({ axis: 'x', pos: cut.zMax, minA: cut.xMin, maxA: cut.xMax, dir: 1, rotY: 0 });
+        } else if (cut.corner === 'back-left') {
+          candidates.push({ axis: 'z', pos: cut.xMax, minA: cut.zMin, maxA: cut.zMax, dir: 1, rotY: 90 });
+          candidates.push({ axis: 'x', pos: cut.zMax, minA: cut.xMin, maxA: cut.xMax, dir: 1, rotY: 0 });
+        } else if (cut.corner === 'front-right') {
+          candidates.push({ axis: 'z', pos: cut.xMin, minA: cut.zMin, maxA: cut.zMax, dir: -1, rotY: -90 });
+          candidates.push({ axis: 'x', pos: cut.zMin, minA: cut.xMin, maxA: cut.xMax, dir: -1, rotY: 180 });
+        } else {
+          candidates.push({ axis: 'z', pos: cut.xMax, minA: cut.zMin, maxA: cut.zMax, dir: 1, rotY: 90 });
+          candidates.push({ axis: 'x', pos: cut.zMin, minA: cut.xMin, maxA: cut.xMax, dir: -1, rotY: 180 });
+        }
+      }
+      parts.forEach(function(pt) {
+        if (pt.axis === 'x') {
+          candidates.push({ axis: 'x', pos: pt.pos + pt.halfT, minA: pt.start, maxA: pt.end, dir: 1, rotY: 0 });
+          candidates.push({ axis: 'x', pos: pt.pos - pt.halfT, minA: pt.start, maxA: pt.end, dir: -1, rotY: 180 });
+        } else {
+          candidates.push({ axis: 'z', pos: pt.pos + pt.halfT, minA: pt.start, maxA: pt.end, dir: 1, rotY: 90 });
+          candidates.push({ axis: 'z', pos: pt.pos - pt.halfT, minA: pt.start, maxA: pt.end, dir: -1, rotY: -90 });
+        }
+      });
+
+      var best = candidates[0], bestDist = Infinity;
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var c = candidates[ci];
+        var along = c.axis === 'x' ? tx : tz;
+        var perp = c.axis === 'x' ? tz : tx;
+        var clampedAlong = Math.max(c.minA, Math.min(c.maxA, along));
+        var dPerp = Math.abs(perp - c.pos);
+        var dAlong = Math.abs(along - clampedAlong);
+        var dist = Math.sqrt(dPerp * dPerp + dAlong * dAlong);
+        if (dist < bestDist) { bestDist = dist; best = c; }
+      }
+
+      item.rotY = best.rotY;
+      if (best.axis === 'x') {
+        item.z = best.pos + best.dir * (hd + 0.12);
+        var minX = Math.min(best.maxA, best.minA + hw);
+        var maxX = Math.max(best.minA, best.maxA - hw);
+        item.x = Math.max(minX, Math.min(maxX, prefs.snapGrid ? snapValue(tx, 1) : tx));
       } else {
-        item.rotY = -90;
-        item.x = b.xRight - hd - 0.1;
-        item.z = Math.max(b.zHouse + hw, Math.min(b.zFront - hw, prefs.snapGrid ? snapValue(tz, 1) : tz));
+        item.x = best.pos + best.dir * (hd + 0.12);
+        var minZ = Math.min(best.maxA, best.minA + hw);
+        var maxZ = Math.max(best.minA, best.maxA - hw);
+        item.z = Math.max(minZ, Math.min(maxZ, prefs.snapGrid ? snapValue(tz, 1) : tz));
       }
       return;
     }
@@ -478,18 +511,75 @@
     var nx = prefs.snapGrid ? snapValue(tx, 1) : tx;
     var nz = prefs.snapGrid ? snapValue(tz, 1) : tz;
 
-    // Wall snap within 6"
+    // Wall snap within 6" (outer walls, L-notch walls, and both faces of interior partitions)
     if (prefs.snapWall && !item.isRug) {
       var snapTol = 6.0;
       if (Math.abs((nx - ext.hx) - b.xLeft) < snapTol) nx = b.xLeft + ext.hx + 0.15;
       if (Math.abs((nx + ext.hx) - b.xRight) < snapTol) nx = b.xRight - ext.hx - 0.15;
       if (Math.abs((nz - ext.hz) - b.zHouse) < snapTol) nz = b.zHouse + ext.hz + 0.15;
       if (Math.abs((nz + ext.hz) - b.zFront) < snapTol) nz = b.zFront - ext.hz - 0.15;
+
+      // Snap to L-notch inner walls
+      if (cut) {
+        if ((cut.corner === 'back-right' || cut.corner === 'front-right') && nz + ext.hz > cut.zMin && nz - ext.hz < cut.zMax) {
+          if (Math.abs((nx + ext.hx) - cut.xMin) < snapTol) nx = cut.xMin - ext.hx - 0.15;
+        }
+        if ((cut.corner === 'back-left' || cut.corner === 'front-left') && nz + ext.hz > cut.zMin && nz - ext.hz < cut.zMax) {
+          if (Math.abs((nx - ext.hx) - cut.xMax) < snapTol) nx = cut.xMax + ext.hx + 0.15;
+        }
+        if ((cut.corner === 'back-right' || cut.corner === 'back-left') && nx + ext.hx > cut.xMin && nx - ext.hx < cut.xMax) {
+          if (Math.abs((nz - ext.hz) - cut.zMax) < snapTol) nz = cut.zMax + ext.hz + 0.15;
+        }
+        if ((cut.corner === 'front-right' || cut.corner === 'front-left') && nx + ext.hx > cut.xMin && nx - ext.hx < cut.xMax) {
+          if (Math.abs((nz + ext.hz) - cut.zMin) < snapTol) nz = cut.zMin - ext.hz - 0.15;
+        }
+      }
+
+      // Snap to interior partition faces (closets, half-walls, open-concept dividers)
+      for (var pi = 0; pi < parts.length; pi++) {
+        var pt = parts[pi];
+        if (pt.axis === 'x') {
+          if (nx + ext.hx > pt.start + 1 && nx - ext.hx < pt.end - 1) {
+            var facePos = pt.pos + pt.halfT;
+            var faceNeg = pt.pos - pt.halfT;
+            if (Math.abs((nz - ext.hz) - facePos) < snapTol) nz = facePos + ext.hz + 0.15;
+            else if (Math.abs((nz + ext.hz) - faceNeg) < snapTol) nz = faceNeg - ext.hz - 0.15;
+          }
+        } else {
+          if (nz + ext.hz > pt.start + 1 && nz - ext.hz < pt.end - 1) {
+            var xFacePos = pt.pos + pt.halfT;
+            var xFaceNeg = pt.pos - pt.halfT;
+            if (Math.abs((nx - ext.hx) - xFacePos) < snapTol) nx = xFacePos + ext.hx + 0.15;
+            else if (Math.abs((nx + ext.hx) - xFaceNeg) < snapTol) nx = xFaceNeg - ext.hx - 0.15;
+          }
+        }
+      }
     }
 
-    // Clamp cleanly inside room bounds
-    item.x = Math.max(b.xLeft + ext.hx, Math.min(b.xRight - ext.hx, nx));
-    item.z = Math.max(b.zHouse + ext.hz, Math.min(b.zFront - ext.hz, nz));
+    // Clamp cleanly inside outer room bounds
+    nx = Math.max(b.xLeft + ext.hx, Math.min(b.xRight - ext.hx, nx));
+    nz = Math.max(b.zHouse + ext.hz, Math.min(b.zFront - ext.hz, nz));
+
+    // Push out of empty L-cutout corner along the nearest notch edge so items never float outside the L-footprint
+    if (cut) {
+      var overlapsX = (nx + ext.hx > cut.xMin + 0.2) && (nx - ext.hx < cut.xMax - 0.2);
+      var overlapsZ = (nz + ext.hz > cut.zMin + 0.2) && (nz - ext.hz < cut.zMax - 0.2);
+      if (overlapsX && overlapsZ) {
+        var pushX = (cut.corner === 'back-right' || cut.corner === 'front-right')
+          ? (cut.xMin - ext.hx - 0.2)
+          : (cut.xMax + ext.hx + 0.2);
+        var pushZ = (cut.corner === 'back-right' || cut.corner === 'back-left')
+          ? (cut.zMax + ext.hz + 0.2)
+          : (cut.zMin - ext.hz - 0.2);
+        var dxPush = Math.abs(nx - pushX);
+        var dzPush = Math.abs(nz - pushZ);
+        if (dxPush <= dzPush) nx = Math.max(b.xLeft + ext.hx, Math.min(b.xRight - ext.hx, pushX));
+        else nz = Math.max(b.zHouse + ext.hz, Math.min(b.zFront - ext.hz, pushZ));
+      }
+    }
+
+    item.x = nx;
+    item.z = nz;
   }
 
   // ---- Selection & Drag Hook ----

@@ -999,11 +999,12 @@ function buildRoomGenSystemPrompt(catalogSummary) {
     '    "h": number_inches_72_to_144,',
     '    "shape": "rectangle" | "l-shape",',
     '    "cutout": null | { "corner": "back-right" | "back-left" | "front-right" | "front-left", "w": number_inches, "d": number_inches },',
+    '    "wallMaterial": "paint" | "plaster" | "grasscloth" | "linen" | "wallpaper-stripe" | "wallpaper-botanical" | "wallpaper-geo" | "shiplap" | "beadboard" | "wainscoting" | "board-batten" | "wood-slat" | "brick" | "stone-veneer",',
     '    "wallColor": "#hex",',
     '    "trimColor": "#hex",',
-    '    "floorType": "hardwood" | "carpet" | "tile" | "concrete" | "plywood",',
+    '    "floorType": "hardwood" | "wide-plank" | "herringbone" | "lvp" | "laminate" | "bamboo" | "carpet" | "berber" | "tile" | "large-tile" | "checkerboard" | "stone" | "terrazzo" | "concrete" | "plywood",',
     '    "floorColor": "#hex",',
-    '    "accentWall": null | { "wall": "back" | "front" | "left" | "right", "color": "#hex" },',
+    '    "accentWall": null | { "wall": "back" | "front" | "left" | "right", "color": "#hex", "material": "paint|grasscloth|wallpaper-botanical|wallpaper-stripe|wallpaper-geo|shiplap|wood-slat|brick|stone-veneer|..." },',
     '    "openings": [',
     '      { "wall": "back" | "front" | "left" | "right" | "cut-x" | "cut-z", "type": "window" | "door" | "french-door" | "archway", "offset": number_inches_from_wall_center, "w": number_inches, "h": number_inches, "sillY": number_inches_0_for_doors }',
     '    ],',
@@ -1115,7 +1116,8 @@ async function handleAIStudio(req, env) {
       const finalH = Math.max(72, Math.min(144, Number(userDims.h) || Number(rs.h) || 96));
       const validWalls = new Set(['back', 'front', 'left', 'right', 'cut-x', 'cut-z']);
       const validTypes = new Set(['window', 'door', 'french-door', 'archway']);
-      const validFloors = new Set(['hardwood', 'carpet', 'tile', 'concrete', 'plywood']);
+      const validFloors = new Set(['hardwood', 'wide-plank', 'herringbone', 'lvp', 'laminate', 'bamboo', 'carpet', 'berber', 'tile', 'large-tile', 'checkerboard', 'stone', 'terrazzo', 'concrete', 'plywood']);
+      const validWallMats = new Set(['paint', 'plaster', 'grasscloth', 'linen', 'wallpaper-stripe', 'wallpaper-botanical', 'wallpaper-geo', 'shiplap', 'beadboard', 'wainscoting', 'board-batten', 'wood-slat', 'brick', 'stone-veneer']);
       const validCorners = new Set(['back-right', 'back-left', 'front-right', 'front-left']);
       const validPartOps = new Set(['door', 'archway', 'pass-through']);
       const isL = rs.shape === 'l-shape';
@@ -1173,12 +1175,17 @@ async function handleAIStudio(req, env) {
         h: finalH,
         shape: isL ? 'l-shape' : 'rectangle',
         cutout: cleanCutout,
+        wallMaterial: validWallMats.has(rs.wallMaterial) ? rs.wallMaterial : 'paint',
         wallColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.wallColor || '')) ? rs.wallColor : '#e9e6df',
         trimColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.trimColor || '')) ? rs.trimColor : '#ffffff',
         floorType: validFloors.has(rs.floorType) ? rs.floorType : 'hardwood',
         floorColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.floorColor || '')) ? rs.floorColor : '',
         accentWall: (rs.accentWall && validWalls.has(rs.accentWall.wall) && /^#[0-9a-fA-F]{6}$/.test(String(rs.accentWall.color || '')))
-          ? { wall: rs.accentWall.wall, color: rs.accentWall.color }
+          ? {
+              wall: rs.accentWall.wall,
+              color: rs.accentWall.color,
+              material: validWallMats.has(rs.accentWall.material) ? rs.accentWall.material : 'paint'
+            }
           : null,
         openings: cleanOpenings,
         partitions: cleanPartitions,

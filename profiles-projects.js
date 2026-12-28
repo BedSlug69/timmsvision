@@ -812,7 +812,10 @@
       '</div>' +
 
       '<div class="section">' +
-        '<div class="section-title">Profile Backup</div>' +
+        '<div class="section-title">Export &amp; Backup</div>' +
+        '<div class="mini-row" style="margin-bottom:6px;">' +
+          '<button class="mini-btn primary" id="btn-export-bp-proj">📐 Export 2D Blueprint (PNG / PDF)</button>' +
+        '</div>' +
         '<div class="mini-row">' +
           '<button class="mini-btn" id="btn-exp-prof">Export Profile</button>' +
           '<button class="mini-btn" id="btn-imp-prof">Import Profile</button>' +
@@ -1013,6 +1016,10 @@
       }
     };
 
+    var projBpBtn = document.getElementById('btn-export-bp-proj');
+    if (projBpBtn) projBpBtn.onclick = function() {
+      if (TV.Blueprint && TV.Blueprint.openModal) TV.Blueprint.openModal();
+    };
     document.getElementById('btn-exp-prof').onclick = function() {
       snapshotCurrentProjectIntoProfile();
       var blob = new Blob([JSON.stringify(activeProfile, null, 2)], { type: 'application/json' });

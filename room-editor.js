@@ -13,6 +13,7 @@
       w: 144, d: 120, h: 96,
       shape: 'rectangle',
       cutout: { corner: 'back-right', w: 54, d: 48 },
+      wallMaterial: 'paint',
       wallColor: '#e9e6df',
       trimColor: '#ffffff',
       floorType: 'hardwood',
@@ -22,6 +23,67 @@
       partitions: [],
       zones: []
     };
+  }
+
+  var FLOOR_GROUPS = [
+    { label: 'Wood & Plank', items: [
+      ['hardwood', 'True Solid Hardwood (Oak)'],
+      ['wide-plank', 'Wide-Plank Engineered Wood'],
+      ['herringbone', 'Herringbone Parquet Wood'],
+      ['lvp', 'LVP (Luxury Vinyl Plank)'],
+      ['laminate', 'Laminate Wood Flooring'],
+      ['bamboo', 'Natural Bamboo Strips']
+    ]},
+    { label: 'Carpet', items: [
+      ['carpet', 'Plush Carpet'],
+      ['berber', 'Berber / Loop Carpet']
+    ]},
+    { label: 'Tile & Stone', items: [
+      ['tile', 'Ceramic Square Tile (12")'],
+      ['large-tile', 'Large-Format Porcelain (24")'],
+      ['checkerboard', 'Classic Checkerboard Tile'],
+      ['stone', 'Natural Slate / Flagstone'],
+      ['terrazzo', 'Speckled Terrazzo']
+    ]},
+    { label: 'Utility', items: [
+      ['concrete', 'Polished Concrete'],
+      ['plywood', 'Plywood Subfloor']
+    ]}
+  ];
+
+  var WALL_GROUPS = [
+    { label: 'Paint & Plaster', items: [
+      ['paint', 'Matte Painted Drywall'],
+      ['plaster', 'Venetian Plaster / Limewash']
+    ]},
+    { label: 'Wallpaper & Woven Coverings', items: [
+      ['grasscloth', 'Natural Woven Grasscloth'],
+      ['linen', 'Woven Linen / Fabric'],
+      ['wallpaper-stripe', 'Classic Stripe Wallpaper'],
+      ['wallpaper-botanical', 'Botanical / Leaf Wallpaper'],
+      ['wallpaper-geo', 'Geometric / Art Deco Wallpaper']
+    ]},
+    { label: 'Wood Paneling & Millwork', items: [
+      ['shiplap', 'Horizontal Shiplap Boards'],
+      ['beadboard', 'Vertical Beadboard Paneling'],
+      ['wainscoting', 'Picture-Frame Wainscoting'],
+      ['board-batten', 'Vertical Board & Batten'],
+      ['wood-slat', 'Acoustic Vertical Wood Slats']
+    ]},
+    { label: 'Masonry & Stone', items: [
+      ['brick', 'Exposed Brick'],
+      ['stone-veneer', 'Stacked Stone Veneer']
+    ]}
+  ];
+
+  function groupedOptionsHtml(groups, selected) {
+    return groups.map(function(g) {
+      return '<optgroup label="' + escHtml(g.label) + '">' +
+        g.items.map(function(it) {
+          return '<option value="' + it[0] + '"' + (selected === it[0] ? ' selected' : '') + '>' + escHtml(it[1]) + '</option>';
+        }).join('') +
+      '</optgroup>';
+    }).join('');
   }
 
   function getSpec() {
@@ -72,7 +134,15 @@
     var isL = spec.shape === 'l-shape';
     var accWall = (spec.accentWall && spec.accentWall.wall) ? spec.accentWall.wall : 'none';
     var accCol = (spec.accentWall && spec.accentWall.color) ? spec.accentWall.color : '#334155';
-    var defaultFloorHex = spec.floorType === 'carpet' ? '#d8d2c7' : spec.floorType === 'tile' ? '#e2e8f0' : spec.floorType === 'concrete' ? '#94a3b8' : '#9a683a';
+    var accMat = (spec.accentWall && spec.accentWall.material) ? spec.accentWall.material : (spec.wallMaterial || 'paint');
+    var floorDefaults = {
+      hardwood: '#9a683a', 'wide-plank': '#8b623d', herringbone: '#a47449',
+      lvp: '#a89784', laminate: '#b38b62', bamboo: '#d4b47c',
+      carpet: '#d8d2c7', berber: '#cec5b6',
+      tile: '#e2e8f0', 'large-tile': '#d6dce3', checkerboard: '#f1f5f9',
+      stone: '#7c828a', terrazzo: '#e6e1d6', concrete: '#94a3b8', plywood: '#c49a6c'
+    };
+    var defaultFloorHex = floorDefaults[spec.floorType] || '#9a683a';
     var floorHex = /^#[0-9a-fA-F]{6}$/.test(String(spec.floorColor || '')) ? spec.floorColor : defaultFloorHex;
 
     var openingsHtml = spec.openings.length
@@ -154,7 +224,10 @@
 
     host.innerHTML =
       '<div class="section">' +
-        '<div class="section-title">Room Shape &amp; Dimensions</div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
+          '<div class="section-title" style="margin:0;">Room Shape &amp; Dimensions</div>' +
+          '<button class="mini-btn primary" id="re-export-bp" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;">📐 2D Blueprint</button>' +
+        '</div>' +
         '<div class="floor-mode-row" style="margin-bottom:7px;">' +
           '<button id="re-shape-rect"' + (!isL ? ' class="active"' : '') + '>Rectangle</button>' +
           '<button id="re-shape-l"' + (isL ? ' class="active"' : '') + '>L-Shape Floorplan</button>' +
@@ -183,18 +256,19 @@
       '</div>' +
 
       '<div class="section">' +
-        '<div class="section-title">Finishes &amp; Colors</div>' +
+        '<div class="section-title">Flooring &amp; Wall Coverings</div>' +
         '<div class="door-cfg-row"><label>Flooring</label>' +
           '<select class="select-input" id="re-floor-type">' +
-            '<option value="hardwood"' + (spec.floorType === 'hardwood' ? ' selected' : '') + '>Hardwood Planks</option>' +
-            '<option value="carpet"' + (spec.floorType === 'carpet' ? ' selected' : '') + '>Carpet</option>' +
-            '<option value="tile"' + (spec.floorType === 'tile' ? ' selected' : '') + '>Tile</option>' +
-            '<option value="concrete"' + (spec.floorType === 'concrete' ? ' selected' : '') + '>Concrete</option>' +
-            '<option value="plywood"' + (spec.floorType === 'plywood' ? ' selected' : '') + '>Plywood Subfloor</option>' +
+            groupedOptionsHtml(FLOOR_GROUPS, spec.floorType || 'hardwood') +
           '</select>' +
         '</div>' +
-        '<div class="color-row"><span>Floor Tint</span><input type="color" id="re-floor-col" value="' + floorHex + '" /></div>' +
-        '<div class="color-row"><span>Wall Paint</span><input type="color" id="re-wall-col" value="' + escHtml(spec.wallColor || '#e9e6df') + '" /></div>' +
+        '<div class="color-row"><span>Floor Color / Stain</span><input type="color" id="re-floor-col" value="' + floorHex + '" /></div>' +
+        '<div class="door-cfg-row" style="margin-top:4px;"><label>Wall Material</label>' +
+          '<select class="select-input" id="re-wall-mat">' +
+            groupedOptionsHtml(WALL_GROUPS, spec.wallMaterial || 'paint') +
+          '</select>' +
+        '</div>' +
+        '<div class="color-row"><span>Wall Base Color</span><input type="color" id="re-wall-col" value="' + escHtml(spec.wallColor || '#e9e6df') + '" /></div>' +
         '<div class="color-row"><span>Trim / Molding</span><input type="color" id="re-trim-col" value="' + escHtml(spec.trimColor || '#ffffff') + '" /></div>' +
         '<div class="door-cfg-row" style="margin-top:4px;"><label>Accent Wall</label>' +
           '<select class="select-input" id="re-acc-wall">' +
@@ -206,7 +280,12 @@
           '</select>' +
         '</div>' +
         (accWall !== 'none'
-          ? '<div class="color-row"><span>Accent Color</span><input type="color" id="re-acc-col" value="' + escHtml(accCol) + '" /></div>'
+          ? '<div class="door-cfg-row" style="margin-top:4px;"><label>Accent Covering</label>' +
+              '<select class="select-input" id="re-acc-mat">' +
+                groupedOptionsHtml(WALL_GROUPS, accMat) +
+              '</select>' +
+            '</div>' +
+            '<div class="color-row"><span>Accent Color</span><input type="color" id="re-acc-col" value="' + escHtml(accCol) + '" /></div>'
           : '') +
       '</div>' +
 
@@ -234,6 +313,8 @@
       '</div>';
 
     // ---- Bind Shape & Dimensions ----
+    var bpBtn = document.getElementById('re-export-bp');
+    if (bpBtn) bpBtn.onclick = function() { if (TV.Blueprint && TV.Blueprint.openModal) TV.Blueprint.openModal(); };
     document.getElementById('re-shape-rect').onclick = function() {
       var s = getSpec(); if (!s) return;
       s.shape = 'rectangle';
@@ -295,6 +376,11 @@
       s.floorColor = this.value;
       commitSpec(s, false);
     };
+    document.getElementById('re-wall-mat').onchange = function() {
+      var s = getSpec(); if (!s) return;
+      s.wallMaterial = this.value;
+      commitSpec(s, false);
+    };
     document.getElementById('re-wall-col').oninput = function() {
       var s = getSpec(); if (!s) return;
       s.wallColor = this.value;
@@ -307,9 +393,17 @@
     };
     document.getElementById('re-acc-wall').onchange = function() {
       var s = getSpec(); if (!s) return;
-      s.accentWall = this.value === 'none' ? null : { wall: this.value, color: accCol };
+      s.accentWall = this.value === 'none' ? null : { wall: this.value, color: accCol, material: accMat };
       commitSpec(s, true);
     };
+    var accMatEl = document.getElementById('re-acc-mat');
+    if (accMatEl) {
+      accMatEl.onchange = function() {
+        var s = getSpec(); if (!s || !s.accentWall) return;
+        s.accentWall.material = this.value;
+        commitSpec(s, false);
+      };
+    }
     var accColEl = document.getElementById('re-acc-col');
     if (accColEl) {
       accColEl.oninput = function() {

@@ -1,0 +1,437 @@
+(function() {
+  'use strict';
+
+  var TV = window.TimmsVision;
+  if (!TV) return;
+
+  function fmtFtIn(inches) {
+    var v = Math.round(Number(inches || 0) * 4) / 4;
+    var ft = Math.floor(v / 12);
+    var rem = Math.round((v - ft * 12) * 4) / 4;
+    if (rem === 12) { ft += 1; rem = 0; }
+    var remStr = (rem % 1 === 0) ? String(rem) : String(rem);
+    return ft + "'-" + remStr + '" (' + (v % 1 === 0 ? v : v.toFixed(1)) + '")';
+  }
+
+  function renderBlueprintCanvas(theme) {
+    var dark = theme === 'blueprint';
+    var CW = 1600, CH = 1200;
+    var c = document.createElement('canvas');
+    c.width = CW; c.height = CH;
+    var ctx = c.getContext('2d');
+
+    // Theme palette
+    var pal = dark ? {
+      bg: '#0b1d3a', grid: 'rgba(148,197,255,0.10)', gridMajor: 'rgba(148,197,255,0.22)',
+      floorFill: 'rgba(56,189,248,0.08)', wall: '#e2f1ff', partWall: '#bae6fd',
+      dim: '#7dd3fc', furnFill: 'rgba(56,189,248,0.18)', furnStroke: '#38bdf8',
+      rugFill: 'rgba(167,139,250,0.14)', rugStroke: '#a78bfa',
+      text: '#f0f9ff', muted: '#93c5fd', border: '#38bdf8',
+      door: '#34d399', win: '#fbbf24', elec: '#f472b6', zone: '#38bdf8'
+    } : {
+      bg: '#ffffff', grid: 'rgba(15,23,42,0.06)', gridMajor: 'rgba(15,23,42,0.13)',
+      floorFill: '#f8fafc', wall: '#0f172a', partWall: '#334155',
+      dim: '#0369a1', furnFill: 'rgba(14,165,233,0.12)', furnStroke: '#0284c7',
+      rugFill: 'rgba(139,92,246,0.08)', rugStroke: '#7c3aed',
+      text: '#0f172a', muted: '#475569', border: '#0f172a',
+      door: '#059669', win: '#d97706', elec: '#db2777', zone: '#0369a1'
+    };
+
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Outer architectural border
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(24, 24, CW - 48, CH - 48);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(32, 32, CW - 64, CH - 64);
+
+    var room = TV.room;
+    var isCustom = !!room.isCustomRoom;
+    var spec = (isCustom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
+    var rw = room.W || 161.5;
+    var rd = room.D || 141.75;
+    var rh = room.WALL_TOP_Y || 92;
+    var hw = rw / 2, hd = rd / 2;
+
+    // Drawing viewport box (leaves room for dimensions and bottom-right title block)
+    var drawL = 160, drawT = 130, drawW = CW - 320, drawH = CH - 320;
+    var scale = Math.min(drawW / (rw + 36), drawH / (rd + 36));
+    var cx = drawL + drawW / 2;
+    var cy = drawT + drawH / 2 - 15;
+
+    function toX(xIn) { return cx + xIn * scale; }
+    function toY(zIn) { return cy + zIn * scale; }
+
+    // 1-foot architectural grid inside drawing area
+    var step12 = 12 * scale;
+    if (step12 >= 10) {
+      for (var gx = cx % step12; gx < CW - 40; gx += step12) {
+        if (gx < 40) continue;
+        ctx.strokeStyle = pal.grid; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(gx, 40); ctx.lineTo(gx, CH - 40); ctx.stroke();
+      }
+      for (var gy = cy % step12; gy < CH - 40; gy += step12) {
+        if (gy < 40) continue;
+        ctx.strokeStyle = pal.grid; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(40, gy); ctx.lineTo(CW - 40, gy); ctx.stroke();
+      }
+    }
+
+    // Room polygon points (in inches)
+    var cut = room.getCutoutRect ? room.getCutoutRect() : null;
+    var polyPts;
+    if (cut) {
+      if (cut.corner === 'back-right') {
+        polyPts = [[-hw, -hd], [cut.xMin, -hd], [cut.xMin, cut.zMax], [hw, cut.zMax], [hw, hd], [-hw, hd]];
+      } else if (cut.corner === 'back-left') {
+        polyPts = [[cut.xMax, -hd], [hw, -hd], [hw, hd], [-hw, hd], [-hw, cut.zMax], [cut.xMax, cut.zMax]];
+      } else if (cut.corner === 'front-right') {
+        polyPts = [[-hw, -hd], [hw, -hd], [hw, cut.zMin], [cut.xMin, cut.zMin], [cut.xMin, hd], [-hw, hd]];
+      } else {
+        polyPts = [[-hw, -hd], [hw, -hd], [hw, hd], [cut.xMax, hd], [cut.xMax, cut.zMin], [-hw, cut.zMin]];
+      }
+    } else {
+      polyPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+    }
+
+    // Fill floor footprint
+    ctx.beginPath();
+    polyPts.forEach(function(pt, i) {
+      if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
+      else ctx.lineTo(toX(pt[0]), toY(pt[1]));
+    });
+    ctx.closePath();
+    ctx.fillStyle = pal.floorFill;
+    ctx.fill();
+
+    // Draw Furniture (rugs first, then floor/wall items)
+    var furn = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
+    var rugs = furn.filter(function(f) { return f.isRug; });
+    var solids = furn.filter(function(f) { return !f.isRug; });
+
+    function drawFurnItem(it) {
+      ctx.save();
+      ctx.translate(toX(it.x), toY(it.z));
+      ctx.rotate(-(it.rotY || 0) * Math.PI / 180);
+      var fw = (it.w || 24) * scale;
+      var fd = (it.d || 24) * scale;
+      ctx.fillStyle = it.isRug ? pal.rugFill : pal.furnFill;
+      ctx.strokeStyle = it.isRug ? pal.rugStroke : pal.furnStroke;
+      ctx.lineWidth = it.isRug ? 1.5 : 2;
+      if (it.isRug) ctx.setLineDash([6, 4]);
+      ctx.fillRect(-fw / 2, -fd / 2, fw, fd);
+      ctx.strokeRect(-fw / 2, -fd / 2, fw, fd);
+      ctx.setLineDash([]);
+      // Front-edge indicator tick
+      if (!it.isRug) {
+        ctx.beginPath();
+        ctx.moveTo(-Math.min(12, fw * 0.2), fd / 2 - 4);
+        ctx.lineTo(Math.min(12, fw * 0.2), fd / 2 - 4);
+        ctx.stroke();
+      }
+      ctx.fillStyle = pal.text;
+      ctx.font = '600 12px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var lbl = String(it.name || it.catalogId || 'Item').slice(0, 18);
+      ctx.fillText(lbl, 0, -6);
+      ctx.fillStyle = pal.muted;
+      ctx.font = '10px "Segoe UI", sans-serif';
+      ctx.fillText(Math.round(it.w) + '"×' + Math.round(it.d) + '"', 0, 8);
+      ctx.restore();
+    }
+    rugs.forEach(drawFurnItem);
+    solids.forEach(drawFurnItem);
+
+    // Draw Perimeter Walls
+    ctx.beginPath();
+    polyPts.forEach(function(pt, i) {
+      if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
+      else ctx.lineTo(toX(pt[0]), toY(pt[1]));
+    });
+    ctx.closePath();
+    ctx.strokeStyle = pal.wall;
+    ctx.lineWidth = Math.max(5, 4.5 * scale);
+    ctx.lineJoin = 'miter';
+    ctx.stroke();
+
+    // Draw Openings (Custom Room or Porch)
+    function drawOpeningSymbol(x1, z1, x2, z2, type, swingDirX, swingDirZ) {
+      var px1 = toX(x1), py1 = toY(z1), px2 = toX(x2), py2 = toY(z2);
+      // Clear wall segment
+      ctx.strokeStyle = pal.bg;
+      ctx.lineWidth = Math.max(7, 5.5 * scale);
+      ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+
+      if (type === 'window') {
+        ctx.strokeStyle = pal.win;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = pal.wall;
+        var dx = px2 - px1, dy = py2 - py1, len = Math.hypot(dx, dy) || 1;
+        var nx = -dy / len * 3, ny = dx / len * 3;
+        ctx.beginPath(); ctx.moveTo(px1 + nx, py1 + ny); ctx.lineTo(px2 + nx, py2 + ny); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(px1 - nx, py1 - ny); ctx.lineTo(px2 - nx, py2 - ny); ctx.stroke();
+      } else if (type === 'archway') {
+        ctx.strokeStyle = pal.muted;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        // Door / French door with swing arc
+        var dLen = Math.hypot(px2 - px1, py2 - py1);
+        ctx.strokeStyle = pal.door;
+        ctx.lineWidth = 2;
+        if (type === 'french-door') {
+          var r = dLen / 2;
+          var ang = Math.atan2(py2 - py1, px2 - px1);
+          var perp = ang + Math.PI / 2;
+          if (Math.cos(perp) * swingDirX + Math.sin(perp) * swingDirZ < 0) perp = ang - Math.PI / 2;
+          ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px1 + Math.cos(perp) * r, py1 + Math.sin(perp) * r); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(px2, py2); ctx.lineTo(px2 + Math.cos(perp) * r, py2 + Math.sin(perp) * r); ctx.stroke();
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.arc(px1, py1, r, Math.min(ang, perp), Math.max(ang, perp)); ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          var ang2 = Math.atan2(py2 - py1, px2 - px1);
+          var perp2 = ang2 + Math.PI / 2;
+          if (Math.cos(perp2) * swingDirX + Math.sin(perp2) * swingDirZ < 0) perp2 = ang2 - Math.PI / 2;
+          ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px1 + Math.cos(perp2) * dLen, py1 + Math.sin(perp2) * dLen); ctx.stroke();
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          var a0 = Math.min(ang2, perp2), a1 = Math.max(ang2, perp2);
+          if (a1 - a0 > Math.PI) ctx.arc(px1, py1, dLen, a1, a0 + Math.PI * 2);
+          else ctx.arc(px1, py1, dLen, a0, a1);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
+
+    if (isCustom && spec && Array.isArray(spec.openings)) {
+      var cw = rw, cd = rd;
+      var cutW = cut ? (cut.xMax - cut.xMin) : 0;
+      var cutD = cut ? (cut.zMax - cut.zMin) : 0;
+      spec.openings.forEach(function(op) {
+        var ow = Number(op.w) || 36, off = Number(op.offset) || 0;
+        if (op.wall === 'back') {
+          var bx = cut && cut.corner === 'back-right' ? -cutW / 2 : (cut && cut.corner === 'back-left' ? cutW / 2 : 0);
+          drawOpeningSymbol(bx + off - ow / 2, -hd, bx + off + ow / 2, -hd, op.type, 0, 1);
+        } else if (op.wall === 'front') {
+          var fx = cut && cut.corner === 'front-right' ? -cutW / 2 : (cut && cut.corner === 'front-left' ? cutW / 2 : 0);
+          drawOpeningSymbol(fx + off - ow / 2, hd, fx + off + ow / 2, hd, op.type, 0, -1);
+        } else if (op.wall === 'left') {
+          var lz = cut && cut.corner === 'back-left' ? cutD / 2 : (cut && cut.corner === 'front-left' ? -cutD / 2 : 0);
+          drawOpeningSymbol(-hw, lz + off - ow / 2, -hw, lz + off + ow / 2, op.type, 1, 0);
+        } else if (op.wall === 'right') {
+          var rz = cut && cut.corner === 'back-right' ? cutD / 2 : (cut && cut.corner === 'front-right' ? -cutD / 2 : 0);
+          drawOpeningSymbol(hw, rz + off - ow / 2, hw, rz + off + ow / 2, op.type, -1, 0);
+        }
+      });
+    } else if (!isCustom && room.doors) {
+      // Porch French doors & Masonite door + window bays
+      drawOpeningSymbol(room.doors.french.xLeft, -hd, room.doors.french.xRight, -hd, 'french-door', 0, -1);
+      drawOpeningSymbol(hw, room.doors.masonite.zMin, hw, room.doors.masonite.zMax, 'door', -1, 0);
+      // Porch 3 main wall windows, 3 smaller wall windows, 2 door wall windows
+      drawOpeningSymbol(-74, hd, -26, hd, 'window', 0, -1);
+      drawOpeningSymbol(-24, hd, 24, hd, 'window', 0, -1);
+      drawOpeningSymbol(26, hd, 74, hd, 'window', 0, -1);
+      drawOpeningSymbol(-hw, -63, -hw, -27, 'window', 1, 0);
+      drawOpeningSymbol(-hw, -18, -hw, 18, 'window', 1, 0);
+      drawOpeningSymbol(-hw, 27, -hw, 63, 'window', 1, 0);
+      drawOpeningSymbol(hw, -40, hw, -9, 'window', -1, 0);
+      drawOpeningSymbol(hw, 35, hw, 67, 'window', -1, 0);
+    }
+
+    // Draw Interior Partitions (Closets, Archway Walls, Half-Walls)
+    if (isCustom && spec && Array.isArray(spec.partitions)) {
+      spec.partitions.forEach(function(pt) {
+        var axis = pt.axis === 'z' ? 'z' : 'x';
+        var s0 = Number(pt.start) || 0, s1 = Number(pt.end) || 0, pos = Number(pt.pos) || 0;
+        if (s1 < s0) { var t = s0; s0 = s1; s1 = t; }
+        var isHalf = (Number(pt.h) || rh) < rh - 2;
+        ctx.strokeStyle = pal.partWall;
+        ctx.lineWidth = Math.max(4, (Number(pt.thick) || 4.5) * scale);
+        if (isHalf) ctx.setLineDash([8, 4]);
+        ctx.beginPath();
+        if (axis === 'x') { ctx.moveTo(toX(s0), toY(pos)); ctx.lineTo(toX(s1), toY(pos)); }
+        else { ctx.moveTo(toX(pos), toY(s0)); ctx.lineTo(toX(pos), toY(s1)); }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (pt.opening && pt.opening.type && pt.opening.type !== 'none') {
+          var mid = (s0 + s1) / 2 + (Number(pt.opening.offset) || 0);
+          var ow = Number(pt.opening.w) || 30;
+          var oType = pt.opening.type === 'pass-through' ? 'window' : pt.opening.type;
+          if (axis === 'x') drawOpeningSymbol(mid - ow / 2, pos, mid + ow / 2, pos, oType, 0, 1);
+          else drawOpeningSymbol(pos, mid - ow / 2, pos, mid + ow / 2, oType, 1, 0);
+        }
+      });
+    }
+
+    // Draw Electrical Devices & Runs (if any)
+    var elecState = (TV.Electrical && TV.Electrical.exportState) ? TV.Electrical.exportState() : null;
+    if (elecState && Array.isArray(elecState.devices) && elecState.devices.length) {
+      if (Array.isArray(elecState.runs)) {
+        ctx.strokeStyle = pal.elec;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        elecState.runs.forEach(function(run) {
+          if (!Array.isArray(run.pts) || run.pts.length < 2) return;
+          ctx.beginPath();
+          run.pts.forEach(function(p, idx) {
+            if (idx === 0) ctx.moveTo(toX(p[0]), toY(p[2]));
+            else ctx.lineTo(toX(p[0]), toY(p[2]));
+          });
+          ctx.stroke();
+        });
+        ctx.setLineDash([]);
+      }
+      elecState.devices.forEach(function(d) {
+        var ex = toX(d.x || 0), ey = toY(d.z || 0);
+        ctx.fillStyle = pal.bg;
+        ctx.strokeStyle = pal.elec;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(ex, ey, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = pal.elec;
+        ctx.font = '700 9px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        var sym = d.type && d.type.indexOf('switch') >= 0 ? 'S' : d.type && d.type.indexOf('fan') >= 0 ? 'F' : d.type && d.type.indexOf('recessed') >= 0 ? 'L' : '⚡';
+        ctx.fillText(sym, ex, ey + 0.5);
+      });
+    }
+
+    // Zone Labels
+    if (isCustom && spec && Array.isArray(spec.zones)) {
+      spec.zones.forEach(function(z) {
+        if (!z || !z.label) return;
+        ctx.fillStyle = pal.zone;
+        ctx.font = '700 15px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(z.label).toUpperCase(), toX(z.x || 0), toY(z.z || 0));
+      });
+    }
+
+    // Dimension Callout Lines (Top Width & Left Depth + L-Cutout dims)
+    function drawDimLine(x1, y1, x2, y2, label, vertical) {
+      ctx.strokeStyle = pal.dim;
+      ctx.fillStyle = pal.dim;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      // End ticks
+      if (vertical) {
+        ctx.beginPath(); ctx.moveTo(x1 - 6, y1); ctx.lineTo(x1 + 6, y1); ctx.moveTo(x2 - 6, y2); ctx.lineTo(x2 + 6, y2); ctx.stroke();
+        ctx.save();
+        ctx.translate(x1 - 16, (y1 + y2) / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.font = '700 14px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.beginPath(); ctx.moveTo(x1, y1 - 6); ctx.lineTo(x1, y1 + 6); ctx.moveTo(x2, y2 - 6); ctx.lineTo(x2, y2 + 6); ctx.stroke();
+        ctx.font = '700 14px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, (x1 + x2) / 2, y1 - 10);
+      }
+    }
+    drawDimLine(toX(-hw), toY(-hd) - 40, toX(hw), toY(-hd) - 40, fmtFtIn(rw), false);
+    drawDimLine(toX(-hw) - 42, toY(-hd), toX(-hw) - 42, toY(hd), fmtFtIn(rd), true);
+    if (cut) {
+      drawDimLine(toX(cut.xMin), toY(cut.zMin) - 18, toX(cut.xMax), toY(cut.zMin) - 18, 'Cut ' + Math.round(cut.xMax - cut.xMin) + '"×' + Math.round(cut.zMax - cut.zMin) + '"', false);
+    }
+
+    // Compute exact net square footage
+    var grossArea = (rw * rd) / 144;
+    var cutArea = cut ? ((cut.xMax - cut.xMin) * (cut.zMax - cut.zMin)) / 144 : 0;
+    var netSqFt = Math.max(1, grossArea - cutArea);
+
+    // Architectural Title Block (Bottom-Right)
+    var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
+    var prof = TV.Projects && TV.Projects.getActiveProfile ? TV.Projects.getActiveProfile() : null;
+    var tbW = 470, tbH = 124, tbX = CW - 36 - tbW, tbY = CH - 36 - tbH;
+    ctx.fillStyle = dark ? 'rgba(11,29,58,0.92)' : '#ffffff';
+    ctx.fillRect(tbX, tbY, tbW, tbH);
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(tbX, tbY, tbW, tbH);
+
+    ctx.fillStyle = pal.text;
+    ctx.font = '700 20px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('TIMMS VISION — 2D FLOORPLAN', tbX + 16, tbY + 30);
+    ctx.font = '600 15px "Segoe UI", sans-serif';
+    ctx.fillStyle = pal.dim;
+    ctx.fillText((proj ? proj.name : 'My Porch') + (prof ? ('  •  ' + prof.name) : ''), tbX + 16, tbY + 56);
+    ctx.fillStyle = pal.muted;
+    ctx.font = '13px "Segoe UI", sans-serif';
+    ctx.fillText('Size: ' + fmtFtIn(rw) + ' × ' + fmtFtIn(rd) + '  |  Ceiling: ' + Math.round(rh) + '"', tbX + 16, tbY + 80);
+    ctx.fillText('Area: ' + netSqFt.toFixed(1) + ' sq ft  |  Items: ' + furn.length + '  |  ' + new Date().toLocaleDateString(), tbX + 16, tbY + 102);
+
+    // Legend (Bottom-Left)
+    ctx.fillStyle = pal.muted;
+    ctx.font = '600 12px "Segoe UI", sans-serif';
+    ctx.fillText('LEGEND:  ■ Wall   ━ Window (Yellow)   ◠ Door Swing (Green)   □ Furniture (Blue)   ⚡ Electrical (Pink)', 48, CH - 48);
+
+    return c;
+  }
+
+  function openBlueprintModal() {
+    var modal = document.getElementById('profile-modal');
+    if (!modal) return;
+    var currentTheme = 'light';
+
+    function drawIntoModal() {
+      var canvas = renderBlueprintCanvas(currentTheme);
+      var dataUrl = canvas.toDataURL('image/png');
+      var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
+      var safeName = (proj ? proj.name : 'floorplan').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+      modal.innerHTML =
+        '<div class="modal-card" style="width:min(760px,95vw);max-height:92vh;overflow:auto;">' +
+          '<div class="modal-head">' +
+            '<h3>📐 2D Architectural Blueprint</h3>' +
+            '<button class="icon-btn" id="bp-close" title="Close">✕</button>' +
+          '</div>' +
+          '<div class="mini-row" style="margin-bottom:8px;">' +
+            '<button class="mini-btn' + (currentTheme === 'light' ? ' primary' : '') + '" id="bp-light">Print White CAD</button>' +
+            '<button class="mini-btn' + (currentTheme === 'blueprint' ? ' primary' : '') + '" id="bp-dark">Classic Blueprint Navy</button>' +
+            '<button class="mini-btn primary" id="bp-dl">⬇ Download PNG</button>' +
+            '<button class="mini-btn" id="bp-print">🖨 Print / Save PDF</button>' +
+          '</div>' +
+          '<div style="border:1px solid var(--panel-border);border-radius:8px;overflow:hidden;background:#0f172a;">' +
+            '<img src="' + dataUrl + '" alt="2D Blueprint" style="width:100%;display:block;" />' +
+          '</div>' +
+        '</div>';
+
+      modal.classList.add('show');
+      document.getElementById('bp-close').onclick = function() { modal.classList.remove('show'); };
+      document.getElementById('bp-light').onclick = function() { currentTheme = 'light'; drawIntoModal(); };
+      document.getElementById('bp-dark').onclick = function() { currentTheme = 'blueprint'; drawIntoModal(); };
+      document.getElementById('bp-dl').onclick = function() {
+        var a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = 'timms-vision-' + safeName + '-blueprint.png';
+        a.click();
+        if (TV.showToast) TV.showToast('Downloaded 2D Blueprint PNG');
+      };
+      document.getElementById('bp-print').onclick = function() {
+        var w = window.open('', '_blank', 'width=1024,height=780');
+        if (!w) { if (TV.showToast) TV.showToast('Allow popups to print/save PDF'); return; }
+        w.document.write('<!DOCTYPE html><html><head><title>Timms Vision Blueprint</title><style>@page{size:landscape;margin:0.3in;}body{margin:0;display:flex;align-items:center;justify-content:center;background:#fff;}img{max-width:100%;max-height:100vh;}</style></head><body><img src="' + dataUrl + '" onload="setTimeout(function(){window.print();},150);" /></body></html>');
+        w.document.close();
+      };
+    }
+
+    drawIntoModal();
+  }
+
+  TV.Blueprint = {
+    openModal: openBlueprintModal,
+    renderCanvas: renderBlueprintCanvas
+  };
+})();
