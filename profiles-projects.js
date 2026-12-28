@@ -161,6 +161,10 @@
     if (proj.type !== 'custom' && TV.getFramingConfig) {
       proj.framingConfig = TV.getFramingConfig();
     }
+    if (proj.type === 'custom' && TV.getRoomSpec) {
+      var curSpec = TV.getRoomSpec();
+      if (curSpec) proj.roomSpec = curSpec;
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -222,7 +226,7 @@
       if (TV.setRoomMode) {
         if (proj.type === 'custom') {
           var rd = proj.roomDims || { w: 144, d: 120, h: 96 };
-          TV.setRoomMode({ type: 'custom', w: rd.w, d: rd.d, h: rd.h });
+          TV.setRoomMode({ type: 'custom', w: rd.w, d: rd.d, h: rd.h, roomSpec: proj.roomSpec || null });
         } else {
           TV.setRoomMode({ type: 'porch' });
         }
@@ -774,6 +778,7 @@
           '<select class="select-input" id="new-proj-type">' +
             '<option value="porch">My Porch (161-1/2" × 141-3/4")</option>' +
             '<option value="custom">Custom Room (W" × D" × H")</option>' +
+            '<option value="ai-room">✨ Generate From Room Photos / PDF (AI)</option>' +
           '</select>' +
         '</div>' +
         '<div id="custom-room-dims" style="display:none;margin-top:6px;">' +
@@ -787,6 +792,13 @@
             '<div class="dim-field">Depth "<input type="number" id="new-rm-d" min="48" max="480" value="120" /></div>' +
             '<div class="dim-field">Height "<input type="number" id="new-rm-h" min="72" max="144" value="96" /></div>' +
           '</div>' +
+        '</div>' +
+        '<div id="ai-room-box" style="display:none;margin-top:6px;">' +
+          '<div style="font-size:10.5px;color:var(--muted);line-height:1.35;margin-bottom:5px;">Upload 1+ photos of the room and/or a PDF floorplan. Dimensions above are optional — leave blank to let AI estimate them!</div>' +
+          '<div class="ai-dropzone" id="proj-ai-drop" style="margin-top:0;padding:8px;">📷 Drop or click to upload any room photos (JPG/PNG/HEIC/WebP) or PDF</div>' +
+          '<input type="file" id="proj-ai-files" accept="image/*,.heic,.heif,.webp,.jpg,.jpeg,.png,.gif,.bmp,.avif,.pdf,application/pdf" multiple style="display:none;" />' +
+          '<div class="ai-thumbs" id="proj-ai-thumbs"></div>' +
+          '<textarea class="ai-textarea" id="proj-ai-notes" style="min-height:46px;margin-top:6px;" placeholder="Optional notes: e.g. hardwood floors, 2 windows on right wall, add sectional & rug..."></textarea>' +
         '</div>' +
         '<div class="mini-row" style="margin-top:7px;">' +
           '<button class="mini-btn primary" id="btn-create-proj">+ Create Project</button>' +
@@ -812,8 +824,71 @@
 
     var typeSel = document.getElementById('new-proj-type');
     var dimsWrap = document.getElementById('custom-room-dims');
+    var aiBox = document.getElementById('ai-room-box');
+    var createBtn = document.getElementById('btn-create-proj');
+    var projFiles = [];
+
+    function renderProjThumbs() {
+      var tw = document.getElementById('proj-ai-thumbs');
+      if (!tw) return;
+      tw.innerHTML = '';
+      projFiles.forEach(function(a) {
+        var d = document.createElement('div');
+        d.className = 'ai-thumb';
+        if (a.isPdf) {
+          d.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;font-size:9px;color:#e0f2fe;background:rgba(14,165,233,0.18);border-color:var(--accent);text-align:center;';
+          d.innerHTML = '<div style="font-size:16px;line-height:1;">📄</div><div style="max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;">PDF</div><button title="Remove">×</button>';
+        } else {
+          d.innerHTML = '<img src="' + a.dataUrl + '" alt="" /><button title="Remove">×</button>';
+        }
+        d.querySelector('button').onclick = function() {
+          projFiles = projFiles.filter(function(x) { return x.id !== a.id; });
+          renderProjThumbs();
+        };
+        tw.appendChild(d);
+      });
+    }
+
+    function addProjFileList(list) {
+      if (!list || !list.length || !TV.AIStudio || !TV.AIStudio.readAttachmentFile) return;
+      Array.prototype.slice.call(list, 0, 6).forEach(function(f) {
+        TV.AIStudio.readAttachmentFile(f, function(att) {
+          projFiles.push(att);
+          if (projFiles.length > 6) projFiles.shift();
+          renderProjThumbs();
+        });
+      });
+    }
+
+    var pDrop = document.getElementById('proj-ai-drop');
+    var pFinp = document.getElementById('proj-ai-files');
+    if (pDrop && pFinp) {
+      pDrop.onclick = function() { pFinp.click(); };
+      pFinp.onchange = function() { addProjFileList(this.files); this.value = ''; };
+      pDrop.ondragover = function(e) { e.preventDefault(); pDrop.classList.add('over'); };
+      pDrop.ondragleave = function() { pDrop.classList.remove('over'); };
+      pDrop.ondrop = function(e) { e.preventDefault(); pDrop.classList.remove('over'); addProjFileList(e.dataTransfer && e.dataTransfer.files); };
+    }
+
     typeSel.onchange = function() {
-      dimsWrap.style.display = this.value === 'custom' ? 'block' : 'none';
+      var v = this.value;
+      dimsWrap.style.display = (v === 'custom' || v === 'ai-room') ? 'block' : 'none';
+      if (aiBox) aiBox.style.display = (v === 'ai-room') ? 'block' : 'none';
+      if (v === 'ai-room') {
+        // Clear dims to placeholder so user can either leave blank (AI estimates) or type exact measurements
+        document.getElementById('new-rm-w').value = '';
+        document.getElementById('new-rm-d').value = '';
+        document.getElementById('new-rm-h').value = '';
+        document.getElementById('new-rm-w').placeholder = 'Auto';
+        document.getElementById('new-rm-d').placeholder = 'Auto';
+        document.getElementById('new-rm-h').placeholder = 'Auto';
+        createBtn.textContent = '✨ Create & Generate 3D Room';
+      } else {
+        if (!document.getElementById('new-rm-w').value) document.getElementById('new-rm-w').value = '144';
+        if (!document.getElementById('new-rm-d').value) document.getElementById('new-rm-d').value = '120';
+        if (!document.getElementById('new-rm-h').value) document.getElementById('new-rm-h').value = '96';
+        createBtn.textContent = '+ Create Project';
+      }
     };
 
     dimsWrap.querySelectorAll('.ai-chip').forEach(function(chip) {
@@ -825,10 +900,36 @@
       };
     });
 
-    document.getElementById('btn-create-proj').onclick = function() {
+    createBtn.onclick = function() {
       snapshotCurrentProjectIntoProfile();
       var pType = typeSel.value;
       var rawName = document.getElementById('new-proj-name').value.trim();
+
+      if (pType === 'ai-room') {
+        var rwVal = Number(document.getElementById('new-rm-w').value) || 0;
+        var rdVal = Number(document.getElementById('new-rm-d').value) || 0;
+        var rhVal = Number(document.getElementById('new-rm-h').value) || 0;
+        var notes = (document.getElementById('proj-ai-notes').value || '').trim();
+        if (!projFiles.length && !notes && !rwVal && !rdVal) {
+          if (TV.showToast) TV.showToast('Upload photo(s)/PDF, add notes, or enter dimensions first.');
+          return;
+        }
+        createBtn.disabled = true;
+        createBtn.textContent = '✨ Generating 3D Room...';
+        if (TV.AIStudio && TV.AIStudio.generateRoomFromFiles) {
+          TV.AIStudio.generateRoomFromFiles({
+            projectName: rawName,
+            dims: { w: rwVal || undefined, d: rdVal || undefined, h: rhVal || undefined },
+            prompt: notes,
+            files: projFiles.map(function(a) { return a.dataUrl; })
+          }).finally(function() {
+            createBtn.disabled = false;
+            createBtn.textContent = '✨ Create & Generate 3D Room';
+          });
+        }
+        return;
+      }
+
       var now = new Date().toISOString();
       var newProj;
       if (pType === 'custom') {
@@ -840,10 +941,12 @@
           name: rawName || ('Custom Room (' + Math.round(rw / 12) + "'×" + Math.round(rd / 12) + "')"),
           type: 'custom',
           roomDims: { w: rw, d: rd, h: rh },
+          roomSpec: { w: rw, d: rd, h: rh, wallColor: '#e9e6df', trimColor: '#ffffff', floorType: 'hardwood', openings: [] },
           stage: 'finished',
           colors: null,
           doorSwings: { french: 'inswing', masonite: 'inswing' },
           items: [],
+          electrical: { devices: [], runs: [], showOverlay: true },
           createdAt: now,
           updatedAt: now
         };
@@ -1001,9 +1104,43 @@
     TV.Auth.boot();
   }
 
+  function createGeneratedRoomProject(opts) {
+    if (!activeProfile || !opts || !opts.roomSpec) return null;
+    snapshotCurrentProjectIntoProfile();
+    var rs = opts.roomSpec;
+    var rw = Math.max(48, Math.min(480, Number(rs.w) || 144));
+    var rd = Math.max(48, Math.min(480, Number(rs.d) || 120));
+    var rh = Math.max(72, Math.min(144, Number(rs.h) || 96));
+    var now = new Date().toISOString();
+    var newProj = {
+      id: 'proj-' + Date.now(),
+      name: String(opts.name || 'AI Generated Room').trim().slice(0, 60),
+      type: 'custom',
+      roomDims: { w: rw, d: rd, h: rh },
+      roomSpec: Object.assign({}, rs, { w: rw, d: rd, h: rh }),
+      stage: 'finished',
+      colors: null,
+      doorSwings: { french: 'inswing', masonite: 'inswing' },
+      items: [],
+      electrical: { devices: [], runs: [], showOverlay: true },
+      createdAt: now,
+      updatedAt: now
+    };
+    activeProfile.projects.unshift(newProj);
+    applyProjectToScene(newProj, true);
+    if (Array.isArray(opts.actions) && opts.actions.length && TV.AIStudio && TV.AIStudio.applyActions) {
+      TV.AIStudio.applyActions(opts.actions, opts.summary || '');
+    }
+    snapshotCurrentProjectIntoProfile();
+    syncProfileToCloud(false);
+    if (TV.showToast) TV.showToast('Generated 3D room "' + newProj.name + '"!');
+    return newProj;
+  }
+
   TV.Projects = {
     openProfileModal: openProfileModal,
     switchProfile: switchProfile,
+    createGeneratedRoomProject: createGeneratedRoomProject,
     syncNow: function() { return syncProfileToCloud(true); },
     scheduleAutoSave: scheduleAutoSave,
     getActiveProfile: function() { return activeProfile; },

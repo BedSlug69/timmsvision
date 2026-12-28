@@ -368,10 +368,15 @@
     attachments.forEach(function(att) {
       var d = document.createElement('div');
       d.className = 'ai-thumb';
-      d.innerHTML = '<img src="' + att.dataUrl + '" alt="' + escHtml(att.name) + '" />';
+      if (att.isPdf || att.rawBadge) {
+        d.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;font-size:9px;color:#e0f2fe;background:rgba(14,165,233,0.18);border-color:var(--accent);text-align:center;';
+        d.innerHTML = '<div style="font-size:15px;line-height:1;">' + (att.isPdf ? '📄' : '🖼️') + '</div><div style="max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="' + escHtml(att.name) + '">' + escHtml(att.isPdf ? 'PDF' : (att.rawBadge || 'IMG')) + '</div>';
+      } else {
+        d.innerHTML = '<img src="' + att.dataUrl + '" alt="' + escHtml(att.name) + '" />';
+      }
       var btn = document.createElement('button');
       btn.textContent = '×';
-      btn.title = 'Remove photo';
+      btn.title = 'Remove file';
       btn.onclick = function() {
         attachments = attachments.filter(function(x) { return x.id !== att.id; });
         renderAttachments();
@@ -381,9 +386,44 @@
     });
   }
 
+  function isSupportedUpload(file) {
+    if (!file) return false;
+    var t = String(file.type || '').toLowerCase();
+    var n = String(file.name || '').toLowerCase();
+    if (t.indexOf('image/') === 0 || t === 'application/pdf') return true;
+    return /\.(jpe?g|png|webp|heic|heif|gif|bmp|avif|tiff?|pdf)$/i.test(n);
+  }
+
+  function readAttachmentFile(file, cb) {
+    if (!isSupportedUpload(file)) return;
+    var t = String(file.type || '').toLowerCase();
+    var n = String(file.name || '').toLowerCase();
+    var isPdf = t === 'application/pdf' || /\.pdf$/i.test(n);
+    if (isPdf) {
+      if (file.size > 6 * 1024 * 1024) {
+        if (TV.showToast) TV.showToast('PDF too large (max 6 MB)');
+        return;
+      }
+      var r = new FileReader();
+      r.onload = function() {
+        cb({
+          id: 'pdf-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+          name: file.name || 'floorplan.pdf',
+          dataUrl: String(r.result),
+          isPdf: true,
+          w: 0, h: 0
+        });
+      };
+      r.readAsDataURL(file);
+      return;
+    }
+    downscaleImageFile(file, cb);
+  }
+
   function downscaleImageFile(file, cb) {
     var reader = new FileReader();
     reader.onload = function() {
+      var rawDataUrl = String(reader.result || '');
       var img = new Image();
       img.onload = function() {
         var maxSide = 1024;
@@ -405,22 +445,40 @@
         });
       };
       img.onerror = function() {
-        if (TV.showToast) TV.showToast('Could not read image file');
+        // Fallback for HEIC / HEIF / RAW formats that browser canvas can't decode directly — send raw bytes to Gemini!
+        var ext = (String(file.name || '').split('.').pop() || 'HEIC').toUpperCase().slice(0, 5);
+        var fixedUrl = rawDataUrl;
+        if (fixedUrl.indexOf('data:application/octet-stream') === 0 || fixedUrl.indexOf('data:;base64,') === 0) {
+          var mime = /\.heif$/i.test(file.name || '') ? 'image/heif' : 'image/heic';
+          fixedUrl = fixedUrl.replace(/^data:[^;]*;/, 'data:' + mime + ';');
+        }
+        cb({
+          id: 'img-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+          name: file.name || 'photo.heic',
+          dataUrl: fixedUrl,
+          rawBadge: ext,
+          w: 0,
+          h: 0
+        });
       };
-      img.src = String(reader.result);
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   }
 
   function ingestFiles(fileList) {
     if (!fileList || !fileList.length) return;
-    Array.prototype.slice.call(fileList, 0, 4).forEach(function(file) {
-      if (!file.type || file.type.indexOf('image/') !== 0) return;
-      downscaleImageFile(file, function(att) {
+    Array.prototype.slice.call(fileList, 0, 6).forEach(function(file) {
+      if (!isSupportedUpload(file)) return;
+      readAttachmentFile(file, function(att) {
         attachments.push(att);
-        if (attachments.length > 4) attachments.shift();
+        if (attachments.length > 6) attachments.shift();
         renderAttachments();
-        // Prepare Imported Photo Card automatically so Local Mode works instantaneously
+        if (att.isPdf) {
+          addLog('Attached PDF "' + att.name + '" — click "🏠 Generate New 3D Room" or "Apply to 3D Room".');
+          if (TV.showToast) TV.showToast('Attached PDF: ' + att.name);
+          return;
+        }
         var ratio = att.w && att.h ? att.w / att.h : 1;
         var defaultH = 36;
         var defaultW = Math.max(12, Math.min(84, Math.round(defaultH * ratio)));
@@ -429,7 +487,7 @@
         pendingImport = {
           name: cleanName,
           url: '',
-          imageDataUrl: att.dataUrl,
+          imageDataUrl: att.rawBadge ? '' : att.dataUrl,
           w: defaultW,
           d: 14,
           h: defaultH,
@@ -437,10 +495,10 @@
           isRug: false,
           catalogId: null,
           colors: { primary: '#d4c8b8', accent: '#64748b', wood: '#9e7448' },
-          note: 'Photo ready! Adjust W×D×H below to place as a scaled 3D item or save to Custom.'
+          note: 'Photo ready! Place as a 3D item below, OR click "🏠 Generate New 3D Room from Photos / PDF" to build a full 3D room.'
         };
         renderImportCard();
-        addLog('Attached photo "' + att.name + '" — ready to place or analyze.');
+        addLog('Attached "' + att.name + '" — ready to generate a 3D room or place as a custom item.');
       });
     });
   }
@@ -961,6 +1019,103 @@
     if (os) os.onclick = function() { modal.classList.remove('show'); openSettingsModal(); };
   }
 
+  // ---- Generate Full 3D Custom Room From Photos / PDF / Dimensions ----
+  function generateRoomFromFiles(opts) {
+    opts = opts || {};
+    var filesArr = Array.isArray(opts.files) ? opts.files : attachments.map(function(a) { return a.dataUrl; });
+    var promptText = String(opts.prompt || '').trim();
+    var dims = opts.dims || {};
+    var projectName = String(opts.projectName || '').trim();
+
+    if (!filesArr.length && !promptText && !dims.w && !dims.d) {
+      if (TV.showToast) TV.showToast('Attach room photo(s) or a PDF, or describe/measure the room first.');
+      return Promise.resolve({ ok: false });
+    }
+
+    var payload = {
+      mode: 'generate_room',
+      projectName: projectName,
+      dims: dims,
+      prompt: promptText,
+      files: filesArr.slice(0, 6),
+      catalogSummary: Catalog.getCatalogSummary(),
+      apiKey: settings.apiKey || '',
+      model: settings.model
+    };
+
+    return fetch('/api/ai-studio', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: functionHeaders(),
+      body: JSON.stringify(payload)
+    }).then(function(r) {
+      return r.json().catch(function() { return null; }).then(function(d) { return { ok: r.ok, status: r.status, data: d }; });
+    }).then(function(res) {
+      if (res.ok && res.data && res.data.ok && res.data.roomSpec) {
+        serverUnlocked = true;
+        serverNeedsPasscode = false;
+        setUnlockBoxVisible(false);
+        updateStatusBadge();
+        if (TV.Projects && TV.Projects.createGeneratedRoomProject) {
+          TV.Projects.createGeneratedRoomProject({
+            name: res.data.projectName || projectName || 'AI Generated Room',
+            roomSpec: res.data.roomSpec,
+            actions: res.data.actions || [],
+            summary: res.data.summary || ''
+          });
+        }
+        addLog('🏠 Generated 3D room "' + (res.data.projectName || 'AI Room') + '": ' + (res.data.summary || ''));
+        return { ok: true, data: res.data };
+      }
+      if (res.status === 401) {
+        if (TV.Auth && TV.Auth.showAuthScreen) TV.Auth.showAuthScreen({ mode: 'login', info: 'Sign in to generate 3D rooms from photos or PDFs.' });
+        return { ok: false, error: 'Sign in required' };
+      }
+      // Local static fallback (e.g. offline/localhost testing)
+      var fw = Math.max(48, Math.min(480, Number(dims.w) || 168));
+      var fd = Math.max(48, Math.min(480, Number(dims.d) || 144));
+      var fh = Math.max(72, Math.min(144, Number(dims.h) || 96));
+      var fallbackSpec = {
+        w: fw, d: fd, h: fh,
+        wallColor: '#eae6df', trimColor: '#ffffff', floorType: 'hardwood', floorColor: '#9a683a',
+        openings: [
+          { wall: 'right', type: 'window', offset: 0, w: 48, h: 48, sillY: 32 },
+          { wall: 'left', type: 'door', offset: 24, w: 32, h: 80, sillY: 0 }
+        ]
+      };
+      if (TV.Projects && TV.Projects.createGeneratedRoomProject) {
+        TV.Projects.createGeneratedRoomProject({
+          name: projectName || ('Custom Room (' + Math.round(fw / 12) + "'×" + Math.round(fd / 12) + "')"),
+          roomSpec: fallbackSpec,
+          actions: [],
+          summary: 'Created local starter room shell (sign in on live cloud app for AI photo/PDF analysis).'
+        });
+      }
+      addLog('Created starter 3D room shell (' + Math.round(fw) + '"×' + Math.round(fd) + '"×' + Math.round(fh) + '").', true);
+      return { ok: true, localFallback: true };
+    }).catch(function(err) {
+      addLog('Room generation failed: ' + (err && err.message ? err.message : 'network error'), true);
+      return { ok: false, error: err && err.message };
+    });
+  }
+
+  function handleGenerateRoomClick() {
+    if (isBusy) return;
+    var promptEl = document.getElementById('ai-prompt');
+    var promptText = promptEl ? promptEl.value.trim() : '';
+    if (!attachments.length && !promptText) {
+      if (TV.showToast) TV.showToast('Drop room photo(s) or a PDF — or describe the room — then click Generate Room.');
+      return;
+    }
+    setBusy(true, 'Building 3D room...');
+    generateRoomFromFiles({
+      prompt: promptText,
+      files: attachments.map(function(a) { return a.dataUrl; })
+    }).finally(function() {
+      setBusy(false);
+    });
+  }
+
   function handleConceptRender() {
     if (isBusy) return;
     var promptEl = document.getElementById('ai-prompt');
@@ -1132,13 +1287,16 @@
 
       '<div class="section">' +
         '<div class="section-title">Unified AI Composer</div>' +
-        '<textarea class="ai-textarea" id="ai-prompt" placeholder="Type room instructions, paste a Wayfair/Amazon/IKEA link, or drop a photo..."></textarea>' +
-        '<div class="ai-dropzone" id="ai-dropzone">Drop or click to attach product/room photos (or Ctrl+V paste)</div>' +
-        '<input type="file" id="ai-file-input" accept="image/*" multiple style="display:none;" />' +
+        '<textarea class="ai-textarea" id="ai-prompt" placeholder="Type room instructions, paste a product link, or drop room photos (JPG/PNG/HEIC/WebP) or a PDF..."></textarea>' +
+        '<div class="ai-dropzone" id="ai-dropzone">Drop or click to attach any photos (JPG, PNG, HEIC, WebP) or PDF</div>' +
+        '<input type="file" id="ai-file-input" accept="image/*,.heic,.heif,.webp,.jpg,.jpeg,.png,.gif,.bmp,.avif,.pdf,application/pdf" multiple style="display:none;" />' +
         '<div class="ai-thumbs" id="ai-thumbs"></div>' +
         '<div class="mini-row" style="margin-top:8px;">' +
           '<button class="mini-btn primary" id="ai-apply-btn">Apply to 3D Room</button>' +
           '<button class="mini-btn" id="ai-render-btn">✨ Concept Render</button>' +
+        '</div>' +
+        '<div class="mini-row" style="margin-top:5px;">' +
+          '<button class="mini-btn" id="ai-genroom-btn" style="border-color:var(--accent);color:var(--accent);">🏠 Generate New 3D Room from Photos / PDF</button>' +
         '</div>' +
       '</div>' +
 
@@ -1173,6 +1331,7 @@
     }
     document.getElementById('ai-apply-btn').addEventListener('click', handleApply);
     document.getElementById('ai-render-btn').addEventListener('click', handleConceptRender);
+    document.getElementById('ai-genroom-btn').addEventListener('click', handleGenerateRoomClick);
 
     // Quick starters
     root.querySelectorAll('.ai-chip').forEach(function(chip) {
@@ -1224,6 +1383,9 @@
   TV.AIStudio = {
     openSettings: openSettingsModal,
     refreshAuth: function() { return verifyServerPasscode(false); },
+    generateRoomFromFiles: generateRoomFromFiles,
+    readAttachmentFile: readAttachmentFile,
+    applyActions: applyActions,
     applyPrompt: function(txt) {
       var el = document.getElementById('ai-prompt');
       if (el) el.value = txt;

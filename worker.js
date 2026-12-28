@@ -981,8 +981,42 @@ async function callGeminiDirect(apiKey, model, payload) {
 }
 
 function parseDataUrlParts(dataUrl) {
-  const m = String(dataUrl || '').match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+  const m = String(dataUrl || '').match(/^data:(image\/[a-zA-Z0-9+.-]+|application\/pdf);base64,(.+)$/);
   return m ? { mimeType: m[1], data: m[2] } : null;
+}
+
+function buildRoomGenSystemPrompt(catalogSummary) {
+  return [
+    'You are Timms Vision AI, an expert residential architect and 3D room reconstruction assistant.',
+    'Analyze the user\'s uploaded room photo(s), PDF floorplan/spec sheet, optional dimensions, and description to reconstruct the room as an interactive 3D custom room + matching starter furniture.',
+    'Respond ONLY with a valid JSON object matching this exact schema:',
+    '{',
+    '  "projectName": "Short descriptive room name (e.g. Basement Playroom, Sunlit Living Room)",',
+    '  "summary": "2-sentence summary of the detected dimensions, finishes, windows/doors, and furniture placed",',
+    '  "roomSpec": {',
+    '    "w": number_inches_48_to_480,',
+    '    "d": number_inches_48_to_480,',
+    '    "h": number_inches_72_to_144,',
+    '    "wallColor": "#hex",',
+    '    "trimColor": "#hex",',
+    '    "floorType": "hardwood" | "carpet" | "tile" | "concrete" | "plywood",',
+    '    "floorColor": "#hex",',
+    '    "accentWall": null | { "wall": "back" | "front" | "left" | "right", "color": "#hex" },',
+    '    "openings": [',
+    '      { "wall": "back" | "front" | "left" | "right", "type": "window" | "door" | "french-door" | "archway", "offset": number_inches_from_wall_center, "w": number_inches, "h": number_inches, "sillY": number_inches_0_for_doors }',
+    '    ]',
+    '  },',
+    '  "actions": [',
+    '    { "type": "add" | "custom", "catalogId": "exact id from catalog if add", "name": "...", "x": num_inches, "z": num_inches, "rotY": deg_0_to_359, "wallY": num, "w": num, "d": num, "h": num, "mount": "floor|wall|ceiling", "isRug": bool, "colors": { "primary": "#hex", "accent": "#hex", "wood": "#hex" }, "blueprint": { "parts": [] } }',
+    '  ]',
+    '}',
+    'COORDINATE RULES (inches, origin at center of room):',
+    '- Back wall is z = -d/2 (rotY=0 faces into room); Front wall is z = +d/2 (rotY=180); Left wall is x = -w/2 (rotY=90); Right wall is x = +w/2 (rotY=-90).',
+    '- If the user supplied explicit dimensions (W, D, H), use those EXACT dimensions! Otherwise estimate realistic residential room dimensions from the photos or PDF.',
+    '- Include visible windows, doors, French doors, or archways in roomSpec.openings on the appropriate walls.',
+    '- Place 3 to 10 key furniture/decor pieces visible in the photos/PDF (or requested by the user) inside the room bounds without blocking doors.',
+    'BUILT-IN CATALOG: ' + JSON.stringify(catalogSummary || [])
+  ].join('\n');
 }
 
 function buildDesignSystemPrompt(roomContext, catalogSummary) {
@@ -1026,10 +1060,87 @@ async function handleAIStudio(req, env) {
   const activeKey = userKey || serverKey;
   if (!activeKey) return respond(200, { ok: false, noKey: true, message: 'No Gemini API key configured on server.' });
 
-  const mode = body.mode === 'render' ? 'render' : 'design';
-  const images = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
+  const mode = body.mode === 'render' ? 'render' : body.mode === 'generate_room' ? 'generate_room' : 'design';
+  const rawFiles = Array.isArray(body.files) ? body.files : (Array.isArray(body.images) ? body.images : []);
+  const images = rawFiles.slice(0, 6);
 
   try {
+    if (mode === 'generate_room') {
+      const designModel = String(body.model || 'gemini-3.5-flash-lite');
+      const userParts = [];
+      const textLines = [];
+      if (body.projectName) textLines.push('REQUESTED ROOM NAME: ' + String(body.projectName).slice(0, 60));
+      if (body.dims && typeof body.dims === 'object') {
+        const dParts = [];
+        if (Number(body.dims.w) > 0) dParts.push('Width = ' + Number(body.dims.w) + ' inches');
+        if (Number(body.dims.d) > 0) dParts.push('Depth = ' + Number(body.dims.d) + ' inches');
+        if (Number(body.dims.h) > 0) dParts.push('Ceiling Height = ' + Number(body.dims.h) + ' inches');
+        if (dParts.length) textLines.push('EXACT USER-SUPPLIED DIMENSIONS (MUST USE): ' + dParts.join(', '));
+      }
+      if (body.prompt) textLines.push('USER NOTES / STYLE DETAILS: ' + String(body.prompt).slice(0, 1000));
+      if (!textLines.length) textLines.push('Analyze the attached room photo(s) and/or PDF floorplan and reconstruct the complete 3D room, finishes, windows/doors, and furniture layout.');
+      userParts.push({ text: textLines.join('\n\n') });
+      for (const fileData of images) {
+        const parsed = parseDataUrlParts(fileData);
+        if (parsed) userParts.push({ inlineData: parsed });
+      }
+
+      const data = await callGeminiDirect(activeKey, designModel, {
+        systemInstruction: { parts: [{ text: buildRoomGenSystemPrompt(body.catalogSummary) }] },
+        contents: [{ role: 'user', parts: userParts }],
+        generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
+      });
+      const rawText = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+      let parsedJson;
+      try { parsedJson = JSON.parse(rawText); } catch {
+        const m = rawText.match(/\{[\s\S]*\}/);
+        parsedJson = m ? JSON.parse(m[0]) : null;
+      }
+      if (!parsedJson || !parsedJson.roomSpec) {
+        return respond(502, { ok: false, error: 'AI could not extract room structure. Try adding dimensions or a clearer photo/PDF.' });
+      }
+      const rs = parsedJson.roomSpec;
+      const userDims = body.dims || {};
+      const finalW = Math.max(48, Math.min(480, Number(userDims.w) || Number(rs.w) || 144));
+      const finalD = Math.max(48, Math.min(480, Number(userDims.d) || Number(rs.d) || 120));
+      const finalH = Math.max(72, Math.min(144, Number(userDims.h) || Number(rs.h) || 96));
+      const validWalls = new Set(['back', 'front', 'left', 'right']);
+      const validTypes = new Set(['window', 'door', 'french-door', 'archway']);
+      const validFloors = new Set(['hardwood', 'carpet', 'tile', 'concrete', 'plywood']);
+      const cleanOpenings = Array.isArray(rs.openings)
+        ? rs.openings.slice(0, 14).filter((o) => o && validWalls.has(o.wall)).map((o) => ({
+            wall: o.wall,
+            type: validTypes.has(o.type) ? o.type : 'window',
+            offset: Number(o.offset) || 0,
+            w: Math.max(18, Math.min(144, Number(o.w) || 36)),
+            h: Math.max(24, Math.min(finalH - 6, Number(o.h) || (o.type === 'window' ? 48 : 80))),
+            sillY: o.type === 'window' ? Math.max(12, Math.min(finalH - 30, Number(o.sillY !== undefined ? o.sillY : 32))) : 0
+          }))
+        : [];
+      const cleanSpec = {
+        w: finalW,
+        d: finalD,
+        h: finalH,
+        wallColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.wallColor || '')) ? rs.wallColor : '#e9e6df',
+        trimColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.trimColor || '')) ? rs.trimColor : '#ffffff',
+        floorType: validFloors.has(rs.floorType) ? rs.floorType : 'hardwood',
+        floorColor: /^#[0-9a-fA-F]{6}$/.test(String(rs.floorColor || '')) ? rs.floorColor : '',
+        accentWall: (rs.accentWall && validWalls.has(rs.accentWall.wall) && /^#[0-9a-fA-F]{6}$/.test(String(rs.accentWall.color || '')))
+          ? { wall: rs.accentWall.wall, color: rs.accentWall.color }
+          : null,
+        openings: cleanOpenings
+      };
+
+      return respond(200, {
+        ok: true,
+        provider: 'google-gemini-direct',
+        projectName: String(body.projectName || parsedJson.projectName || 'AI Generated Room').trim().slice(0, 48),
+        summary: String(parsedJson.summary || 'Generated custom 3D room from your upload.').slice(0, 400),
+        roomSpec: cleanSpec,
+        actions: Array.isArray(parsedJson.actions) ? parsedJson.actions : []
+      });
+    }
+
     if (mode === 'render') {
       const renderModel = String(body.renderModel || 'gemini-2.5-flash-image');
       const parts = [{
