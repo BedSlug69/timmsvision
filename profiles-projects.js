@@ -176,6 +176,12 @@
     if (TV.Measure && TV.Measure.exportState) {
       proj.measurements = TV.Measure.exportState();
     }
+    if (proj.type === 'custom' && TV.Takeoff && TV.Takeoff.exportState) {
+      proj.takeoff = TV.Takeoff.exportState();
+    }
+    if (TV.CameraBookmarks && TV.CameraBookmarks.exportState) {
+      proj.cameraBookmarks = TV.CameraBookmarks.exportState();
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -266,6 +272,12 @@
       }
       if (TV.Measure && TV.Measure.loadState) {
         TV.Measure.loadState(proj.measurements || { show: true, lines: [] });
+      }
+      if (TV.Takeoff && TV.Takeoff.loadState) {
+        TV.Takeoff.loadState(proj.type === 'custom' ? (proj.takeoff || null) : null);
+      }
+      if (TV.CameraBookmarks && TV.CameraBookmarks.loadState) {
+        TV.CameraBookmarks.loadState(proj.cameraBookmarks || []);
       }
       if (TV.RenderHistory && TV.RenderHistory.refresh) {
         setTimeout(TV.RenderHistory.refresh, 30);

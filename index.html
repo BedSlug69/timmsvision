@@ -194,6 +194,22 @@
   }
   .fin-sw-dot:hover { transform: scale(1.12); border-color: #fff; }
   .fin-sw-dot.active { border: 2px solid #38bdf8; box-shadow: 0 0 0 1px rgba(56,189,248,0.6); }
+  #cam-views-popover {
+    position: absolute; bottom: 58px; right: 16px; z-index: 26;
+    width: 265px; max-width: calc(100vw - 24px);
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px;
+    padding: 9px 10px; backdrop-filter: blur(10px);
+    box-shadow: 0 12px 28px rgba(0,0,0,0.45); display: none;
+  }
+  #cam-views-popover.show { display: block; }
+  .cb-row { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+  .cb-jump {
+    flex: 1; text-align: left; background: rgba(30,41,59,0.85); color: var(--text);
+    border: 1px solid var(--panel-border); border-radius: 6px; padding: 5px 7px;
+    font-size: 11px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .cb-jump:hover { border-color: var(--accent); color: var(--accent); }
+  .cb-tag { font-size: 9.5px; color: var(--muted); font-weight: 400; text-transform: capitalize; }
 
   /* 3D projected labels */
   #labels-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
@@ -486,6 +502,7 @@
     #hud-top-right { max-width: 235px; }
     #install-app-btn { padding: 6px 11px; font-size: 11.5px; }
     #inspector, #furn-inspector, #elec-inspector, #room-edit-inspector, #measure-hud { width: 230px; }
+    #cam-views-popover { bottom: calc(106px + env(safe-area-inset-bottom, 0px)); right: 10px; width: 255px; }
   }
 </style>
 </head>
@@ -670,6 +687,7 @@
   <div class="modal-backdrop" id="auth-overlay"></div>
   <div class="modal-backdrop" id="install-modal"></div>
 
+  <div id="cam-views-popover"></div>
   <div id="bottom-bar">
     <button class="cam-btn" data-cam="hero">3/4 Hero</button>
     <button class="cam-btn" data-cam="toward">Toward House</button>
@@ -678,7 +696,9 @@
     <button class="cam-btn" data-cam="door">Door Wall</button>
     <button class="cam-btn" data-cam="small">Smaller Wall</button>
     <button class="cam-btn" data-cam="top">Top-Down Plan</button>
+    <button class="cam-btn" id="btn-cam-views" title="Saved Camera Viewpoints">📷 Views</button>
     <button class="cam-btn" id="btn-measure-mode" title="3D Tape-Measure &amp; Clearance Ruler">📏 Measure</button>
+    <button class="cam-btn" id="btn-takeoff-spec" style="display:none;" title="Material Takeoff, Finish Schedule &amp; Budget">📋 Takeoff &amp; Spec</button>
     <div id="custom-stage-bar" title="Custom Room Construction Stage">
       <button class="cs-pill-btn" data-cs-stage="framing" title="Rough Framing (Joists + Wall Studs)">🪵<span class="cs-lbl"> Framing</span></button>
       <button class="cs-pill-btn" data-cs-stage="dryin" title="Subfloor &amp; Dry-In">📐<span class="cs-lbl"> Dry-In</span></button>
@@ -1970,6 +1990,49 @@
       else if (name === 'small') { target.set(X_LEFT, 42, 0); spherical = { r: 240, theta: -Math.PI / 2, phi: 1.38 }; }
       else if (name === 'top') { target.set(0, 0, 0); spherical = { r: 360, theta: 0.0, phi: 0.1 }; }
       updateCamera();
+    }
+    var camAnimRaf = 0;
+    function getCameraState() {
+      return {
+        target: [+target.x.toFixed(2), +target.y.toFixed(2), +target.z.toFixed(2)],
+        r: +spherical.r.toFixed(2),
+        theta: +spherical.theta.toFixed(4),
+        phi: +spherical.phi.toFixed(4)
+      };
+    }
+    function setCameraState(st, smooth) {
+      if (!st) return;
+      if (camAnimRaf) { cancelAnimationFrame(camAnimRaf); camAnimRaf = 0; }
+      var tx = Array.isArray(st.target) ? Number(st.target[0]) : 0;
+      var ty = Array.isArray(st.target) ? Number(st.target[1]) : 42;
+      var tz = Array.isArray(st.target) ? Number(st.target[2]) : 0;
+      var tr = Number(st.r) || 340;
+      var tt = Number(st.theta) || 0;
+      var tp = Number(st.phi) || 1.15;
+      if (!smooth) {
+        target.set(tx, ty, tz);
+        spherical.r = tr; spherical.theta = tt; spherical.phi = tp;
+        updateCamera();
+        return;
+      }
+      var s0 = { x: target.x, y: target.y, z: target.z, r: spherical.r, th: spherical.theta, ph: spherical.phi };
+      var dTh = tt - s0.th;
+      while (dTh > Math.PI) dTh -= Math.PI * 2;
+      while (dTh < -Math.PI) dTh += Math.PI * 2;
+      var tStart = performance.now();
+      var dur = 240;
+      function step(now) {
+        var u = Math.min(1, (now - tStart) / dur);
+        var e = 1 - Math.pow(1 - u, 3);
+        target.set(s0.x + (tx - s0.x) * e, s0.y + (ty - s0.y) * e, s0.z + (tz - s0.z) * e);
+        spherical.r = s0.r + (tr - s0.r) * e;
+        spherical.theta = s0.th + dTh * e;
+        spherical.phi = s0.ph + (tp - s0.ph) * e;
+        updateCamera();
+        if (u < 1) camAnimRaf = requestAnimationFrame(step);
+        else camAnimRaf = 0;
+      }
+      camAnimRaf = requestAnimationFrame(step);
     }
     setPreset('hero');
 
@@ -3300,6 +3363,8 @@
         if (customEd) customEd.style.display = 'block';
         var csBar = document.getElementById('custom-stage-bar');
         if (csBar) csBar.style.display = 'inline-flex';
+        var tkBtn = document.getElementById('btn-takeoff-spec');
+        if (tkBtn) tkBtn.style.display = '';
         var plTabBtn = document.getElementById('tab-btn-plumbing');
         var cutTabBtn = document.getElementById('tab-btn-cutlist');
         if (plTabBtn) plTabBtn.style.display = '';
@@ -3327,6 +3392,8 @@
         if (customEd) customEd.style.display = 'none';
         var csBar2 = document.getElementById('custom-stage-bar');
         if (csBar2) csBar2.style.display = 'none';
+        var tkBtn2 = document.getElementById('btn-takeoff-spec');
+        if (tkBtn2) tkBtn2.style.display = 'none';
         var plTabBtn2 = document.getElementById('tab-btn-plumbing');
         var cutTabBtn2 = document.getElementById('tab-btn-cutlist');
         if (plTabBtn2) {
@@ -3427,6 +3494,8 @@
       setOnFramingSelect: function(fn) { onFramingSelect = fn; },
       hideFramingInspector: function() { document.getElementById('inspector').classList.remove('show'); },
       setPreset: setPreset,
+      getCameraState: getCameraState,
+      setCameraState: setCameraState,
       applyStage: applyStage,
       syncVisibility: syncVisibility,
       switchTab: switchTab,
@@ -3663,6 +3732,8 @@
 <script src="./auth-ui.js"></script>
 <script src="./lighting-moods.js"></script>
 <script src="./measure-tool.js"></script>
+<script src="./takeoff-engine.js"></script>
+<script src="./camera-bookmarks.js"></script>
 <script src="./profiles-projects.js"></script>
 <script src="./room-editor.js"></script>
 <script src="./blueprint-export.js"></script>

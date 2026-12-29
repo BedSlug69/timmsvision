@@ -476,9 +476,12 @@
 
     host.innerHTML =
       '<div class="section">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:6px;flex-wrap:wrap;">' +
           '<div class="section-title" style="margin:0;">Room Shape &amp; Dimensions</div>' +
-          '<button class="mini-btn primary" id="re-export-bp" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;">📐 2D Blueprint</button>' +
+          '<div style="display:flex;gap:4px;">' +
+            '<button class="mini-btn primary" id="re-open-takeoff" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;">📋 Takeoff</button>' +
+            '<button class="mini-btn primary" id="re-export-bp" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;">📐 Blueprint</button>' +
+          '</div>' +
         '</div>' +
         '<div class="floor-mode-row" style="margin-bottom:7px;">' +
           '<button id="re-shape-rect"' + (!isL ? ' class="active"' : '') + '>Rectangle</button>' +
@@ -626,6 +629,8 @@
       '</div>';
 
     // ---- Bind Shape & Dimensions ----
+    var tkBtn = document.getElementById('re-open-takeoff');
+    if (tkBtn) tkBtn.onclick = function() { if (TV.Takeoff && TV.Takeoff.openModal) TV.Takeoff.openModal(); };
     var bpBtn = document.getElementById('re-export-bp');
     if (bpBtn) bpBtn.onclick = function() { if (TV.Blueprint && TV.Blueprint.openModal) TV.Blueprint.openModal(); };
     document.getElementById('re-shape-rect').onclick = function() {
