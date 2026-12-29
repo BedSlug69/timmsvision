@@ -525,7 +525,63 @@
         '</div>' +
         '<div class="color-row"><span>Wall Base Color</span><input type="color" id="re-wall-col" value="' + escHtml(spec.wallColor || '#e9e6df') + '" /></div>' +
         swatchControlHtml('re-wlsw', 'Walls Photo', spec.wallSwatch) +
-        '<div class="color-row"><span>Trim / Molding</span><input type="color" id="re-trim-col" value="' + escHtml(spec.trimColor || '#ffffff') + '" /></div>' +
+        (function() {
+          var Fin = TV.Finishes;
+          var tf = Fin ? Fin.normalizeTrimFinishes(spec) : {
+            trimColor: spec.trimColor || '#ffffff', trimStyle: 'painted',
+            doorColor: '#f8fafc', doorStyle: 'painted',
+            windowFrameColor: spec.trimColor || '#ffffff', windowFrameStyle: 'painted', windowFramePreset: 'white'
+          };
+          var hwOpts = Fin ? Object.keys(Fin.METALS).map(function(k) {
+            return '<option value="' + k + '">' + escHtml(Fin.METALS[k].label) + '</option>';
+          }).join('') : '';
+          var wfOpts = Fin ? (
+            Object.keys(Fin.WINDOW_FRAME_PRESETS).map(function(k) {
+              return '<option value="' + k + '"' + (tf.windowFramePreset === k ? ' selected' : '') + '>' + escHtml(Fin.WINDOW_FRAME_PRESETS[k].label) + '</option>';
+            }).join('') + '<option value="custom"' + (tf.windowFramePreset === 'custom' ? ' selected' : '') + '>Custom Color</option>'
+          ) : '';
+          return (
+            '<div style="margin:6px 0;padding:7px;border-radius:7px;background:rgba(15,23,42,0.5);border:1px solid var(--panel-border);">' +
+              '<div style="font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Trim, Doors &amp; Window Frames</div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:5px;">' +
+                '<span style="font-size:11px;color:var(--muted);">Baseboards &amp; Casing</span>' +
+                '<div style="display:flex;align-items:center;gap:4px;">' +
+                  '<input type="color" id="re-trim-col" value="' + escHtml(tf.trimColor) + '" />' +
+                  '<select class="select-input" id="re-trim-style" style="width:74px;padding:2px 4px;font-size:10.5px;">' +
+                    '<option value="painted"' + (tf.trimStyle !== 'wood' ? ' selected' : '') + '>Painted</option>' +
+                    '<option value="wood"' + (tf.trimStyle === 'wood' ? ' selected' : '') + '>Wood</option>' +
+                  '</select>' +
+                '</div>' +
+              '</div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:5px;">' +
+                '<span style="font-size:11px;color:var(--muted);">Door Slabs</span>' +
+                '<div style="display:flex;align-items:center;gap:4px;">' +
+                  '<input type="color" id="re-door-col" value="' + escHtml(tf.doorColor) + '" />' +
+                  '<select class="select-input" id="re-door-style" style="width:74px;padding:2px 4px;font-size:10.5px;">' +
+                    '<option value="painted"' + (tf.doorStyle !== 'wood' ? ' selected' : '') + '>Painted</option>' +
+                    '<option value="wood"' + (tf.doorStyle === 'wood' ? ' selected' : '') + '>Wood</option>' +
+                  '</select>' +
+                '</div>' +
+              '</div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:4px;">' +
+                '<span style="font-size:11px;color:var(--muted);">Window Frames</span>' +
+                '<div style="display:flex;align-items:center;gap:4px;">' +
+                  '<select class="select-input" id="re-winf-preset" style="width:118px;padding:2px 4px;font-size:10.5px;">' + wfOpts + '</select>' +
+                  '<input type="color" id="re-winf-col" value="' + escHtml(tf.windowFrameColor) + '" />' +
+                '</div>' +
+              '</div>' +
+              (hwOpts
+                ? '<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--panel-border);">' +
+                    '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Sync Every Faucet, Shower, Mirror &amp; Pull</div>' +
+                    '<div style="display:flex;gap:4px;">' +
+                      '<select class="select-input" id="re-match-hw-sel" style="flex:1;padding:3px 5px;font-size:10.5px;">' + hwOpts + '</select>' +
+                      '<button class="mini-btn primary" id="re-match-hw-btn" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;">✨ Match All</button>' +
+                    '</div>' +
+                  '</div>'
+                : '') +
+            '</div>'
+          );
+        })() +
         '<div class="door-cfg-row" style="margin-top:4px;"><label>Accent Wall</label>' +
           '<select class="select-input" id="re-acc-wall">' +
             '<option value="none"' + (accWall === 'none' ? ' selected' : '') + '>None</option>' +
@@ -720,11 +776,72 @@
       s.wallColor = this.value;
       commitSpec(s, false);
     };
+    function ensureTrimFinishes(s) {
+      s.trimFinishes = TV.Finishes ? TV.Finishes.normalizeTrimFinishes(s) : (s.trimFinishes || {
+        trimColor: s.trimColor || '#ffffff', trimStyle: 'painted',
+        doorColor: '#f8fafc', doorStyle: 'painted',
+        windowFrameColor: s.trimColor || '#ffffff', windowFrameStyle: 'painted', windowFramePreset: 'white'
+      });
+      return s.trimFinishes;
+    }
     document.getElementById('re-trim-col').oninput = function() {
       var s = getSpec(); if (!s) return;
       s.trimColor = this.value;
+      ensureTrimFinishes(s).trimColor = this.value;
       commitSpec(s, false);
     };
+    var reTrimSt = document.getElementById('re-trim-style');
+    if (reTrimSt) reTrimSt.onchange = function() {
+      var s = getSpec(); if (!s) return;
+      ensureTrimFinishes(s).trimStyle = this.value;
+      commitSpec(s, false);
+    };
+    var reDoorCol = document.getElementById('re-door-col');
+    if (reDoorCol) reDoorCol.oninput = function() {
+      var s = getSpec(); if (!s) return;
+      ensureTrimFinishes(s).doorColor = this.value;
+      commitSpec(s, false);
+    };
+    var reDoorSt = document.getElementById('re-door-style');
+    if (reDoorSt) reDoorSt.onchange = function() {
+      var s = getSpec(); if (!s) return;
+      ensureTrimFinishes(s).doorStyle = this.value;
+      commitSpec(s, false);
+    };
+    var reWinPreset = document.getElementById('re-winf-preset');
+    var reWinCol = document.getElementById('re-winf-col');
+    if (reWinPreset) reWinPreset.onchange = function() {
+      var s = getSpec(); if (!s) return;
+      var tf = ensureTrimFinishes(s);
+      var pr = TV.Finishes && TV.Finishes.WINDOW_FRAME_PRESETS[this.value];
+      if (pr) {
+        tf.windowFramePreset = this.value;
+        tf.windowFrameColor = pr.hex;
+        tf.windowFrameStyle = pr.style;
+        if (reWinCol) reWinCol.value = pr.hex;
+      } else {
+        tf.windowFramePreset = 'custom';
+      }
+      commitSpec(s, false);
+    };
+    if (reWinCol) reWinCol.oninput = function() {
+      var s = getSpec(); if (!s) return;
+      var tf = ensureTrimFinishes(s);
+      tf.windowFrameColor = this.value;
+      tf.windowFrameStyle = 'painted';
+      tf.windowFramePreset = 'custom';
+      if (reWinPreset) reWinPreset.value = 'custom';
+      commitSpec(s, false);
+    };
+    var reMatchBtn = document.getElementById('re-match-hw-btn');
+    var reMatchSel = document.getElementById('re-match-hw-sel');
+    if (reMatchBtn && reMatchSel) {
+      reMatchBtn.onclick = function() {
+        if (TV.Planner && TV.Planner.matchAllHardware) {
+          TV.Planner.matchAllHardware(reMatchSel.value);
+        }
+      };
+    }
     document.getElementById('re-acc-wall').onchange = function() {
       var s = getSpec(); if (!s) return;
       var prevSw = (s.accentWall && s.accentWall.swatch) || null;

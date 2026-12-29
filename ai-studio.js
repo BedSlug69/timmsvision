@@ -1116,7 +1116,10 @@
             '<button class="mini-btn primary" id="render-open-settings">Open AI Settings</button>' +
             '<button class="mini-btn" id="render-save-local">💾 Save Preview to History</button>' +
             '<a class="mini-btn" style="text-align:center;text-decoration:none;" href="' + beforeUrl + '" download="timms-vision-clean-3d.png">⬇ Download Clean 3D Frame</a>' +
-          '</div>'
+          '</div>' +
+          (meta.structuralLock
+            ? '<details id="render-lock-details" style="margin-top:8px;font-size:10.5px;color:var(--muted);"><summary style="cursor:pointer;color:#7dd3fc;">🔒 Structural Lock &amp; Custom Finishes Manifest</summary><pre id="render-lock-pre" style="white-space:pre-wrap;margin:5px 0 0;padding:6px;border-radius:6px;background:rgba(15,23,42,0.75);border:1px solid var(--panel-border);font-size:10px;color:#e2e8f0;max-height:160px;overflow:auto;">' + escHtml(meta.structuralLock) + '</pre></details>'
+            : '')
         )) +
       '</div>';
 
@@ -1480,14 +1483,14 @@
         serverNeedsPasscode = true;
         setUnlockBoxVisible(true, (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.');
         updateStatusBadge();
-        showRenderModal(snapshot, '', (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
+        showRenderModal(snapshot, '', (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
       } else if (data && data.noKey) {
-        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key or sign in on the cloud app.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
+        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key or sign in on the cloud app.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
       } else {
-        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
+        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
       }
     }).catch(function() {
-      showRenderModal(snapshot, '', 'Concept Render requires cloud sign-in or a Gemini API key in Settings. Your clean offscreen 3D frame is shown above.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
+      showRenderModal(snapshot, '', 'Concept Render requires cloud sign-in or a Gemini API key in Settings. Your clean offscreen 3D frame is shown above.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
     }).finally(function() {
       setBusy(false);
     });

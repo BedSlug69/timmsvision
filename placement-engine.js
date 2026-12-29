@@ -380,7 +380,7 @@
     }
     var def = getDefForItem(item);
     if (!def) return;
-    var inner = Catalog.buildMesh(def, item.w, item.d, item.h, item.colors);
+    var inner = Catalog.buildMesh(def, item.w, item.d, item.h, item.colors, item.finishes);
     inner.traverse(function(obj) {
       if (obj.isMesh) {
         obj.userData.furnId = item.id;
@@ -720,7 +720,8 @@
       wallY: Number(opts.wallY !== undefined ? opts.wallY : (def.defaultY || 54)),
       x: tx, z: tz,
       rotY: Number(opts.rotY) || 0,
-      colors: colors
+      colors: colors,
+      finishes: opts.finishes ? JSON.parse(JSON.stringify(opts.finishes)) : undefined
     };
 
     if (opts.noClamp) {
@@ -948,6 +949,176 @@
       '</div>'
     ) : '';
 
+    var Fin = TV.Finishes || null;
+    var finSlots = Fin ? Fin.getSlotsForItem(item) : [];
+    var finState = Fin ? Fin.normalizeItemFinishes(item) : null;
+    var hasSpecializedSlots = finSlots.some(function(s) { return s !== 'primaryFeel' && s !== 'frameFinish'; });
+
+    function buildPerPartFinishesHtml() {
+      if (!Fin || !finState || !finSlots.length) return '';
+      var out = '<div class="fin-section"><div class="fin-section-title">Per-Part Finishes</div>';
+
+      if (finSlots.indexOf('cabinet') >= 0) {
+        out +=
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px;">' +
+            '<span style="font-size:10.5px;color:var(--muted);">Cabinet Box &amp; Doors</span>' +
+            '<div style="display:flex;align-items:center;gap:4px;">' +
+              '<input type="color" id="insp-fin-cabcol" value="' + escHtml(finState.cabinetColor || '#f1f5f9') + '" style="width:26px;height:20px;border:none;background:none;cursor:pointer;" />' +
+              '<select class="select-input" id="insp-fin-cabst" style="width:74px;padding:2px 4px;font-size:10px;">' +
+                '<option value="painted"' + (finState.cabinetStyle !== 'wood' ? ' selected' : '') + '>Painted</option>' +
+                '<option value="wood"' + (finState.cabinetStyle === 'wood' ? ' selected' : '') + '>Wood</option>' +
+              '</select>' +
+            '</div>' +
+          '</div>' +
+          '<div class="fin-sw-row">' +
+            Fin.CABINET_PRESETS.map(function(p) {
+              var act = String(finState.cabinetColor || '').toLowerCase() === p.hex.toLowerCase();
+              return '<button class="fin-sw-dot' + (act ? ' active' : '') + '" data-cab-preset="' + p.id + '" title="' + escHtml(p.label) + '" style="background:' + p.hex + ';"></button>';
+            }).join('') +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('countertop') >= 0) {
+        var hasCtSw = !!finState.countertopSwatch;
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Countertop</label>' +
+            '<select class="select-input" id="insp-fin-ct">' +
+              Object.keys(Fin.COUNTERTOPS).map(function(k) {
+                return '<option value="' + k + '"' + (finState.countertop === k ? ' selected' : '') + '>' + escHtml(Fin.COUNTERTOPS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:5px;">' +
+            '<span style="font-size:10px;color:var(--muted);">' + (hasCtSw ? '<strong style="color:#86efac;">Custom Swatch</strong>' : 'Counter Photo') + '</span>' +
+            '<div style="display:flex;gap:3px;">' +
+              '<button class="mini-btn" id="insp-ct-up" style="flex:0 0 auto;padding:2px 6px;font-size:10px;">📷 ' + (hasCtSw ? 'Replace' : 'Swatch') + '</button>' +
+              (hasCtSw ? '<button class="mini-btn danger" id="insp-ct-clr" style="flex:0 0 auto;padding:2px 5px;font-size:10px;">×</button>' : '') +
+            '</div>' +
+            '<input type="file" id="insp-ct-file" accept="image/*" style="display:none;" />' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('sink') >= 0) {
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Sink Basin</label>' +
+            '<select class="select-input" id="insp-fin-sink">' +
+              Object.keys(Fin.SINKS).map(function(k) {
+                return '<option value="' + k + '"' + (finState.sink === k ? ' selected' : '') + '>' + escHtml(Fin.SINKS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('showerTile') >= 0) {
+        var hasShSw = !!finState.showerTileSwatch;
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Shower Tile</label>' +
+            '<select class="select-input" id="insp-fin-shtile">' +
+              Object.keys(Fin.SHOWER_TILES).map(function(k) {
+                return '<option value="' + k + '"' + (finState.showerTile === k ? ' selected' : '') + '>' + escHtml(Fin.SHOWER_TILES[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:5px;">' +
+            '<label style="font-size:10px;color:var(--muted);display:flex;align-items:center;gap:4px;">Tint<input type="color" id="insp-fin-shtint" value="' + escHtml(finState.showerTileTint || (Fin.SHOWER_TILES[finState.showerTile] && Fin.SHOWER_TILES[finState.showerTile].defaultHex) || '#f8fafc') + '" style="width:24px;height:18px;border:none;background:none;cursor:pointer;" /></label>' +
+            '<div style="display:flex;gap:3px;">' +
+              '<button class="mini-btn" id="insp-sh-up" style="flex:0 0 auto;padding:2px 6px;font-size:10px;">📷 ' + (hasShSw ? 'Replace' : 'Tile Photo') + '</button>' +
+              (hasShSw ? '<button class="mini-btn danger" id="insp-sh-clr" style="flex:0 0 auto;padding:2px 5px;font-size:10px;">×</button>' : '') +
+            '</div>' +
+            '<input type="file" id="insp-sh-file" accept="image/*" style="display:none;" />' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('showerPan') >= 0) {
+        out +=
+          '<div class="color-row" style="margin-bottom:4px;"><span>Shower Pan / Floor</span>' +
+            '<input type="color" id="insp-fin-shpan" value="' + escHtml(finState.showerPan || '#f1f5f9') + '" />' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('showerGlass') >= 0) {
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Glass Style</label>' +
+            '<select class="select-input" id="insp-fin-shglass">' +
+              Object.keys(Fin.SHOWER_GLASS).map(function(k) {
+                return '<option value="' + k + '"' + (finState.showerGlass === k ? ' selected' : '') + '>' + escHtml(Fin.SHOWER_GLASS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('porcelain') >= 0) {
+        var allowTwoTone = (item.catalogId === 'soaking-tub' || item.catalogId === 'alcove-tub');
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Porcelain / Shell</label>' +
+            '<select class="select-input" id="insp-fin-porc">' +
+              Object.keys(Fin.PORCELAIN).filter(function(k) { return allowTwoTone || k !== 'cast-iron-slate'; }).map(function(k) {
+                return '<option value="' + k + '"' + (finState.porcelain === k ? ' selected' : '') + '>' + escHtml(Fin.PORCELAIN[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('appliance') >= 0) {
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Appliance Finish</label>' +
+            '<select class="select-input" id="insp-fin-app">' +
+              Object.keys(Fin.APPLIANCES).map(function(k) {
+                return '<option value="' + k + '"' + (finState.appliance === k ? ' selected' : '') + '>' + escHtml(Fin.APPLIANCES[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>';
+      }
+
+      if (finSlots.indexOf('hardware') >= 0) {
+        out +=
+          '<div class="door-cfg-row" style="margin-bottom:3px;"><label>Hardware Metal</label>' +
+            '<select class="select-input" id="insp-fin-hw">' +
+              Object.keys(Fin.METALS).map(function(k) {
+                return '<option value="' + k + '"' + (finState.hardware === k ? ' selected' : '') + '>' + escHtml(Fin.METALS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<button class="mini-btn" id="insp-match-hw" style="width:100%;margin-bottom:4px;font-size:10px;padding:3px 6px;">✨ Match All Room Hardware</button>';
+      }
+
+      if (finSlots.indexOf('primaryFeel') >= 0) {
+        out +=
+          '<div class="dim-grid" style="grid-template-columns:1fr 1fr;gap:4px;margin-bottom:4px;">' +
+            '<label style="font-size:10px;">Primary Feel' +
+              '<select class="select-input" id="insp-fin-feel" style="margin-top:2px;font-size:10.5px;padding:2px 4px;">' +
+                Object.keys(Fin.PRIMARY_FEELS).map(function(k) {
+                  return '<option value="' + k + '"' + (finState.primaryFeel === k ? ' selected' : '') + '>' + escHtml(Fin.PRIMARY_FEELS[k].label) + '</option>';
+                }).join('') +
+              '</select>' +
+            '</label>' +
+            '<label style="font-size:10px;">Frame / Legs' +
+              '<select class="select-input" id="insp-fin-frame" style="margin-top:2px;font-size:10.5px;padding:2px 4px;">' +
+                Object.keys(Fin.FRAME_PRESETS).map(function(k) {
+                  return '<option value="' + k + '"' + (finState.frameFinish === k ? ' selected' : '') + '>' + escHtml(Fin.FRAME_PRESETS[k].label) + '</option>';
+                }).join('') +
+              '</select>' +
+            '</label>' +
+          '</div>';
+      }
+
+      out += '</div>';
+      return out;
+    }
+
+    var perPartHtml = buildPerPartFinishesHtml();
+    var genericColorRow = !hasSpecializedSlots ? (
+      '<div class="insp-colors">' +
+        '<label>Main<input type="color" id="insp-c1" value="' + (item.colors.primary || '#d6cfc2') + '" /></label>' +
+        '<label>Accent<input type="color" id="insp-c2" value="' + (item.colors.accent || '#64748b') + '" /></label>' +
+        '<label>Wood<input type="color" id="insp-c3" value="' + (item.colors.wood || '#8c6239') + '" /></label>' +
+      '</div>'
+    ) : ((item.catalogId === 'floor-lamp' || item.catalogId === 'table-lamp' || item.catalogId === 'ceiling-fan' || (item.catalogId === 'refrigerator' || item.catalogId === 'range-oven') && finState && finState.appliance === 'panel-ready') ? (
+      '<div class="color-row" style="margin:4px 0;"><span>' + (item.catalogId === 'ceiling-fan' ? 'Blade Wood Color' : item.catalogId.indexOf('lamp') >= 0 ? 'Shade Color' : 'Panel Color') + '</span>' +
+        '<input type="color" id="insp-c1" value="' + (item.colors.primary || '#f6eedc') + '" />' +
+      '</div>'
+    ) : '');
+
     el.innerHTML =
       '<button class="close-ins" id="insp-close" title="Deselect">×</button>' +
       '<h4>' + escHtml(item.name) + '</h4>' +
@@ -973,11 +1144,8 @@
         '<div class="dim-field">H"<input type="number" id="insp-h" min="0.25" max="90" step="0.5" value="' + Number(item.h).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
       '</div>' +
       rugRow +
-      '<div class="insp-colors">' +
-        '<label>Main<input type="color" id="insp-c1" value="' + (item.colors.primary || '#d6cfc2') + '" /></label>' +
-        '<label>Accent<input type="color" id="insp-c2" value="' + (item.colors.accent || '#64748b') + '" /></label>' +
-        '<label>Wood<input type="color" id="insp-c3" value="' + (item.colors.wood || '#8c6239') + '" /></label>' +
-      '</div>' +
+      perPartHtml +
+      genericColorRow +
       '<div class="mini-row">' +
         '<button class="mini-btn" id="insp-dup">Duplicate</button>' +
         '<button class="mini-btn danger" id="insp-del">Delete</button>' +
@@ -1112,19 +1280,141 @@
       rugSc.onchange = function() { notifyChanged(); };
     }
 
+    function setItemFinish(patch, rerenderInsp, skipUndoPush) {
+      if (!Fin) return;
+      if (!skipUndoPush) pushUndo();
+      item.finishes = Object.assign(Fin.normalizeItemFinishes(item), item.finishes || {}, patch);
+      if (patch.cabinetColor) item.colors.primary = patch.cabinetColor;
+      if (patch.hardware && Fin.METALS[patch.hardware]) item.colors.accent = Fin.METALS[patch.hardware].hex;
+      if (patch.porcelain && Fin.PORCELAIN[patch.porcelain]) item.colors.primary = Fin.PORCELAIN[patch.porcelain].hex;
+      if (patch.showerPan) item.colors.primary = patch.showerPan;
+      rebuildItemMesh(item);
+      updateSelectionHelper();
+      if (rerenderInsp) renderInspector();
+      notifyChanged();
+    }
+
+    var cabCol = document.getElementById('insp-fin-cabcol');
+    if (cabCol) {
+      cabCol.oninput = function() { setItemFinish({ cabinetColor: this.value }, false, true); };
+      cabCol.onchange = function() { setItemFinish({ cabinetColor: this.value }, true, false); };
+    }
+    var cabSt = document.getElementById('insp-fin-cabst');
+    if (cabSt) cabSt.onchange = function() { setItemFinish({ cabinetStyle: this.value }, false, false); };
+    el.querySelectorAll('[data-cab-preset]').forEach(function(btn) {
+      btn.onclick = function() {
+        var pid = btn.getAttribute('data-cab-preset');
+        var pr = Fin.CABINET_PRESETS.filter(function(p) { return p.id === pid; })[0];
+        if (pr) setItemFinish({ cabinetColor: pr.hex, cabinetStyle: pr.style }, true, false);
+      };
+    });
+    var ctSel = document.getElementById('insp-fin-ct');
+    if (ctSel) ctSel.onchange = function() { setItemFinish({ countertop: this.value, countertopSwatch: '' }, true, false); };
+    var ctUp = document.getElementById('insp-ct-up');
+    var ctFile = document.getElementById('insp-ct-file');
+    var ctClr = document.getElementById('insp-ct-clr');
+    if (ctUp && ctFile) {
+      ctUp.onclick = function() { ctFile.click(); };
+      ctFile.onchange = function() {
+        var f = this.files && this.files[0]; this.value = '';
+        if (!f || !TV.compressImageFile) return;
+        TV.compressImageFile(f, 512, 0.78).then(function(dataUrl) {
+          setItemFinish({ countertopSwatch: dataUrl }, true, false);
+          if (TV.showToast) TV.showToast('Applied custom countertop swatch!');
+        }).catch(function(err) { if (TV.showToast) TV.showToast(err && err.message || 'Could not load image'); });
+      };
+    }
+    if (ctClr) ctClr.onclick = function() { setItemFinish({ countertopSwatch: '' }, true, false); };
+
+    var sinkSel = document.getElementById('insp-fin-sink');
+    if (sinkSel) sinkSel.onchange = function() { setItemFinish({ sink: this.value }, false, false); };
+    var shTile = document.getElementById('insp-fin-shtile');
+    if (shTile) shTile.onchange = function() { setItemFinish({ showerTile: this.value, showerTileTint: '', showerTileSwatch: '' }, true, false); };
+    var shTint = document.getElementById('insp-fin-shtint');
+    if (shTint) {
+      shTint.oninput = function() { setItemFinish({ showerTileTint: this.value, showerTileSwatch: '' }, false, true); };
+      shTint.onchange = function() { setItemFinish({ showerTileTint: this.value, showerTileSwatch: '' }, false, false); };
+    }
+    var shUp = document.getElementById('insp-sh-up');
+    var shFile = document.getElementById('insp-sh-file');
+    var shClr = document.getElementById('insp-sh-clr');
+    if (shUp && shFile) {
+      shUp.onclick = function() { shFile.click(); };
+      shFile.onchange = function() {
+        var f = this.files && this.files[0]; this.value = '';
+        if (!f || !TV.compressImageFile) return;
+        TV.compressImageFile(f, 512, 0.78).then(function(dataUrl) {
+          setItemFinish({ showerTileSwatch: dataUrl }, true, false);
+          if (TV.showToast) TV.showToast('Applied custom shower tile swatch!');
+        }).catch(function(err) { if (TV.showToast) TV.showToast(err && err.message || 'Could not load image'); });
+      };
+    }
+    if (shClr) shClr.onclick = function() { setItemFinish({ showerTileSwatch: '' }, true, false); };
+
+    var shPan = document.getElementById('insp-fin-shpan');
+    if (shPan) {
+      shPan.oninput = function() { setItemFinish({ showerPan: this.value }, false, true); };
+      shPan.onchange = function() { setItemFinish({ showerPan: this.value }, false, false); };
+    }
+    var shGlass = document.getElementById('insp-fin-shglass');
+    if (shGlass) shGlass.onchange = function() { setItemFinish({ showerGlass: this.value }, false, false); };
+    var porcSel = document.getElementById('insp-fin-porc');
+    if (porcSel) porcSel.onchange = function() { setItemFinish({ porcelain: this.value }, false, false); };
+    var appSel = document.getElementById('insp-fin-app');
+    if (appSel) appSel.onchange = function() { setItemFinish({ appliance: this.value }, true, false); };
+    var hwSel = document.getElementById('insp-fin-hw');
+    if (hwSel) hwSel.onchange = function() { setItemFinish({ hardware: this.value }, false, false); };
+    var matchHwBtn = document.getElementById('insp-match-hw');
+    if (matchHwBtn && hwSel) {
+      matchHwBtn.onclick = function() { matchAllHardware(hwSel.value); };
+    }
+    var feelSel = document.getElementById('insp-fin-feel');
+    if (feelSel) feelSel.onchange = function() { setItemFinish({ primaryFeel: this.value }, false, false); };
+    var frameSel = document.getElementById('insp-fin-frame');
+    if (frameSel) frameSel.onchange = function() { setItemFinish({ frameFinish: this.value }, false, false); };
+
     ['insp-c1', 'insp-c2', 'insp-c3'].forEach(function(cid, idx) {
+      var inp = document.getElementById(cid);
+      if (!inp) return;
       var key = idx === 0 ? 'primary' : idx === 1 ? 'accent' : 'wood';
-      document.getElementById(cid).oninput = function() {
+      inp.oninput = function() {
         item.colors[key] = this.value;
         rebuildItemMesh(item);
         updateSelectionHelper();
       };
+      inp.onchange = function() { notifyChanged(); };
     });
 
     document.getElementById('insp-dup').onclick = function() { duplicateItem(item.id); };
     document.getElementById('insp-del').onclick = function() { removeItem(item.id); };
     document.getElementById('insp-undo').onclick = undo;
     document.getElementById('insp-redo').onclick = redo;
+  }
+
+  function matchAllHardware(metalKey) {
+    var Fin = TV.Finishes;
+    if (!Fin || !Fin.METALS[metalKey]) return 0;
+    var count = 0;
+    pushUndo();
+    items.forEach(function(it) {
+      if (!Fin.hasHardwareSlot(it)) return;
+      it.finishes = Object.assign(Fin.normalizeItemFinishes(it), it.finishes || {}, { hardware: metalKey });
+      it.colors = it.colors || {};
+      it.colors.accent = Fin.METALS[metalKey].hex;
+      rebuildItemMesh(it);
+      count++;
+    });
+    if (selectedId) {
+      updateSelectionHelper();
+      renderInspector();
+    }
+    if (count > 0) notifyChanged();
+    if (TV.showToast) {
+      TV.showToast(count > 0
+        ? ('Matched hardware on ' + count + ' fixture' + (count === 1 ? '' : 's') + ' to ' + Fin.METALS[metalKey].label)
+        : ('No hardware fixtures placed yet — add a vanity, shower, or cabinet first'));
+    }
+    return count;
   }
 
   function rotateSelected(deltaDeg) {
@@ -1395,6 +1685,7 @@
     moveItem: function(idOrMatch, opts) { var res = moveItem(idOrMatch, opts); if (res) notifyChanged(); return res; },
     removeItem: removeItem,
     duplicateItem: duplicateItem,
+    matchAllHardware: matchAllHardware,
     clearAll: clearAll,
     selectItem: selectItem,
     reclampAll: function() {

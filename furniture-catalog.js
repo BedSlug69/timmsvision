@@ -107,7 +107,52 @@
     return tex;
   }
 
+  var activeFin = null;
+  var activeColors = null;
+
+  function F() { return TV.Finishes || null; }
+
+  function matCab(c) {
+    var fin = F();
+    if (fin && activeFin) return fin.makeCabinetMat(activeFin.cabinetColor || c.primary, activeFin.cabinetStyle);
+    return makeMat(c.primary, 'wood');
+  }
+  function matCounter(c) {
+    var fin = F();
+    if (fin && activeFin) return fin.makeCountertopMat(activeFin.countertop, activeFin.countertopTint, activeFin.countertopSwatch);
+    return makeMat(c.accent || '#f8fafc', 'gloss');
+  }
+  function matSink(c) {
+    var fin = F();
+    if (fin && activeFin) return fin.makeSinkMat(activeFin.sink);
+    return makeMat('#e2e8f0', 'gloss');
+  }
+  function matHw(c, fallbackHex) {
+    var fin = F();
+    if (fin && activeFin) return fin.makeMetalMat(activeFin.hardware, fallbackHex || c.accent);
+    return makeMat(fallbackHex || c.accent || '#cbd5e1', 'metal');
+  }
+  function matPorc(c) {
+    var fin = F();
+    if (fin && activeFin) return fin.makePorcelainMats(activeFin.porcelain, c.primary);
+    return { outer: makeMat(c.primary, 'gloss'), inner: makeMat('#e2e8f0', 'gloss') };
+  }
+  function matApp(c) {
+    var fin = F();
+    if (fin && activeFin) return fin.makeApplianceMat(activeFin.appliance, c.primary);
+    return makeMat(c.primary, 'metal');
+  }
+
   function makeMat(hex, kind) {
+    var fin = F();
+    if (fin && activeFin && activeColors) {
+      if (hex === activeColors.primary && activeFin._useGeneralFeel) {
+        return fin.makePrimaryFeelMat(hex, activeFin.primaryFeel);
+      }
+      if (hex === activeColors.wood && activeFin._useGeneralFrame && kind === 'wood') {
+        return fin.makeFrameFinishMat(activeFin.frameFinish, hex);
+      }
+    }
     var col = new THREE.Color(hex || '#d6cfc2');
     if (kind === 'wood') {
       return new THREE.MeshLambertMaterial({ color: col, map: getWoodTexture() });
@@ -229,10 +274,9 @@
   function buildShakerCabinet(w, d, h, c, opts) {
     var g = new THREE.Group();
     opts = opts || {};
-    var mBody = makeMat(c.primary, 'matte');
-    var mTop = makeMat(c.accent, 'gloss');
-    var mWood = makeMat(c.wood, 'wood');
-    var mKnob = makeMat('#b89b5e', 'metal');
+    var mBody = matCab(c);
+    var mTop = (opts.isUpper || opts.isTall) ? mBody : matCounter(c);
+    var mKnob = matHw(c, '#b89b5e');
 
     if (opts.isUpper) {
       box(g, w, h, d, 0, h / 2, 0, mBody);
@@ -781,10 +825,10 @@
       colors: { primary: '#f1f5f9', accent: '#64748b', wood: '#b89468' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mBody = makeMat(c.primary, 'matte');
+        var mBody = matCab(c);
         var mWood = makeMat(c.wood, 'wood');
         var mCush = makeMat(c.accent, 'fabric');
-        var mBrass = makeMat('#b89b5e', 'metal');
+        var mBrass = matHw(c, '#b89b5e');
         // Bench base with cubbies
         box(g, w, 17, d, 0, 8.5, 0, mBody);
         box(g, w - 0.8, 1.5, d + 0.6, 0, 17.75, 0.2, mWood);
@@ -819,9 +863,9 @@
       colors: { primary: '#b98d5c', accent: '#e2e8f0', wood: '#8f673c' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mWood = makeMat(c.primary, 'wood');
+        var mWood = matCab(c);
         var mLeg = makeMat(c.wood, 'wood');
-        var mBrass = makeMat('#c5a35a', 'metal');
+        var mBrass = matHw(c, '#c5a35a');
         var legH = 6.0;
         var lx = w / 2 - 3.5, lz = d / 2 - 2.5;
         cyl(g, 1.0, 0.65, legH, 8, -lx, legH / 2, -lz, mLeg);
@@ -1081,7 +1125,7 @@
       colors: { primary: '#f6eedc', accent: '#c5a35a', wood: '#334155' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mMet = makeMat(c.accent, 'metal');
+        var mMet = matHw(c, c.accent);
         cyl(g, w * 0.36, w * 0.40, 1.4, 20, 0, 0.7, 0, mMet);
         cyl(g, 0.55, 0.65, h - 13, 10, 0, (h - 13) / 2 + 1.4, 0, mMet);
         var shade = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.48, 12.5, 20, 1, true), makeMat(c.primary, 'emissive'));
@@ -1098,7 +1142,7 @@
       build: function(w, d, h, c) {
         var g = new THREE.Group();
         cyl(g, w * 0.24, w * 0.32, h * 0.46, 18, 0, h * 0.23, 0, makeMat(c.accent, 'gloss'));
-        cyl(g, 0.7, 0.9, h * 0.14, 12, 0, h * 0.50, 0, makeMat(c.wood, 'metal'));
+        cyl(g, 0.7, 0.9, h * 0.14, 12, 0, h * 0.50, 0, matHw(c, c.wood));
         var shade = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.48, h * 0.42, 20, 1, true), makeMat(c.primary, 'emissive'));
         shade.material.side = THREE.DoubleSide;
         shade.userData.isLampGlow = true;
@@ -1155,7 +1199,7 @@
       colors: { primary: '#c8a06c', accent: '#334155', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mMet = makeMat(c.accent, 'metal');
+        var mMet = matHw(c, c.accent);
         var mBlade = makeMat(c.primary, 'wood');
         cyl(g, 3.2, 3.2, 1.5, 16, 0, h - 0.75, 0, mMet);
         cyl(g, 0.75, 0.75, h - 7, 10, 0, (h - 7) / 2 + 5.5, 0, mMet);
@@ -1180,19 +1224,17 @@
       colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#94a3b8' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mTub = makeMat(c.primary, 'gloss');
-        var mIn = makeMat('#e2e8f0', 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
+        var pm = matPorc(c);
+        var mTub = pm.outer;
+        var mIn = pm.inner;
+        var mMet = matHw(c, c.accent);
         var rim = 3.2;
-        // Front apron, back, and left/right deck walls around recessed basin
         box(g, w, h, rim, 0, h / 2, d / 2 - rim / 2, mTub);
         box(g, w, h, rim, 0, h / 2, -d / 2 + rim / 2, mTub);
         box(g, rim + 1.5, h, d - rim * 2, -w / 2 + (rim + 1.5) / 2, h / 2, 0, mTub);
         box(g, rim + 1.5, h, d - rim * 2, w / 2 - (rim + 1.5) / 2, h / 2, 0, mTub);
-        // Tub floor & inner sloped backrest
         box(g, w - (rim + 1.5) * 2, 3.2, d - rim * 2, 0, 1.6, 0, mIn);
-        box(g, 3.0, h - 4, d - rim * 2 - 1, w / 2 - rim - 3.0, (h - 2) / 2, 0, mTub, 0, 0, 0.24);
-        // Drain + chrome spout + mixing valve on left wet end
+        box(g, 3.0, h - 4, d - rim * 2 - 1, w / 2 - rim - 3.0, (h - 2) / 2, 0, mIn, 0, 0, 0.24);
         cyl(g, 1.3, 1.3, 0.4, 14, -w / 2 + 9, 3.3, 0, mMet);
         box(g, 4.8, 1.2, 1.4, -w / 2 + 5.5, h + 3.5, 0, mMet);
         cyl(g, 2.0, 2.0, 0.7, 16, -w / 2 + 1.2, h + 12, 0, mMet, 0, 0, Math.PI / 2);
@@ -1204,10 +1246,10 @@
       colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#334155' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mTub = makeMat(c.primary, 'gloss');
-        var mIn = makeMat('#e2e8f0', 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
-        // Sculpted oval body (outer shell + recessed dark-rimmed interior illusion + floor filler)
+        var pm = matPorc(c);
+        var mTub = pm.outer;
+        var mIn = pm.inner;
+        var mMet = matHw(c, c.accent);
         var outer = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.84, h, 32), mTub);
         outer.scale.set(w / 2, 1, d / 2);
         outer.position.y = h / 2;
@@ -1217,7 +1259,6 @@
         inner.position.y = h - 0.5;
         g.add(inner);
         cyl(g, 1.2, 1.2, 0.4, 14, 0, h + 0.15, 0, mMet);
-        // Floor-mount freestanding tub filler at rear center
         cyl(g, 0.8, 1.1, h + 11, 12, 0, (h + 11) / 2, -d / 2 - 2.5, mMet);
         box(g, 1.2, 1.2, 7.5, 0, h + 10.5, -d / 2 + 1.0, mMet);
         return g;
@@ -1228,25 +1269,64 @@
       colors: { primary: '#e2e8f0', accent: '#cbd5e1', wood: '#94a3b8' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mPan = makeMat(c.primary, 'gloss');
-        var mGlass = makeMat('#bae6fd', 'glass');
-        var mMet = makeMat(c.accent, 'metal');
+        var fin = F();
+        var glassKey = (activeFin && activeFin.showerGlass) || 'frameless';
+        var glassSpec = (fin && fin.SHOWER_GLASS[glassKey]) || { grid: false, frameMetal: null };
+        var panHex = (activeFin && activeFin.showerPan) || c.primary;
+        var mPan = makeMat(panHex, 'gloss');
+        var mGlass = fin ? fin.makeShowerGlassMat(glassKey) : makeMat('#bae6fd', 'glass');
+        var mMet = matHw(c, c.accent);
+        var mFrame = (fin && glassSpec.frameMetal) ? fin.makeMetalMat(glassSpec.frameMetal) : mMet;
+        var mTile = fin
+          ? fin.makeShowerTileMat(activeFin.showerTile, activeFin.showerTileTint, activeFin.showerTileSwatch)
+          : makeMat('#f8fafc', 'matte');
+
         // Shower pan + perimeter curb + center drain
         box(g, w, 3.0, d, 0, 1.5, 0, mPan);
         box(g, w, 4.5, 2.8, 0, 2.25, d / 2 - 1.4, mPan);
         cyl(g, 1.8, 1.8, 0.4, 16, 0, 3.1, 0, mMet);
-        // Frameless clear glass front panel + hinged door + top header bar
+
+        // Independent Shower Surround Tile Walls (back -Z and left -X alcove faces)
+        var surH = h - 3.0;
+        box(g, w - 0.6, surH, 0.55, 0, 3.0 + surH / 2, -d / 2 + 0.3, mTile);
+        box(g, 0.55, surH, d - 0.8, -w / 2 + 0.3, 3.0 + surH / 2, 0, mTile);
+
+        // Glass front panels + right return panel
         var glH = h - 5;
-        box(g, w * 0.48, glH, 0.45, -w * 0.25, 4.5 + glH / 2, d / 2 - 1.4, mGlass);
-        box(g, w * 0.47, glH, 0.45, w * 0.25, 4.5 + glH / 2, d / 2 - 1.4, mGlass);
-        // Side glass return panel on right
-        box(g, 0.45, glH, d - 2.8, w / 2 - 0.5, 4.5 + glH / 2, 0, mGlass);
-        // Chrome vertical framing, door handle, rainfall showerhead + mixing valve on back wall
-        box(g, w, 1.1, 1.2, 0, h - 0.55, d / 2 - 1.4, mMet);
+        var glBot = 4.5;
+        var glMidY = glBot + glH / 2;
+        var frontZ = d / 2 - 1.4;
+        box(g, w * 0.48, glH, 0.45, -w * 0.25, glMidY, frontZ, mGlass);
+        box(g, w * 0.47, glH, 0.45, w * 0.25, glMidY, frontZ, mGlass);
+        box(g, 0.45, glH, d - 2.8, w / 2 - 0.5, glMidY, 0, mGlass);
+
+        // Enclosure framing (header bar + optional Brass Trim perimeter or Matte Black Grid mullions)
+        box(g, w, 1.1, 1.2, 0, h - 0.55, frontZ, mFrame);
+        if (glassSpec.grid || glassSpec.frameMetal) {
+          // Perimeter channels on front & right glass
+          box(g, 1.1, glH, 1.0, -w / 2 + 0.55, glMidY, frontZ, mFrame);
+          box(g, 1.1, glH, 1.0, 0, glMidY, frontZ, mFrame);
+          box(g, 1.1, glH, 1.0, w / 2 - 0.55, glMidY, frontZ, mFrame);
+          box(g, 1.0, 1.1, d - 2.4, w / 2 - 0.5, h - 0.55, 0, mFrame);
+          box(g, 1.0, glH, 1.0, w / 2 - 0.5, glMidY, -d / 2 + 1.0, mFrame);
+        }
+        if (glassSpec.grid) {
+          // Factory-style Matte Black Grid horizontal & vertical mullions
+          for (var row = 1; row <= 3; row++) {
+            var ry = glBot + (glH / 4) * row;
+            box(g, w - 1.2, 0.85, 0.85, 0, ry, frontZ, mFrame);
+            box(g, 0.85, 0.85, d - 2.8, w / 2 - 0.5, ry, 0, mFrame);
+          }
+          box(g, 0.85, glH, 0.85, -w * 0.25, glMidY, frontZ, mFrame);
+          box(g, 0.85, glH, 0.85, w * 0.25, glMidY, frontZ, mFrame);
+          box(g, 0.85, glH, 0.85, w / 2 - 0.5, glMidY, 0, mFrame);
+        }
+
+        // Door handle, rainfall showerhead & mixing valve
         cyl(g, 0.4, 0.4, 10, 10, w * 0.06, 40, d / 2 + 0.3, mMet);
-        cyl(g, 0.5, 0.5, 11, 10, 0, h - 6, -d / 2 + 5.5, mMet, Math.PI / 2);
-        cyl(g, 4.5, 4.5, 0.7, 20, 0, h - 7.5, -d / 2 + 10.5, mMet);
-        cyl(g, 2.4, 2.4, 0.8, 16, 0, 44, -d / 2 + 0.6, mMet, Math.PI / 2);
+        cyl(g, 0.5, 0.5, 11, 10, 0, h - 6, -d / 2 + 5.8, mMet, Math.PI / 2);
+        cyl(g, 4.5, 4.5, 0.7, 20, 0, h - 7.5, -d / 2 + 10.8, mMet);
+        cyl(g, 2.4, 2.4, 0.8, 16, 0, 44, -d / 2 + 0.9, mMet, Math.PI / 2);
         return g;
       }
     },
@@ -1255,22 +1335,19 @@
       colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mTop = makeMat('#f8fafc', 'gloss');
-        var mBowl = makeMat('#e2e8f0', 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
-        // Toe kick + cabinet box + stone counter & 4" backsplash
+        var mCab = matCab(c);
+        var mTop = matCounter(c);
+        var mBowl = matSink(c);
+        var mMet = matHw(c, c.accent);
         box(g, w - 1, 3.5, d - 2.5, 0, 1.75, -0.75, makeMat('#334155', 'matte'));
         box(g, w - 0.5, h - 5.0, d - 1.0, 0, 3.5 + (h - 5.0) / 2, 0, mCab);
         box(g, w, 1.5, d, 0, h - 0.75, 0, mTop);
         box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
-        // Twin shaker door panels & pulls
         var dw = (w - 3.5) / 2;
-        box(g, dw, h - 10, 0.7, -dw / 2 - 0.6, 3.5 + (h - 6) / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
-        box(g, dw, h - 10, 0.7, dw / 2 + 0.6, 3.5 + (h - 6) / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+        box(g, dw, h - 10, 0.7, -dw / 2 - 0.6, 3.5 + (h - 6) / 2, d / 2 - 0.1, mCab);
+        box(g, dw, h - 10, 0.7, dw / 2 + 0.6, 3.5 + (h - 6) / 2, d / 2 - 0.1, mCab);
         box(g, 0.5, 4.5, 1.0, -2.0, h - 10, d / 2 + 0.6, mMet);
         box(g, 0.5, 4.5, 1.0, 2.0, h - 10, d / 2 + 0.6, mMet);
-        // Undermount sink basin + chrome faucet
         var sink = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.85, 0.8, 22), mBowl);
         sink.scale.set(Math.min(9.5, w * 0.28), 1, 6.2);
         sink.position.set(0, h + 0.1, 0.8);
@@ -1285,17 +1362,16 @@
       colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mTop = makeMat('#f8fafc', 'gloss');
-        var mBowl = makeMat('#e2e8f0', 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
+        var mCab = matCab(c);
+        var mTop = matCounter(c);
+        var mBowl = matSink(c);
+        var mMet = matHw(c, c.accent);
         box(g, w - 1, 3.5, d - 2.5, 0, 1.75, -0.75, makeMat('#334155', 'matte'));
         box(g, w - 0.5, h - 5.0, d - 1.0, 0, 3.5 + (h - 5.0) / 2, 0, mCab);
         box(g, w, 1.5, d, 0, h - 0.75, 0, mTop);
         box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
-        // Center drawer bank (3 drawers) + left & right sink basins
         for (var dr = 0; dr < 3; dr++) {
-          box(g, w * 0.22, 6.8, 0.7, 0, 8.2 + dr * 7.8, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+          box(g, w * 0.22, 6.8, 0.7, 0, 8.2 + dr * 7.8, d / 2 - 0.1, mCab);
           box(g, 4.5, 0.5, 1.0, 0, 8.2 + dr * 7.8, d / 2 + 0.6, mMet);
         }
         [-w * 0.28, w * 0.28].forEach(function(sx) {
@@ -1305,7 +1381,7 @@
           g.add(sink);
           cyl(g, 0.5, 0.6, 5.0, 10, sx, h + 2.5, -d / 2 + 3.2, mMet);
           box(g, 0.8, 0.8, 4.2, sx, h + 4.8, -d / 2 + 5.0, mMet);
-          box(g, w * 0.28, h - 10, 0.7, sx, 3.5 + (h - 6) / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+          box(g, w * 0.28, h - 10, 0.7, sx, 3.5 + (h - 6) / 2, d / 2 - 0.1, mCab);
           box(g, 0.5, 4.5, 1.0, sx, h - 10, d / 2 + 0.6, mMet);
         });
         return g;
@@ -1316,13 +1392,11 @@
       colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#94a3b8' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mPorc = makeMat(c.primary, 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
-        // Rear water tank + lid + chrome flush handle
+        var mPorc = matPorc(c).outer;
+        var mMet = matHw(c, c.accent);
         box(g, w * 0.88, h * 0.52, d * 0.30, 0, h * 0.72, -d / 2 + d * 0.16, mPorc);
         box(g, w * 0.94, 1.4, d * 0.33, 0, h - 0.7, -d / 2 + d * 0.16, mPorc);
         box(g, 2.2, 0.6, 0.8, -w * 0.48, h - 4.2, -d / 2 + d * 0.25, mMet);
-        // Pedestal base + contoured bowl + seat lid
         cyl(g, w * 0.30, w * 0.36, 13.5, 18, 0, 6.75, 2.0, mPorc);
         var bowl = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.72, 6.5, 22), mPorc);
         bowl.scale.set(w * 0.44, 1, d * 0.36);
@@ -1341,7 +1415,7 @@
       colors: { primary: '#334155', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mFrame = makeMat(c.primary, 'metal');
+        var mFrame = matHw(c, c.primary);
         var mMirr = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, metalness: 0.82, roughness: 0.12 });
         box(g, w, h, Math.max(1.2, d - 0.4), 0, h / 2, 0, mFrame);
         box(g, w - 2.4, h - 2.4, 0.5, 0, h / 2, d / 2 - 0.1, mMirr);
@@ -1353,14 +1427,12 @@
       colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mMet = makeMat(c.accent, 'metal');
+        var mCab = matCab(c);
+        var mMet = matHw(c, c.accent);
         var mTowel = makeMat('#e2e8f0', 'fabric');
         box(g, w, h, d - 1, 0, h / 2, -0.5, mCab);
-        // Lower closed cabinet door
-        box(g, w - 2.4, h * 0.42, 0.8, 0, h * 0.23, d / 2 - 0.2, makeMat(c.primary, 'matte'));
+        box(g, w - 2.4, h * 0.42, 0.8, 0, h * 0.23, d / 2 - 0.2, mCab);
         box(g, 0.5, 4.5, 1.0, w * 0.35, h * 0.36, d / 2 + 0.5, mMet);
-        // Upper open cubbies with folded linen stacks
         for (var s = 0; s < 3; s++) {
           var sy = h * 0.50 + s * (h * 0.16);
           box(g, w - 2.4, 1.0, d - 1.5, 0, sy, 0, mCab);
@@ -1375,14 +1447,13 @@
       colors: { primary: '#cbd5e1', accent: '#f8fafc', wood: '#64748b' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mMet = makeMat(c.primary, 'metal');
+        var mMet = matHw(c, c.primary);
         cyl(g, 0.55, 0.55, h, 10, -w / 2 + 1.2, h / 2, d / 2 - 0.6, mMet);
         cyl(g, 0.55, 0.55, h, 10, w / 2 - 1.2, h / 2, d / 2 - 0.6, mMet);
         for (var r = 0; r < 6; r++) {
           var ry = 3 + r * ((h - 6) / 5);
           cyl(g, 0.42, 0.42, w - 2.4, 10, 0, ry, d / 2 - 0.6, mMet, 0, 0, Math.PI / 2);
         }
-        // Wall standoffs
         [-w / 2 + 1.2, w / 2 - 1.2].forEach(function(rx) {
           [4, h - 4].forEach(function(ry2) {
             cyl(g, 0.5, 0.5, d, 8, rx, ry2, 0, mMet, Math.PI / 2);
@@ -1398,9 +1469,9 @@
       colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mTop = makeMat('#f8fafc', 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
+        var mCab = matCab(c);
+        var mTop = matCounter(c);
+        var mMet = matHw(c, c.accent);
         box(g, w - 1, 3.5, d - 3, 0, 1.75, -1, makeMat('#334155', 'matte'));
         box(g, w - 0.5, h - 5.0, d - 1.2, 0, 3.5 + (h - 5.0) / 2, -0.3, mCab);
         box(g, w, 1.6, d, 0, h - 0.8, 0, mTop);
@@ -1409,9 +1480,9 @@
         var cw = (w - 2) / cols;
         for (var i = 0; i < cols; i++) {
           var cx = -w / 2 + 1 + cw * (i + 0.5);
-          box(g, cw - 1.6, 5.5, 0.7, cx, h - 5.2, d / 2 - 0.3, makeMat(c.primary, 'matte'));
+          box(g, cw - 1.6, 5.5, 0.7, cx, h - 5.2, d / 2 - 0.3, mCab);
           box(g, 4.5, 0.5, 1.0, cx, h - 5.2, d / 2 + 0.4, mMet);
-          box(g, cw - 1.6, h - 13.5, 0.7, cx, 3.5 + (h - 13.5) / 2 + 0.8, d / 2 - 0.3, makeMat(c.primary, 'matte'));
+          box(g, cw - 1.6, h - 13.5, 0.7, cx, 3.5 + (h - 13.5) / 2 + 0.8, d / 2 - 0.3, mCab);
           box(g, 0.5, 4.8, 1.0, cx + cw * 0.34, h - 14, d / 2 + 0.4, mMet);
         }
         return g;
@@ -1422,10 +1493,9 @@
       colors: { primary: '#334155', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mTop = makeMat('#f8fafc', 'gloss');
-        var mMet = makeMat(c.accent, 'metal');
-        // Recessed cabinet body (leaves 10" seating overhang along front +Z)
+        var mCab = matCab(c);
+        var mTop = matCounter(c);
+        var mMet = matHw(c, c.accent);
         var bodyD = Math.max(16, d - 10);
         box(g, w - 3, h - 1.6, bodyD, 0, (h - 1.6) / 2, -5, mCab);
         box(g, w, 1.8, d, 0, h - 0.9, 0, mTop);
@@ -1433,7 +1503,7 @@
         var cw = (w - 4) / cols;
         for (var i = 0; i < cols; i++) {
           var cx = -w / 2 + 2 + cw * (i + 0.5);
-          box(g, cw - 1.6, h - 8, 0.7, cx, (h - 2) / 2, -5 - bodyD / 2 - 0.2, makeMat(c.primary, 'matte'));
+          box(g, cw - 1.6, h - 8, 0.7, cx, (h - 2) / 2, -5 - bodyD / 2 - 0.2, mCab);
           box(g, 0.5, 5.0, 1.0, cx, h - 9, -5 - bodyD / 2 - 0.8, mMet);
         }
         return g;
@@ -1445,16 +1515,14 @@
       build: function(w, d, h, c) {
         var g = new THREE.Group();
         var mBody = makeMat('#475569', 'metal');
-        var mDoor = makeMat(c.primary, 'metal');
-        var mHand = makeMat('#e2e8f0', 'metal');
+        var mDoor = matApp(c);
+        var mHand = matHw(c, '#e2e8f0');
         box(g, w - 0.6, h - 0.5, d - 3.0, 0, (h - 0.5) / 2, -1.5, mBody);
-        // French upper doors + bottom freezer drawer
         var fzH = h * 0.30;
         var upH = h - fzH - 1.5;
         box(g, w / 2 - 0.6, upH, 2.4, -w / 4, fzH + 1.0 + upH / 2, d / 2 - 1.2, mDoor);
         box(g, w / 2 - 0.6, upH, 2.4, w / 4, fzH + 1.0 + upH / 2, d / 2 - 1.2, mDoor);
         box(g, w - 0.6, fzH - 0.8, 2.4, 0, fzH / 2, d / 2 - 1.2, mDoor);
-        // Handles + water dispenser niche
         cyl(g, 0.5, 0.5, upH * 0.55, 10, -2.2, fzH + upH * 0.48, d / 2 + 1.1, mHand);
         cyl(g, 0.5, 0.5, upH * 0.55, 10, 2.2, fzH + upH * 0.48, d / 2 + 1.1, mHand);
         cyl(g, 0.5, 0.5, w * 0.65, 10, 0, fzH - 3.0, d / 2 + 1.1, mHand, 0, 0, Math.PI / 2);
@@ -1467,17 +1535,15 @@
       colors: { primary: '#cbd5e1', accent: '#1e293b', wood: '#475569' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mSt = makeMat(c.primary, 'metal');
+        var mSt = matApp(c);
         var mDark = makeMat(c.accent, 'matte');
         var mGlass = makeMat('#0f172a', 'gloss');
+        var mHand = matHw(c, '#e2e8f0');
         box(g, w, h, d - 1.5, 0, h / 2, -0.5, mSt);
-        // Rear control backsplash
         box(g, w, 7.5, 3.5, 0, h + 3.75, -d / 2 + 1.75, mSt);
-        // Oven door + window + towel handle
         box(g, w - 1.2, h * 0.56, 1.4, 0, h * 0.44, d / 2 - 0.4, mSt);
         box(g, w * 0.64, h * 0.30, 0.6, 0, h * 0.48, d / 2 + 0.1, mGlass);
-        cyl(g, 0.5, 0.5, w * 0.78, 10, 0, h * 0.68, d / 2 + 1.4, makeMat('#e2e8f0', 'metal'), 0, 0, Math.PI / 2);
-        // Cooktop deck + 4 burner grates
+        cyl(g, 0.5, 0.5, w * 0.78, 10, 0, h * 0.68, d / 2 + 1.4, mHand, 0, 0, Math.PI / 2);
         box(g, w - 1.2, 0.6, d - 4.0, 0, h + 0.3, 0.5, mDark);
         [[-w * 0.24, -d * 0.18], [w * 0.24, -d * 0.18], [-w * 0.24, d * 0.20], [w * 0.24, d * 0.20]].forEach(function(bp) {
           cyl(g, 3.4, 3.6, 0.7, 16, bp[0], h + 0.85, bp[1], makeMat('#334155', 'metal'));
@@ -1490,23 +1556,21 @@
       colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mTop = makeMat('#f8fafc', 'gloss');
-        var mSink = makeMat('#94a3b8', 'metal');
-        var mMet = makeMat(c.accent, 'metal');
+        var mCab = matCab(c);
+        var mTop = matCounter(c);
+        var mSink = matSink(c);
+        var mMet = matHw(c, c.accent);
         box(g, w - 1, 3.5, d - 3, 0, 1.75, -1, makeMat('#334155', 'matte'));
         box(g, w - 0.5, h - 5.0, d - 1.2, 0, 3.5 + (h - 5.0) / 2, -0.3, mCab);
         box(g, w, 1.6, d, 0, h - 0.8, 0, mTop);
         box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
-        // Deep stainless sink basin + high-arc gooseneck faucet
         box(g, Math.min(28, w - 6), 0.7, 16, 0, h + 0.2, 0.8, mSink);
         cyl(g, 0.5, 0.6, 10.5, 10, 0, h + 5.2, -d / 2 + 3.0, mMet);
         box(g, 0.9, 0.9, 6.2, 0, h + 10.2, -d / 2 + 5.8, mMet);
         cyl(g, 0.45, 0.55, 2.5, 10, 0, h + 9.0, -d / 2 + 8.6, mMet);
-        // Twin shaker doors
         var dw = (w - 3.2) / 2;
-        box(g, dw, h - 10, 0.7, -dw / 2 - 0.5, 3.5 + (h - 6) / 2, d / 2 - 0.2, makeMat(c.primary, 'matte'));
-        box(g, dw, h - 10, 0.7, dw / 2 + 0.5, 3.5 + (h - 6) / 2, d / 2 - 0.2, makeMat(c.primary, 'matte'));
+        box(g, dw, h - 10, 0.7, -dw / 2 - 0.5, 3.5 + (h - 6) / 2, d / 2 - 0.2, mCab);
+        box(g, dw, h - 10, 0.7, dw / 2 + 0.5, 3.5 + (h - 6) / 2, d / 2 - 0.2, mCab);
         box(g, 0.5, 4.8, 1.0, -1.8, h - 12, d / 2 + 0.5, mMet);
         box(g, 0.5, 4.8, 1.0, 1.8, h - 12, d / 2 + 0.5, mMet);
         return g;
@@ -1518,13 +1582,13 @@
       colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
       build: function(w, d, h, c) {
         var g = new THREE.Group();
-        var mCab = makeMat(c.primary, 'wood');
-        var mMet = makeMat(c.accent, 'metal');
+        var mCab = matCab(c);
+        var mMet = matHw(c, c.accent);
         box(g, w, h, d - 0.8, 0, h / 2, -0.4, mCab);
         box(g, w + 1.0, 1.6, d + 0.6, 0, h + 0.6, 0.2, mCab);
         var dw = (w - 2.6) / 2;
-        box(g, dw, h - 2.0, 0.7, -dw / 2 - 0.4, h / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
-        box(g, dw, h - 2.0, 0.7, dw / 2 + 0.4, h / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+        box(g, dw, h - 2.0, 0.7, -dw / 2 - 0.4, h / 2, d / 2 - 0.1, mCab);
+        box(g, dw, h - 2.0, 0.7, dw / 2 + 0.4, h / 2, d / 2 - 0.1, mCab);
         box(g, 0.5, 4.5, 1.0, -1.8, 5.5, d / 2 + 0.5, mMet);
         box(g, 0.5, 4.5, 1.0, 1.8, 5.5, d / 2 + 0.5, mMet);
         return g;
@@ -1686,13 +1750,30 @@
     return ITEMS.concat(loadCustomItems());
   }
 
-  function buildMesh(def, w, d, h, colors) {
+  function buildMesh(def, w, d, h, colors, finishes) {
     if (!def) return new THREE.Group();
     var c = Object.assign({}, def.colors || {}, colors || {});
     if (def.isCustom || def.blueprint || typeof def.build !== 'function') {
       return buildBlueprint(def.blueprint || null, w, d, h, c);
     }
-    return def.build(w, d, h, c);
+    var fin = F();
+    var prevFin = activeFin;
+    var prevColors = activeColors;
+    try {
+      activeColors = c;
+      if (fin) {
+        activeFin = fin.normalizeItemFinishes({ catalogId: def.id, isRug: !!def.isRug, colors: c, finishes: finishes });
+        var slots = fin.getSlotsForItem({ catalogId: def.id, isRug: !!def.isRug });
+        activeFin._useGeneralFeel = slots.indexOf('primaryFeel') >= 0 && !!(finishes && finishes.primaryFeel);
+        activeFin._useGeneralFrame = slots.indexOf('frameFinish') >= 0 && !!(finishes && finishes.frameFinish);
+      } else {
+        activeFin = null;
+      }
+      return def.build(w, d, h, c);
+    } finally {
+      activeFin = prevFin;
+      activeColors = prevColors;
+    }
   }
 
   function getCatalogSummary() {

@@ -179,6 +179,21 @@
     background: rgba(14,165,233,0.12); border: 1px solid rgba(56,189,248,0.28);
     font-size: 10.5px; color: #bae6fd; line-height: 1.4;
   }
+  #furn-inspector { max-height: calc(100vh - 108px); overflow-y: auto; }
+  .fin-section {
+    margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--panel-border);
+  }
+  .fin-section-title {
+    font-size: 10px; font-weight: 700; color: var(--accent); text-transform: uppercase;
+    letter-spacing: 0.4px; margin-bottom: 4px;
+  }
+  .fin-sw-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+  .fin-sw-dot {
+    width: 19px; height: 19px; border-radius: 5px; border: 1.5px solid rgba(255,255,255,0.28);
+    cursor: pointer; padding: 0; transition: transform 0.1s;
+  }
+  .fin-sw-dot:hover { transform: scale(1.12); border-color: #fff; }
+  .fin-sw-dot.active { border: 2px solid #38bdf8; box-shadow: 0 0 0 1px rgba(56,189,248,0.6); }
 
   /* 3D projected labels */
   #labels-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
@@ -2824,8 +2839,24 @@
       var mPartWall = partWallTex
         ? new THREE.MeshLambertMaterial({ map: partWallTex })
         : new THREE.MeshLambertMaterial({ color: wallCol });
-      var mBase = new THREE.MeshLambertMaterial({ color: trimCol, side: THREE.FrontSide });
-      var mTrim3D = new THREE.MeshLambertMaterial({ color: trimCol });
+      var Fin = window.TimmsVision && window.TimmsVision.Finishes;
+      var trimFin = Fin ? Fin.normalizeTrimFinishes(rs) : {
+        trimColor: trimCol, trimStyle: 'painted',
+        doorColor: '#f8fafc', doorStyle: 'painted',
+        windowFrameColor: trimCol, windowFrameStyle: 'painted'
+      };
+      var mBase = Fin
+        ? Fin.makeTrimMat(trimFin.trimColor, trimFin.trimStyle, THREE.FrontSide)
+        : new THREE.MeshLambertMaterial({ color: trimCol, side: THREE.FrontSide });
+      var mTrim3D = Fin
+        ? Fin.makeTrimMat(trimFin.trimColor, trimFin.trimStyle)
+        : new THREE.MeshLambertMaterial({ color: trimCol });
+      var mWinFrame = Fin
+        ? Fin.makeTrimMat(trimFin.windowFrameColor, trimFin.windowFrameStyle)
+        : mTrim3D;
+      var mDoorSlab = Fin
+        ? Fin.makeTrimMat(trimFin.doorColor, trimFin.doorStyle, THREE.DoubleSide)
+        : new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
 
       // Floor geometry (Rectangle or true L-Shaped extruded polygon at y = 0, UVs in inches)
       var floorTex = (rs.floorSwatch && rs.floorSwatch.img) ? getSwatchTex(rs.floorSwatch, 'inch') : getFloorTex(floorType, floorCol);
@@ -3007,7 +3038,7 @@
 
       // Render openings as individually selectable 3D groups (glass, slabs, casings, swing arcs, pick target)
       var mWinGlass = new THREE.MeshLambertMaterial({ color: 0xbfe6ff, emissive: 0x7dd3fc, emissiveIntensity: 0.2, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
-      var mDoorFace = new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+      var mDoorFace = mDoorSlab;
       var mPick = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
 
       Object.keys(opsByWall).forEach(function(wName) {
@@ -3042,23 +3073,34 @@
             var sill = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2 + 1.5, 1.4, 1.4), mTrim3D);
             sill.position.set(ox, sy - 0.7, 0.6);
             og.add(sill);
+            // Perimeter window frame + mullions in independent windowFrameColor/style
+            var wfT = 1.3;
+            var wfTop = new THREE.Mesh(new THREE.BoxGeometry(ow, wfT, 1.2), mWinFrame);
+            wfTop.position.set(ox, sy + oh - wfT / 2, 0.12);
+            var wfBot = new THREE.Mesh(new THREE.BoxGeometry(ow, wfT, 1.2), mWinFrame);
+            wfBot.position.set(ox, sy + wfT / 2, 0.12);
+            var wfL = new THREE.Mesh(new THREE.BoxGeometry(wfT, oh, 1.2), mWinFrame);
+            wfL.position.set(ox - ow / 2 + wfT / 2, cy, 0.12);
+            var wfR = new THREE.Mesh(new THREE.BoxGeometry(wfT, oh, 1.2), mWinFrame);
+            wfR.position.set(ox + ow / 2 - wfT / 2, cy, 0.12);
+            og.add(wfTop, wfBot, wfL, wfR);
             var gl = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), mWinGlass);
             gl.position.set(ox, cy, 0.0);
             og.add(gl);
-            var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mTrim3D);
+            var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
             mH.position.set(ox, cy, 0.1);
             og.add(mH);
-            var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mTrim3D);
+            var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
             mV.position.set(ox, cy, 0.1);
             og.add(mV);
           } else if (op.type === 'french-door') {
             var fdGl = new THREE.Mesh(new THREE.PlaneGeometry(ow - 4, oh - 8), mWinGlass);
             fdGl.position.set(ox, 6 + (oh - 8) / 2, 0.0);
             og.add(fdGl);
-            var fdBot = new THREE.Mesh(new THREE.BoxGeometry(ow, 6.5, 1.4), mTrim3D);
+            var fdBot = new THREE.Mesh(new THREE.BoxGeometry(ow, 6.5, 1.4), mWinFrame);
             fdBot.position.set(ox, 3.25, 0.0);
             og.add(fdBot);
-            var fdMid = new THREE.Mesh(new THREE.BoxGeometry(2.2, oh, 1.6), mTrim3D);
+            var fdMid = new THREE.Mesh(new THREE.BoxGeometry(2.2, oh, 1.6), mWinFrame);
             fdMid.position.set(ox, cy, 0.0);
             og.add(fdMid);
             var fdHandle = new THREE.Mesh(new THREE.BoxGeometry(1.0, 4.0, 3.2), matHandle);
@@ -3084,7 +3126,7 @@
 
       // Render Interior Partitions, Closets, Open-Concept Archways & Half-Walls (true 3D cutouts!)
       var partitions = Array.isArray(rs.partitions) ? rs.partitions.slice(0, 12) : [];
-      var mIntDoor = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+      var mIntDoor = mDoorSlab;
       partitions.forEach(function(pt, ptIdx) {
         if (!pt) return;
         var axis = pt.axis === 'z' ? 'z' : 'x';
@@ -3595,6 +3637,7 @@
 })();
 </script>
 <script src="./construction-stack.js"></script>
+<script src="./finish-library.js"></script>
 <script src="./furniture-catalog.js"></script>
 <script src="./placement-engine.js"></script>
 <script src="./pdf-intake.js"></script>

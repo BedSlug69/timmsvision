@@ -326,8 +326,12 @@
 
       var flNote = (rs && rs.floorSwatch && rs.floorSwatch.img) ? 'custom uploaded photo flooring texture' : ((rs && rs.floorType) || 'hardwood') + (rs && rs.floorColor ? (' (' + rs.floorColor + ')') : '');
       var wlNote = (rs && rs.wallSwatch && rs.wallSwatch.img) ? 'custom uploaded wallpaper/swatch texture' : ((rs && rs.wallMaterial) || 'paint') + ' (' + ((rs && rs.wallColor) || '#e9e6df') + ')';
+      var trimNote = (TV.Finishes && TV.Finishes.describeTrimForRender)
+        ? TV.Finishes.describeTrimForRender(rs)
+        : (((rs && rs.trimColor) || '#ffffff') + ' trim/baseboard/crown');
       finishLines.push('Flooring: ' + flNote);
-      finishLines.push('Main Walls: ' + wlNote + ' with ' + ((rs && rs.trimColor) || '#ffffff') + ' trim/baseboard/crown');
+      finishLines.push('Main Walls: ' + wlNote);
+      finishLines.push('Trim, Doors & Windows: ' + trimNote);
       if (rs && rs.accentWall && rs.accentWall.wall) {
         finishLines.push('Accent Wall (' + rs.accentWall.wall + '): ' + (rs.accentWall.swatch && rs.accentWall.swatch.img ? 'custom uploaded swatch' : ((rs.accentWall.material || 'paint') + ' ' + rs.accentWall.color)));
       }
@@ -339,12 +343,14 @@
       var cy = it.mount === 'wall' ? ((it.wallY || 54) + it.h / 2) : (it.mount === 'ceiling' ? (room.WALL_TOP_Y - it.h / 2) : (it.h / 2));
       var pr = projectPt(it.x || 0, cy, it.z || 0);
       if (pr.visible) {
+        var finDesc = (TV.Finishes && TV.Finishes.describeItemForRender) ? TV.Finishes.describeItemForRender(it) : '';
         visibleItems.push({
           name: it.name || it.catalogId || 'Item',
           dims: Math.round(it.w) + '"×' + Math.round(it.d) + '"×' + Math.round(it.h) + '"',
           avgX: pr.x,
           screenPos: screenZoneLabel(pr.x),
-          hasCustomPhoto: !!(it.colors && it.colors.swatch && it.colors.swatch.img)
+          hasCustomPhoto: !!(it.colors && it.colors.swatch && it.colors.swatch.img),
+          finDesc: finDesc
         });
       }
     });
@@ -369,7 +375,10 @@
     if (visibleItems.length) {
       lines.push('VISIBLE FURNITURE & FIXTURES (left-to-right — keep in exact pixel locations):');
       visibleItems.forEach(function(it) {
-        lines.push('- [' + it.screenPos + '] ' + it.name + ' (' + it.dims + (it.hasCustomPhoto ? ', preserve exact rug/photo pattern' : '') + ')');
+        var extra = [];
+        if (it.finDesc) extra.push(it.finDesc);
+        if (it.hasCustomPhoto) extra.push('preserve exact rug/photo pattern');
+        lines.push('- [' + it.screenPos + '] ' + it.name + ' (' + it.dims + (extra.length ? ('; ' + extra.join('; ')) : '') + ')');
       });
     }
 
