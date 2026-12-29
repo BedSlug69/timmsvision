@@ -108,6 +108,36 @@
     syncEditSelectionVisuals();
   }
 
+  function applyLayersFast(spec, rerender) {
+    if (!spec || !TV.applyConstructionLayers) return;
+    TV.applyConstructionLayers(spec.constructionStack);
+    syncCustomStageBar(spec.constructionStack && spec.constructionStack.stage);
+    if (TV.Projects && TV.Projects.scheduleAutoSave) TV.Projects.scheduleAutoSave();
+    if (rerender) renderEditor();
+  }
+
+  function syncCustomStageBar(stageKey) {
+    var bar = document.getElementById('custom-stage-bar');
+    if (!bar) return;
+    var activeKey = stageKey || 'finished';
+    bar.querySelectorAll('[data-cs-stage]').forEach(function(btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-cs-stage') === activeKey);
+    });
+  }
+
+  function bindCustomStageBarOnce() {
+    var bar = document.getElementById('custom-stage-bar');
+    if (!bar || bar.dataset.csBound) return;
+    bar.dataset.csBound = '1';
+    bar.addEventListener('click', function(e) {
+      var btn = e.target.closest('[data-cs-stage]');
+      if (!btn || !TV.ConstructionStack) return;
+      var s = getSpec(); if (!s) return;
+      s.constructionStack = TV.ConstructionStack.applyStagePreset(s.constructionStack, btn.getAttribute('data-cs-stage'));
+      applyLayersFast(s, true);
+    });
+  }
+
   function swatchControlHtml(idPrefix, label, swatch) {
     var has = !!(swatch && swatch.img);
     var sc = Math.round(Number(swatch && swatch.scale) || 24);
@@ -300,6 +330,150 @@
         }).join('')
       : '';
 
+    var CS = TV.ConstructionStack;
+    var csStack = CS ? CS.normalizeStack(spec.constructionStack) : null;
+    var csMetrics = CS ? CS.getStackMetrics(spec) : null;
+    syncCustomStageBar(csStack ? csStack.stage : 'finished');
+
+    var csWallOptions = [
+      ['back', 'Back Wall (-Z)'],
+      ['front', 'Front Wall (+Z)'],
+      ['left', 'Left Wall (-X)'],
+      ['right', 'Right Wall (+X)']
+    ];
+    if (isL) {
+      csWallOptions.push(['cut-x', 'L-Notch Front/Back']);
+      csWallOptions.push(['cut-z', 'L-Notch Left/Right']);
+    }
+    spec.partitions.forEach(function(pt, idx) {
+      csWallOptions.push([pt.id || ('pt-' + idx), 'Partition: ' + (pt.label || ('Wall ' + (idx + 1)))]);
+    });
+
+    var csOverridesHtml = '';
+    if (csStack && csStack.wallSubstrateOverrides) {
+      var ovKeys = Object.keys(csStack.wallSubstrateOverrides);
+      if (ovKeys.length) {
+        csOverridesHtml = '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;">' + ovKeys.map(function(wk) {
+          var subCode = csStack.wallSubstrateOverrides[wk];
+          var subShort = (CS.SUBSTRATE_SPECS[subCode] && CS.SUBSTRATE_SPECS[subCode].short) || subCode;
+          var wLabel = wk;
+          for (var wi = 0; wi < csWallOptions.length; wi++) {
+            if (csWallOptions[wi][0] === wk) { wLabel = csWallOptions[wi][1]; break; }
+          }
+          return '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:999px;background:rgba(220,38,38,0.22);border:1px solid rgba(248,113,113,0.45);font-size:10px;color:#fecaca;">' +
+            escHtml(wLabel.split(' ')[0] + ': ' + subShort) +
+            '<button class="cs-ov-del" data-ov-wall="' + escHtml(wk) + '" style="background:none;border:none;color:#fca5a5;cursor:pointer;font-weight:700;padding:0 2px;">×</button>' +
+          '</span>';
+        }).join('') + '</div>';
+      }
+    }
+
+    var buildLayersSectionHtml = CS ? (
+      '<div class="section">' +
+        '<div class="section-title">Build Layers &amp; X-Ray</div>' +
+        '<div class="mini-row" style="gap:4px;margin-bottom:6px;flex-wrap:wrap;">' +
+          '<button class="mini-btn' + (csStack.stage === 'framing' ? ' primary' : '') + '" data-cs-preset="framing" style="font-size:10.5px;padding:4px 6px;">🪵 Rough Framing</button>' +
+          '<button class="mini-btn' + (csStack.stage === 'dryin' ? ' primary' : '') + '" data-cs-preset="dryin" style="font-size:10.5px;padding:4px 6px;">📐 Dry-In</button>' +
+          '<button class="mini-btn' + (csStack.stage === 'xray' ? ' primary' : '') + '" data-cs-preset="xray" style="font-size:10.5px;padding:4px 6px;">🩻 X-Ray</button>' +
+          '<button class="mini-btn' + (csStack.stage === 'finished' ? ' primary' : '') + '" data-cs-preset="finished" style="font-size:10.5px;padding:4px 6px;">🏠 Finished</button>' +
+        '</div>' +
+        (csStack.stage === 'xray'
+          ? '<div class="slider-row" style="margin:4px 0 6px;">X-Ray Surface Opacity: <span id="cs-xray-val">' + Math.round(csStack.xrayOpacity * 100) + '%</span>' +
+              '<input type="range" id="cs-xray-op" min="10" max="65" step="2" value="' + Math.round(csStack.xrayOpacity * 100) + '" />' +
+            '</div>'
+          : '') +
+        '<div class="cs-layer-grid">' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="joists"' + (csStack.layers.joists ? ' checked' : '') + ' /> Joists</label>' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="subfloor"' + (csStack.layers.subfloor ? ' checked' : '') + ' /> Subfloor</label>' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="underlayment"' + (csStack.layers.underlayment ? ' checked' : '') + ' /> Underlayment</label>' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="finishedFloor"' + (csStack.layers.finishedFloor ? ' checked' : '') + ' /> Finished Floor</label>' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="wallFraming"' + (csStack.layers.wallFraming ? ' checked' : '') + ' /> Wall Framing</label>' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="wallSubstrate"' + (csStack.layers.wallSubstrate ? ' checked' : '') + ' /> Wall Substrate</label>' +
+          '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="wallFinish"' + (csStack.layers.wallFinish ? ' checked' : '') + ' /> Wall Finishes</label>' +
+        '</div>' +
+        '<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--panel-border);">' +
+          '<div style="font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Floor Assembly Stack</div>' +
+          '<div class="door-cfg-row"><label>Joist Size</label>' +
+            '<select class="select-input" id="cs-joist-size">' +
+              Object.keys(CS.JOIST_SPECS).map(function(k) {
+                return '<option value="' + k + '"' + (csStack.joistSize === k ? ' selected' : '') + '>' + escHtml(CS.JOIST_SPECS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="dim-grid" style="grid-template-columns:1fr 1fr;gap:5px;margin-bottom:5px;">' +
+            '<label style="font-size:10.5px;">Joist OC' +
+              '<select class="select-input" id="cs-joist-oc" style="margin-top:2px;">' +
+                '<option value="16"' + (csStack.joistSpacing === 16 ? ' selected' : '') + '>16" OC</option>' +
+                '<option value="24"' + (csStack.joistSpacing === 24 ? ' selected' : '') + '>24" OC</option>' +
+              '</select>' +
+            '</label>' +
+            '<label style="font-size:10.5px;">Joist Run' +
+              '<select class="select-input" id="cs-joist-dir" style="margin-top:2px;">' +
+                '<option value="ew"' + (csStack.joistDir === 'ew' ? ' selected' : '') + '>East–West</option>' +
+                '<option value="ns"' + (csStack.joistDir === 'ns' ? ' selected' : '') + '>North–South</option>' +
+              '</select>' +
+            '</label>' +
+          '</div>' +
+          '<div class="door-cfg-row"><label>Subfloor</label>' +
+            '<select class="select-input" id="cs-subfloor">' +
+              Object.keys(CS.SUBFLOOR_SPECS).map(function(k) {
+                return '<option value="' + k + '"' + (csStack.subfloor === k ? ' selected' : '') + '>' + escHtml(CS.SUBFLOOR_SPECS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="door-cfg-row"><label>Underlayment</label>' +
+            '<select class="select-input" id="cs-underlay">' +
+              Object.keys(CS.UNDERLAY_SPECS).map(function(k) {
+                return '<option value="' + k + '"' + (csStack.underlayment === k ? ' selected' : '') + '>' + escHtml(CS.UNDERLAY_SPECS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="cs-stack-readout">Floor Assembly: <strong>' + csMetrics.totalFloorDepth.toFixed(2) + '"</strong> total • Finish Top: <strong>+' + csMetrics.finishTopY.toFixed(2) + '"</strong> above subfloor</div>' +
+        '</div>' +
+        '<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--panel-border);">' +
+          '<div style="font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Wall Assembly Stack</div>' +
+          '<div class="dim-grid" style="grid-template-columns:1fr 1fr;gap:5px;margin-bottom:5px;">' +
+            '<label style="font-size:10.5px;">Stud Size' +
+              '<select class="select-input" id="cs-stud-size" style="margin-top:2px;">' +
+                Object.keys(CS.STUD_SPECS).map(function(k) {
+                  return '<option value="' + k + '"' + (csStack.studSize === k ? ' selected' : '') + '>' + escHtml(CS.STUD_SPECS[k].label) + '</option>';
+                }).join('') +
+              '</select>' +
+            '</label>' +
+            '<label style="font-size:10.5px;">Stud OC' +
+              '<select class="select-input" id="cs-stud-oc" style="margin-top:2px;">' +
+                '<option value="16"' + (csStack.studSpacing === 16 ? ' selected' : '') + '>16" OC</option>' +
+                '<option value="24"' + (csStack.studSpacing === 24 ? ' selected' : '') + '>24" OC</option>' +
+              '</select>' +
+            '</label>' +
+          '</div>' +
+          '<div class="door-cfg-row"><label>Default Backing</label>' +
+            '<select class="select-input" id="cs-wall-sub">' +
+              Object.keys(CS.SUBSTRATE_SPECS).map(function(k) {
+                return '<option value="' + k + '"' + (csStack.wallSubstrate === k ? ' selected' : '') + '>' + escHtml(CS.SUBSTRATE_SPECS[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div style="margin-top:5px;padding:6px;border-radius:6px;background:rgba(15,23,42,0.5);border:1px solid var(--panel-border);">' +
+            '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Per-Wall Wet Zone / Substrate Override</div>' +
+            '<div style="display:flex;gap:4px;">' +
+              '<select class="select-input" id="cs-ov-wall" style="flex:1;padding:3px 4px;font-size:10.5px;">' +
+                csWallOptions.map(function(o) { return '<option value="' + escHtml(o[0]) + '">' + escHtml(o[1]) + '</option>'; }).join('') +
+              '</select>' +
+              '<select class="select-input" id="cs-ov-mat" style="flex:1;padding:3px 4px;font-size:10.5px;">' +
+                '<option value="">Room Default</option>' +
+                Object.keys(CS.SUBSTRATE_SPECS).map(function(k) {
+                  return '<option value="' + k + '">' + escHtml(CS.SUBSTRATE_SPECS[k].short) + '</option>';
+                }).join('') +
+              '</select>' +
+              '<button class="mini-btn primary" id="cs-ov-apply" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;">Set</button>' +
+            '</div>' +
+            csOverridesHtml +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    ) : '';
+
     host.innerHTML =
       '<div class="section">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
@@ -332,6 +506,8 @@
             '</div>'
           : '') +
       '</div>' +
+
+      buildLayersSectionHtml +
 
       '<div class="section">' +
         '<div class="section-title">Flooring &amp; Wall Coverings</div>' +
@@ -443,6 +619,83 @@
         s.cutout.d = Number(this.value) || 48;
         commitSpec(s, false);
       };
+    }
+
+    // ---- Bind Build Layers & Construction Assembly Stack ----
+    if (CS) {
+      host.querySelectorAll('[data-cs-preset]').forEach(function(btn) {
+        btn.onclick = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.applyStagePreset(s.constructionStack, btn.getAttribute('data-cs-preset'));
+          applyLayersFast(s, true);
+        };
+      });
+      var xraySlider = document.getElementById('cs-xray-op');
+      if (xraySlider) {
+        xraySlider.oninput = function() {
+          var pct = Number(this.value) || 28;
+          var lbl = document.getElementById('cs-xray-val');
+          if (lbl) lbl.textContent = pct + '%';
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack.xrayOpacity = pct / 100;
+          if (TV.applyConstructionLayers) TV.applyConstructionLayers(s.constructionStack);
+        };
+        xraySlider.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack.xrayOpacity = (Number(this.value) || 28) / 100;
+          applyLayersFast(s, false);
+        };
+      }
+      host.querySelectorAll('.cs-layer-cb').forEach(function(cb) {
+        cb.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack.layers[cb.getAttribute('data-cs-layer')] = cb.checked;
+          applyLayersFast(s, false);
+        };
+      });
+      function bindStackSelect(id, prop, parseFn, rerenderAfter) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack[prop] = parseFn ? parseFn(this.value) : this.value;
+          commitSpec(s, !!rerenderAfter);
+        };
+      }
+      bindStackSelect('cs-joist-size', 'joistSize', null, true);
+      bindStackSelect('cs-joist-oc', 'joistSpacing', Number, false);
+      bindStackSelect('cs-joist-dir', 'joistDir', null, false);
+      bindStackSelect('cs-subfloor', 'subfloor', null, true);
+      bindStackSelect('cs-underlay', 'underlayment', null, true);
+      bindStackSelect('cs-stud-size', 'studSize', null, false);
+      bindStackSelect('cs-stud-oc', 'studSpacing', Number, false);
+      bindStackSelect('cs-wall-sub', 'wallSubstrate', null, false);
+
+      var ovBtn = document.getElementById('cs-ov-apply');
+      if (ovBtn) {
+        ovBtn.onclick = function() {
+          var wKey = document.getElementById('cs-ov-wall').value;
+          var mVal = document.getElementById('cs-ov-mat').value;
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          if (!mVal) delete s.constructionStack.wallSubstrateOverrides[wKey];
+          else s.constructionStack.wallSubstrateOverrides[wKey] = mVal;
+          commitSpec(s, true);
+        };
+      }
+      host.querySelectorAll('.cs-ov-del').forEach(function(db) {
+        db.onclick = function() {
+          var wk = db.getAttribute('data-ov-wall');
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          delete s.constructionStack.wallSubstrateOverrides[wk];
+          commitSpec(s, true);
+        };
+      });
     }
 
     // ---- Bind Finishes & Colors ----
@@ -1141,6 +1394,7 @@
     });
   }
 
+  bindCustomStageBarOnce();
   if (TV.onRoomChange) {
     TV.onRoomChange(function() {
       renderEditor();

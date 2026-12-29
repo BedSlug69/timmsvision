@@ -161,6 +161,24 @@
   }
   .cam-btn:hover { border-color: var(--accent); color: var(--accent); }
   .cam-btn.highlight { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  #custom-stage-bar {
+    pointer-events: auto; display: none; align-items: center; gap: 3px;
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 7px;
+    padding: 2px; backdrop-filter: blur(8px);
+  }
+  .cs-pill-btn {
+    background: transparent; color: var(--muted); border: none; border-radius: 5px;
+    padding: 5px 8px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .cs-pill-btn:hover { color: var(--text); background: rgba(148,163,184,0.14); }
+  .cs-pill-btn.active { background: #0284c7; color: #fff; }
+  .cs-layer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin-top: 6px; }
+  .cs-layer-grid label { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text); cursor: pointer; }
+  .cs-stack-readout {
+    margin-top: 6px; padding: 5px 8px; border-radius: 6px;
+    background: rgba(14,165,233,0.12); border: 1px solid rgba(56,189,248,0.28);
+    font-size: 10.5px; color: #bae6fd; line-height: 1.4;
+  }
 
   /* 3D projected labels */
   #labels-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
@@ -448,6 +466,8 @@
     #bottom-bar { left: 10px; right: 10px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); gap: 5px; }
     #tv-toast { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
     .cam-btn { padding: 6px 8px; font-size: 10.5px; }
+    .cs-pill-btn { padding: 4px 6px; font-size: 10px; }
+    .cs-pill-btn .cs-lbl { display: none; }
     #hud-top-right { max-width: 235px; }
     #install-app-btn { padding: 6px 11px; font-size: 11.5px; }
     #inspector, #furn-inspector, #elec-inspector, #room-edit-inspector, #measure-hud { width: 230px; }
@@ -642,6 +662,12 @@
     <button class="cam-btn" data-cam="small">Smaller Wall</button>
     <button class="cam-btn" data-cam="top">Top-Down Plan</button>
     <button class="cam-btn" id="btn-measure-mode" title="3D Tape-Measure &amp; Clearance Ruler">📏 Measure</button>
+    <div id="custom-stage-bar" title="Custom Room Construction Stage">
+      <button class="cs-pill-btn" data-cs-stage="framing" title="Rough Framing (Joists + Wall Studs)">🪵<span class="cs-lbl"> Framing</span></button>
+      <button class="cs-pill-btn" data-cs-stage="dryin" title="Subfloor &amp; Dry-In">📐<span class="cs-lbl"> Dry-In</span></button>
+      <button class="cs-pill-btn" data-cs-stage="xray" title="X-Ray Translucent Mode">🩻<span class="cs-lbl"> X-Ray</span></button>
+      <button class="cs-pill-btn active" data-cs-stage="finished" title="Finished Room">🏠<span class="cs-lbl"> Finished</span></button>
+    </div>
     <select class="cam-btn" id="mood-select" title="Lighting &amp; time-of-day mood">
       <option value="studio">💡 Studio</option>
       <option value="daylight">☀️ Bright Daylight</option>
@@ -2724,12 +2750,13 @@
     }
 
     // Door swing arc helper (floor sector in wall-local coords; local +Z faces into the room)
-    function addSwingArc(parent, hingeX, dirX, dirZ, r) {
+    function addSwingArc(parent, hingeX, dirX, dirZ, r, yBase) {
       var N = 18;
-      var verts = [hingeX, 0.4, 0];
+      var y0 = (yBase || 0) + 0.4;
+      var verts = [hingeX, y0, 0];
       for (var i = 0; i <= N; i++) {
         var a = (i / N) * Math.PI / 2;
-        verts.push(hingeX + dirX * r * Math.cos(a), 0.4, dirZ * r * Math.sin(a));
+        verts.push(hingeX + dirX * r * Math.cos(a), y0, dirZ * r * Math.sin(a));
       }
       var idx = [];
       for (var j = 1; j <= N; j++) idx.push(0, j, j + 1);
@@ -2742,9 +2769,9 @@
       var linePts = [];
       for (var k = 0; k <= N; k++) {
         var a2 = (k / N) * Math.PI / 2;
-        linePts.push(new THREE.Vector3(hingeX + dirX * r * Math.cos(a2), 0.45, dirZ * r * Math.sin(a2)));
+        linePts.push(new THREE.Vector3(hingeX + dirX * r * Math.cos(a2), y0 + 0.05, dirZ * r * Math.sin(a2)));
       }
-      linePts.push(new THREE.Vector3(hingeX, 0.45, 0));
+      linePts.push(new THREE.Vector3(hingeX, y0 + 0.05, 0));
       var ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(linePts), new THREE.LineBasicMaterial({ color: 0x38bdf8 }));
       ln.userData.noPick = true;
       parent.add(ln);
@@ -2858,22 +2885,35 @@
         ];
       }
 
-      // Shared floor slab: extruded rectangle or L-polygon (world-inch UVs so every texture tiles at true scale)
-      var fShape = new THREE.Shape();
-      fShape.moveTo(polyPts[0][0], polyPts[0][1]);
-      for (var pi = 1; pi < polyPts.length; pi++) fShape.lineTo(polyPts[pi][0], polyPts[pi][1]);
-      fShape.closePath();
-      var fGeo = new THREE.ExtrudeGeometry(fShape, { depth: 1.5, bevelEnabled: false });
-      var flMesh = new THREE.Mesh(fGeo, new THREE.MeshLambertMaterial({ map: floorTex }));
-      flMesh.rotation.x = Math.PI / 2;
-      flMesh.userData.isRoomFloor = true;
-      groups.customRoom.add(flMesh);
+      // Multi-Layer Floor Assembly Stack (Joists -> Subfloor -> Underlayment -> Finished Floor)
+      var CS = window.TimmsVision && window.TimmsVision.ConstructionStack;
+      var cutRect = isL ? (
+        cutCorner === 'back-right' ? { corner: cutCorner, xMin: hw - cutW, xMax: hw, zMin: -hd, zMax: -hd + cutD } :
+        cutCorner === 'back-left'  ? { corner: cutCorner, xMin: -hw, xMax: -hw + cutW, zMin: -hd, zMax: -hd + cutD } :
+        cutCorner === 'front-right'? { corner: cutCorner, xMin: hw - cutW, xMax: hw, zMin: hd - cutD, zMax: hd } :
+                                     { corner: cutCorner, xMin: -hw, xMax: -hw + cutW, zMin: hd - cutD, zMax: hd }
+      ) : null;
+      var finFloorY = 0;
+      if (CS && CS.buildFloorAssembly) {
+        var stackMetrics = CS.buildFloorAssembly(groups.customRoom, cw, cd, polyPts, wallSpecs, cutRect, rs, floorTex);
+        finFloorY = stackMetrics ? stackMetrics.finishTopY : 0;
+      } else {
+        var fShape = new THREE.Shape();
+        fShape.moveTo(polyPts[0][0], polyPts[0][1]);
+        for (var pi = 1; pi < polyPts.length; pi++) fShape.lineTo(polyPts[pi][0], polyPts[pi][1]);
+        fShape.closePath();
+        var fGeo = new THREE.ExtrudeGeometry(fShape, { depth: 1.5, bevelEnabled: false });
+        var flMesh = new THREE.Mesh(fGeo, new THREE.MeshLambertMaterial({ map: floorTex }));
+        flMesh.rotation.x = Math.PI / 2;
+        flMesh.userData.isRoomFloor = true;
+        groups.customRoom.add(flMesh);
+      }
 
       lastCustomWalls = wallSpecs.map(function(ws) {
         return { name: ws.name, len: ws.len, rotY: ws.rotY, x: ws.pos[0], z: ws.pos[2] };
       });
 
-      // Opening layout math (shared by wall cutouts, trim, and edit targets)
+      // Opening layout math (shared by wall cutouts, trim, framing, and edit targets)
       function layoutOpening(op, wallLen) {
         var ow = Math.max(18, Math.min(wallLen - 10, Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36)));
         var oh = Math.max(24, Math.min(ch - 8, Number(op.h) || (op.type === 'window' ? 48 : 80)));
@@ -2893,7 +2933,7 @@
         (opsByWall[op.wall] = opsByWall[op.wall] || []).push({ op: op, idx: idx, lay: lay });
       });
 
-      // Build perimeter walls with TRUE cutouts (doors/archways notch the bottom edge, windows are holes)
+      // Build perimeter walls with TRUE cutouts + 3-layer stack (Wall Framing -> Wall Substrate -> Wall Finish)
       var wallGroups = {};
       wallSpecs.forEach(function(ws) {
         var wg = new THREE.Group();
@@ -2930,25 +2970,36 @@
           hp.lineTo(hRect.x0, hRect.y1);
           wShape.holes.push(hp);
         });
+
+        // Layer 1 (Wall Framing) & Layer 2 (Wall Substrate / Wet-Zone Backing)
+        if (CS && CS.addOuterWallLayers) {
+          CS.addOuterWallLayers(wg, ws.name, ws.len, ch, wShape, accepted, rs);
+        }
+
+        // Layer 3 (Wall Finish Surface + Baseboards + Crown)
+        var gWallFin = new THREE.Group();
+        gWallFin.name = 'cs-wallFinish';
         var wallMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), wallMatFor(ws.name));
         wallMesh.userData.isRoomWall = ws.name;
-        wg.add(wallMesh);
+        gWallFin.add(wallMesh);
 
-        // Baseboard segments interrupted cleanly at door / archway notches
+        // Baseboard segments interrupted cleanly at door / archway notches (resting on finished floor top)
         var cursor = -hl;
         var segs = [];
         notches.forEach(function(n) { segs.push([cursor, n.x0]); cursor = n.x1; });
         segs.push([cursor, hl]);
+        var mWallBase = mBase.clone();
         segs.forEach(function(sg) {
           var sl = sg[1] - sg[0];
           if (sl <= 0.3) return;
-          var bb = new THREE.Mesh(new THREE.PlaneGeometry(sl, 4.5), mBase);
-          bb.position.set((sg[0] + sg[1]) / 2, 2.25, 0.14);
-          wg.add(bb);
+          var bb = new THREE.Mesh(new THREE.PlaneGeometry(sl, 4.5), mWallBase);
+          bb.position.set((sg[0] + sg[1]) / 2, finFloorY + 2.25, 0.14);
+          gWallFin.add(bb);
         });
-        var cr = new THREE.Mesh(new THREE.PlaneGeometry(ws.len, 2.5), mBase);
+        var cr = new THREE.Mesh(new THREE.PlaneGeometry(ws.len, 2.5), mWallBase);
         cr.position.set(0, ch - 1.25, 0.14);
-        wg.add(cr);
+        gWallFin.add(cr);
+        wg.add(gWallFin);
         groups.customRoom.add(wg);
         wallGroups[ws.name] = wg;
       });
@@ -3013,17 +3064,18 @@
             var fdHandle = new THREE.Mesh(new THREE.BoxGeometry(1.0, 4.0, 3.2), matHandle);
             fdHandle.position.set(ox - 2.6, 37, 0.0);
             og.add(fdHandle);
-            addSwingArc(og, ox - ow / 2, 1, dirZ, ow / 2);
-            addSwingArc(og, ox + ow / 2, -1, dirZ, ow / 2);
+            addSwingArc(og, ox - ow / 2, 1, dirZ, ow / 2, finFloorY);
+            addSwingArc(og, ox + ow / 2, -1, dirZ, ow / 2, finFloorY);
           } else if (op.type === 'door') {
-            var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, oh - 0.3, 1.4), mDoorFace);
-            slab.position.set(ox, oh / 2, 0.0);
+            var dH = Math.max(20, oh - finFloorY - 0.3);
+            var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, dH, 1.4), mDoorFace);
+            slab.position.set(ox, finFloorY + dH / 2, 0.0);
             og.add(slab);
             var hingeRight = op.hinge === 'right';
             var knob = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), matHandle);
             knob.position.set(hingeRight ? (ox - ow / 2 + 3.5) : (ox + ow / 2 - 3.5), 36, 1.2 * dirZ);
             og.add(knob);
-            addSwingArc(og, hingeRight ? (ox + ow / 2) : (ox - ow / 2), hingeRight ? -1 : 1, dirZ, ow);
+            addSwingArc(og, hingeRight ? (ox + ow / 2) : (ox - ow / 2), hingeRight ? -1 : 1, dirZ, ow, finFloorY);
           }
           wg.add(og);
           customEditTargets.openings[rec.idx] = og;
@@ -3060,20 +3112,26 @@
           pg.rotation.y = Math.PI / 2;
         }
 
+        var gPartFin = new THREE.Group();
+        gPartFin.name = 'cs-wallFinish';
+        var mThisPart = mPartWall.clone();
+        var mThisTrim = mTrim3D.clone();
+
         function addWallBlock(wBlk, hBlk, cx, cy) {
           if (wBlk <= 0.4 || hBlk <= 0.4) return;
-          var m = new THREE.Mesh(new THREE.BoxGeometry(wBlk, hBlk, th), mPartWall);
+          var m = new THREE.Mesh(new THREE.BoxGeometry(wBlk, hBlk, th), mThisPart);
           m.position.set(cx, cy, 0);
-          pg.add(m);
+          gPartFin.add(m);
         }
         function addBaseStrip(wBlk, cx) {
           if (wBlk <= 0.4) return;
-          var b1 = new THREE.Mesh(new THREE.BoxGeometry(wBlk, 4.5, th + 0.5), mTrim3D);
-          b1.position.set(cx, 2.25, 0);
-          pg.add(b1);
+          var b1 = new THREE.Mesh(new THREE.BoxGeometry(wBlk, 4.5, th + 0.5), mThisTrim);
+          b1.position.set(cx, finFloorY + 2.25, 0);
+          gPartFin.add(b1);
         }
 
         var op = pt.opening && pt.opening.type && pt.opening.type !== 'none' ? pt.opening : null;
+        var partOpRect = null;
         if (op && pLen >= 24 && ph >= 54) {
           var ow = Math.max(18, Math.min(pLen - 8, Number(op.w) || (op.type === 'archway' ? 54 : 30)));
           var sy = op.type === 'pass-through' ? Math.max(24, Math.min(ph - 24, Number(op.sillY) || 36)) : 0;
@@ -3084,6 +3142,7 @@
           var rightStart = ox + ow / 2;
           var leftW = leftEnd - (-pLen / 2);
           var rightW = (pLen / 2) - rightStart;
+          partOpRect = { x0: leftEnd, x1: rightStart, y0: sy, y1: sy + oh, isNotch: sy <= 0.01 };
 
           addWallBlock(leftW, ph, -pLen / 2 + leftW / 2, ph / 2);
           addWallBlock(rightW, ph, rightStart + rightW / 2, ph / 2);
@@ -3100,30 +3159,31 @@
 
           // Trim casing around the true 3D cutout
           var cas = 2.2;
-          var cTop = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, cas, th + 0.7), mTrim3D);
+          var cTop = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, cas, th + 0.7), mThisTrim);
           cTop.position.set(ox, sy + oh + cas / 2, 0);
-          pg.add(cTop);
-          var cL = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, th + 0.7), mTrim3D);
+          gPartFin.add(cTop);
+          var cL = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, th + 0.7), mThisTrim);
           cL.position.set(ox - ow / 2 - cas / 2, sy + oh / 2, 0);
-          pg.add(cL);
-          var cR = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, th + 0.7), mTrim3D);
+          gPartFin.add(cL);
+          var cR = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, th + 0.7), mThisTrim);
           cR.position.set(ox + ow / 2 + cas / 2, sy + oh / 2, 0);
-          pg.add(cR);
+          gPartFin.add(cR);
           if (op.type === 'pass-through' && sy > 0) {
-            var counter = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, 1.5, th + 4.0), mTrim3D);
+            var counter = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, 1.5, th + 4.0), mThisTrim);
             counter.position.set(ox, sy - 0.75, 0);
-            pg.add(counter);
+            gPartFin.add(counter);
           }
           if (op.type === 'door') {
             // Partially open interior door slab (angled 35 deg so passage is visibly open)
             var pivot = new THREE.Group();
-            pivot.position.set(ox - ow / 2 + 0.5, 0, th / 2);
+            pivot.position.set(ox - ow / 2 + 0.5, finFloorY, th / 2);
             pivot.rotation.y = -0.62;
-            var dSlab = new THREE.Mesh(new THREE.BoxGeometry(ow - 1, oh - 1, 1.5), mIntDoor);
-            dSlab.position.set((ow - 1) / 2, (oh - 1) / 2, 0);
+            var pdH = Math.max(20, oh - finFloorY - 1);
+            var dSlab = new THREE.Mesh(new THREE.BoxGeometry(ow - 1, pdH, 1.5), mIntDoor);
+            dSlab.position.set((ow - 1) / 2, pdH / 2, 0);
             pivot.add(dSlab);
             var dKnob = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), matHandle);
-            dKnob.position.set(ow - 4, 36, 1.1);
+            dKnob.position.set(ow - 4, 36 - finFloorY, 1.1);
             pivot.add(dKnob);
             pg.add(pivot);
           }
@@ -3134,10 +3194,15 @@
 
         // Half-wall / knee-wall top cap
         if (ph < ch - 2) {
-          var cap = new THREE.Mesh(new THREE.BoxGeometry(pLen + 1.2, 1.4, th + 2.4), mTrim3D);
+          var cap = new THREE.Mesh(new THREE.BoxGeometry(pLen + 1.2, 1.4, th + 2.4), mThisTrim);
           cap.position.set(0, ph + 0.7, 0);
-          pg.add(cap);
+          gPartFin.add(cap);
         }
+        // Layer 1 (Partition Stud Framing) & Layer 2 (2-Sided Substrate)
+        if (CS && CS.addPartitionLayers) {
+          CS.addPartitionLayers(pg, pt.id || ('pt-' + ptIdx), pLen, ph, th, partOpRect, rs);
+        }
+        pg.add(gPartFin);
         groups.customRoom.add(pg);
       });
 
@@ -3153,6 +3218,11 @@
       var rimPts = polyPts.map(function(pt) { return new THREE.Vector3(pt[0], ch, pt[1]); });
       if (rimPts.length) rimPts.push(rimPts[0].clone());
       groups.customRoom.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rimPts), new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+
+      // Apply Build-Stage / X-Ray / Individual Layer visibility & opacity
+      if (CS && CS.applyLayerState) {
+        CS.applyLayerState(groups.customRoom, rs.constructionStack);
+      }
     }
 
     function notifyRoomChange() {
@@ -3184,6 +3254,8 @@
         if (subEl) subEl.textContent = Math.round(cw) + '" W × ' + Math.round(cd) + '" D × ' + Math.round(ch) + '" H • ' + shapeTag;
         if (porchWrap) porchWrap.style.display = 'none';
         if (customEd) customEd.style.display = 'block';
+        var csBar = document.getElementById('custom-stage-bar');
+        if (csBar) csBar.style.display = 'inline-flex';
         var layersTabBtn = document.querySelector('.tab[data-tab="layers"]');
         if (layersTabBtn) layersTabBtn.textContent = 'Room';
         if (wallLabels.length >= 4) {
@@ -3205,6 +3277,8 @@
         if (subEl) subEl.textContent = '161-1/2" W × 141-3/4" D • 84" Laser';
         if (porchWrap) porchWrap.style.display = 'block';
         if (customEd) customEd.style.display = 'none';
+        var csBar2 = document.getElementById('custom-stage-bar');
+        if (csBar2) csBar2.style.display = 'none';
         var layersTabBtn2 = document.querySelector('.tab[data-tab="layers"]');
         if (layersTabBtn2) layersTabBtn2.textContent = 'Layers';
         if (wallLabels.length >= 4) {
@@ -3306,6 +3380,18 @@
       setRoomMode: setRoomMode,
       updateCustomRoomSpec: updateCustomRoomSpec,
       previewCustomRoomSpec: previewCustomRoomSpec,
+      applyConstructionLayers: function(stack) {
+        if (!activeRoom || activeRoom.type !== 'custom') return;
+        var CS = window.TimmsVision && window.TimmsVision.ConstructionStack;
+        if (!CS) return;
+        var norm = CS.normalizeStack(stack);
+        if (activeRoom.roomSpec) activeRoom.roomSpec.constructionStack = norm;
+        CS.applyLayerState(groups.customRoom, norm);
+        var proj = window.TimmsVision.Projects && window.TimmsVision.Projects.getActiveProject && window.TimmsVision.Projects.getActiveProject();
+        if (proj && proj.type === 'custom') {
+          proj.roomSpec = JSON.parse(JSON.stringify(activeRoom.roomSpec));
+        }
+      },
       getRoomEditTargets: function() { return customEditTargets; },
       lights: { hemi: hemi, dir1: dir1, dir2: dir2 },
       compressImageFile: function(file, maxDim, quality) {
@@ -3409,7 +3495,10 @@
         isCustomRoom: false,
         deckY: deckY,
         floorY: function(x) {
-          if (activeRoom.type === 'custom') return 0;
+          if (activeRoom.type === 'custom') {
+            var CS = window.TimmsVision && window.TimmsVision.ConstructionStack;
+            return (CS && CS.getFinishedFloorTopY) ? CS.getFinishedFloorTopY(activeRoom.roomSpec) : 0;
+          }
           return deckY(x) + (groups.plywood.visible ? 0.75 : 0);
         },
         getBounds: function() {
@@ -3505,6 +3594,7 @@
   }
 })();
 </script>
+<script src="./construction-stack.js"></script>
 <script src="./furniture-catalog.js"></script>
 <script src="./placement-engine.js"></script>
 <script src="./pdf-intake.js"></script>

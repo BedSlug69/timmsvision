@@ -91,6 +91,7 @@
     var rt = null;
     var prevTarget = renderer.getRenderTarget();
     var dataUrl = '';
+    var usedCustomFinishedGuard = false;
 
     try {
       // Hide ALL non-architectural overlays and helpers (including 3D tape-measure lines)
@@ -125,6 +126,11 @@
         });
       }
 
+      // Custom Room Finished-Stage Guard: snap Rough Framing / Dry-In / X-Ray cleanly to opaque Finished mode for Concept Render
+      if (room.isCustomRoom && finishedPorchShell && TV.ConstructionStack && TV.ConstructionStack.applyRenderFinishedOverride) {
+        usedCustomFinishedGuard = TV.ConstructionStack.applyRenderFinishedOverride(groups.customRoom, TV.getRoomSpec ? TV.getRoomSpec() : null);
+      }
+
       camera.updateMatrixWorld(true);
       rt = new THREE.WebGLRenderTarget(outW, outH, {
         minFilter: THREE.LinearFilter,
@@ -156,6 +162,10 @@
     } finally {
       renderer.setRenderTarget(prevTarget);
       if (rt) rt.dispose();
+      // Restore Custom Room Build-Stage / X-Ray state if overridden for clean render
+      if (usedCustomFinishedGuard && TV.ConstructionStack && TV.ConstructionStack.restoreAfterRender) {
+        TV.ConstructionStack.restoreAfterRender(groups.customRoom);
+      }
       // Restore every temporarily hidden/shown object immediately (zero user state mutation)
       for (var ri = savedVis.length - 1; ri >= 0; ri--) {
         savedVis[ri].obj.visible = savedVis[ri].prev;

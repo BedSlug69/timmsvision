@@ -16,6 +16,7 @@
   function renderBlueprintCanvas(theme, opts) {
     opts = opts || {};
     var showTape = opts.showMeasurements !== false;
+    var showJoists = !!opts.showJoists;
     var dark = theme === 'blueprint';
     var CW = 1600, CH = 1200;
     var c = document.createElement('canvas');
@@ -107,6 +108,72 @@
     ctx.closePath();
     ctx.fillStyle = pal.floorFill;
     ctx.fill();
+
+    // Optional Structural Floor Joist Layout Overlay (Custom / L-Shape rooms)
+    var joistSpecNote = '';
+    if (showJoists && isCustom && TV.ConstructionStack && TV.ConstructionStack.computeJoistLines) {
+      var csStack = TV.ConstructionStack.normalizeStack(spec && spec.constructionStack);
+      var jLines = TV.ConstructionStack.computeJoistLines(rw, rd, cut, csStack);
+      joistSpecNote = TV.ConstructionStack.formatBlueprintSpec(spec);
+      ctx.save();
+      ctx.strokeStyle = dark ? 'rgba(251,191,36,0.55)' : 'rgba(180,83,9,0.50)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([8, 6]);
+      jLines.forEach(function(jl) {
+        ctx.beginPath();
+        ctx.moveTo(toX(jl.x1), toY(jl.z1));
+        ctx.lineTo(toX(jl.x2), toY(jl.z2));
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      // Joist span direction double-arrow across center of valid floor region
+      var ax0, ay0, ax1, ay1;
+      var safeCx = 0, safeCz = 0;
+      if (cut) {
+        safeCx = (cut.corner === 'back-right' || cut.corner === 'front-right') ? -hw * 0.4 : hw * 0.4;
+        safeCz = (cut.corner === 'back-right' || cut.corner === 'back-left') ? hd * 0.4 : -hd * 0.4;
+      }
+      var halfSpanPx = Math.min(110, Math.min(rw, rd) * scale * 0.24);
+      if (csStack.joistDir === 'ns') {
+        ax0 = toX(safeCx); ay0 = toY(safeCz) - halfSpanPx;
+        ax1 = toX(safeCx); ay1 = toY(safeCz) + halfSpanPx;
+      } else {
+        ax0 = toX(safeCx) - halfSpanPx; ay0 = toY(safeCz);
+        ax1 = toX(safeCx) + halfSpanPx; ay1 = toY(safeCz);
+      }
+      var jCol = dark ? '#fbbf24' : '#b45309';
+      ctx.strokeStyle = jCol;
+      ctx.fillStyle = jCol;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(ax0, ay0); ctx.lineTo(ax1, ay1); ctx.stroke();
+      // Arrowheads
+      var aAng = Math.atan2(ay1 - ay0, ax1 - ax0);
+      function drawHead(px, py, ang) {
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - Math.cos(ang - 0.42) * 11, py - Math.sin(ang - 0.42) * 11);
+        ctx.lineTo(px - Math.cos(ang + 0.42) * 11, py - Math.sin(ang + 0.42) * 11);
+        ctx.closePath();
+        ctx.fill();
+      }
+      drawHead(ax1, ay1, aAng);
+      drawHead(ax0, ay0, aAng + Math.PI);
+      // Center badge on arrow
+      var dirLbl = (csStack.joistSize === 'ijoist' ? 'I-JOIST' : csStack.joistSize.toUpperCase().replace('X', '×')) + ' @ ' + csStack.joistSpacing + '" OC';
+      ctx.font = '700 11px "Segoe UI", sans-serif';
+      var bW = ctx.measureText(dirLbl).width + 12;
+      var mxA = (ax0 + ax1) / 2, myA = (ay0 + ay1) / 2;
+      ctx.fillStyle = dark ? '#0b1d3a' : '#ffffff';
+      ctx.fillRect(mxA - bW / 2, myA - 9, bW, 18);
+      ctx.strokeStyle = jCol;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(mxA - bW / 2, myA - 9, bW, 18);
+      ctx.fillStyle = jCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(dirLbl, mxA, myA);
+      ctx.restore();
+    }
 
     // Draw Furniture (rugs first, then floor/wall items)
     var furn = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
@@ -442,10 +509,19 @@
     ctx.fillText('Size: ' + fmtFtIn(rw) + ' × ' + fmtFtIn(rd) + '  |  Ceiling: ' + Math.round(rh) + '"', tbX + 16, tbY + 80);
     ctx.fillText('Area: ' + netSqFt.toFixed(1) + ' sq ft  |  Items: ' + furn.length + '  |  ' + new Date().toLocaleDateString(), tbX + 16, tbY + 102);
 
+    // Assembly Spec Note (above Legend when Joist Layout is enabled)
+    if (joistSpecNote) {
+      ctx.fillStyle = dark ? '#fbbf24' : '#b45309';
+      ctx.font = '700 13px "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('STRUCTURAL ASSEMBLY:  ' + joistSpecNote, 48, CH - 70);
+    }
+
     // Legend (Bottom-Left)
     ctx.fillStyle = pal.muted;
     ctx.font = '600 12px "Segoe UI", sans-serif';
-    ctx.fillText('LEGEND:  ■ Wall   ━ Window (Yellow)   ◠ Door Swing (Green)   □ Furniture (Blue)   ⚡ Electrical (Pink)', 48, CH - 48);
+    ctx.textAlign = 'left';
+    ctx.fillText('LEGEND:  ■ Wall   ━ Window (Yellow)   ◠ Door Swing (Green)   □ Furniture (Blue)   ⚡ Electrical (Pink)' + (joistSpecNote ? '   ╌ Floor Joists (Amber)' : ''), 48, CH - 48);
 
     return c;
   }
@@ -455,9 +531,13 @@
     if (!modal) return;
     var currentTheme = 'light';
     var showMeas = true;
+    var isCustom = !!(TV.room && TV.room.isCustomRoom);
+    var initSpec = (isCustom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
+    var initStack = (isCustom && TV.ConstructionStack) ? TV.ConstructionStack.normalizeStack(initSpec && initSpec.constructionStack) : null;
+    var showJoists = !!(initStack && initStack.stage !== 'finished');
 
     function drawIntoModal() {
-      var canvas = renderBlueprintCanvas(currentTheme, { showMeasurements: showMeas });
+      var canvas = renderBlueprintCanvas(currentTheme, { showMeasurements: showMeas, showJoists: showJoists });
       var dataUrl = canvas.toDataURL('image/png');
       var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
       var safeName = (proj ? proj.name : 'floorplan').toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -475,10 +555,18 @@
             '<button class="mini-btn primary" id="bp-dl">⬇ Download PNG</button>' +
             '<button class="mini-btn" id="bp-print">🖨 Print / Save PDF</button>' +
           '</div>' +
-          '<label class="toggle-row" style="font-size:11px;padding:2px 0 6px;">' +
-            '<input type="checkbox" id="bp-show-meas"' + (showMeas ? ' checked' : '') + ' />' +
-            'Show Tape Measurements (' + measCnt + ')' +
-          '</label>' +
+          '<div style="display:flex;gap:14px;flex-wrap:wrap;padding:2px 0 6px;">' +
+            '<label class="toggle-row" style="font-size:11px;padding:0;">' +
+              '<input type="checkbox" id="bp-show-meas"' + (showMeas ? ' checked' : '') + ' />' +
+              'Show Tape Measurements (' + measCnt + ')' +
+            '</label>' +
+            (isCustom
+              ? '<label class="toggle-row" style="font-size:11px;padding:0;">' +
+                  '<input type="checkbox" id="bp-show-joists"' + (showJoists ? ' checked' : '') + ' />' +
+                  'Show Joist Layout' +
+                '</label>'
+              : '') +
+          '</div>' +
           '<div style="border:1px solid var(--panel-border);border-radius:8px;overflow:hidden;background:#0f172a;">' +
             '<img src="' + dataUrl + '" alt="2D Blueprint" style="width:100%;display:block;" />' +
           '</div>' +
@@ -489,6 +577,8 @@
       document.getElementById('bp-light').onclick = function() { currentTheme = 'light'; drawIntoModal(); };
       document.getElementById('bp-dark').onclick = function() { currentTheme = 'blueprint'; drawIntoModal(); };
       document.getElementById('bp-show-meas').onchange = function() { showMeas = this.checked; drawIntoModal(); };
+      var jCb = document.getElementById('bp-show-joists');
+      if (jCb) jCb.onchange = function() { showJoists = this.checked; drawIntoModal(); };
       document.getElementById('bp-dl').onclick = function() {
         var a = document.createElement('a');
         a.href = dataUrl;

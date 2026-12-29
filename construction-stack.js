@@ -1,0 +1,816 @@
+(function() {
+  'use strict';
+
+  var TV = window.TimmsVision;
+  if (!TV || !TV.THREE) return;
+  var THREE = TV.THREE;
+
+  // ---- Specs & Real-World Inch Dimensions ----
+  var JOIST_SPECS = {
+    '2x8':    { label: '2×8 (7-1/4")',          h: 7.25,   w: 1.5, ijoist: false },
+    '2x10':   { label: '2×10 (9-1/4")',         h: 9.25,   w: 1.5, ijoist: false },
+    '2x12':   { label: '2×12 (11-1/4")',        h: 11.25,  w: 1.5, ijoist: false },
+    'ijoist': { label: 'I-Joist (11-7/8")',     h: 11.875, w: 2.3125, ijoist: true }
+  };
+
+  var SUBFLOOR_SPECS = {
+    'osb':       { label: '3/4" T&G OSB',            short: '3/4" T&G OSB',       t: 0.75 },
+    'advantech': { label: '3/4" Advantech Subfloor', short: '3/4" ADVANTECH',     t: 0.75 },
+    'cdx':       { label: '3/4" CDX Plywood',        short: '3/4" CDX PLYWOOD',   t: 0.75 },
+    'deck':      { label: '5/4 Deck Boards',         short: '5/4 DECK BOARDS',    t: 1.00 }
+  };
+
+  var UNDERLAY_SPECS = {
+    'none':       { label: 'None',                                   short: '',                  t: 0.0 },
+    'cement-14':  { label: '1/4" Cement Board (HardieBacker)',       short: '1/4" CEMENT BD',    t: 0.25 },
+    'cement-12':  { label: '1/2" Cement Board',                      short: '1/2" CEMENT BD',    t: 0.50 },
+    'ditra':      { label: 'Uncoupling Membrane (Ditra Waffle)',     short: 'DITRA MEMBRANE',    t: 0.1875 },
+    'vapor':      { label: 'Moisture / Vapor Barrier',               short: 'VAPOR BARRIER',     t: 0.08 },
+    'carpet-pad': { label: 'Carpet Pad (7/16")',                     short: 'CARPET PAD',        t: 0.4375 }
+  };
+
+  var STUD_SPECS = {
+    '2x4': { label: '2×4 (3-1/2")', d: 3.5, t: 1.5 },
+    '2x6': { label: '2×6 (5-1/2")', d: 5.5, t: 1.5 }
+  };
+
+  var SUBSTRATE_SPECS = {
+    'drywall-12': { label: '1/2" Standard Drywall',              short: '1/2" DRYWALL',     t: 0.50 },
+    'drywall-58': { label: '5/8" Fire-Rated Drywall (Type X)',   short: '5/8" TYPE X',      t: 0.625 },
+    'greenboard': { label: 'Moisture-Resistant Greenboard',      short: 'GREENBOARD',       t: 0.50 },
+    'waterproof': { label: 'Cement Board / Waterproof (Kerdi/RedGard)', short: 'WATERPROOF MEMBRANE', t: 0.50 }
+  };
+
+  var FIN_FLOOR_THICK = {
+    hardwood: 0.75, 'wide-plank': 0.625, herringbone: 0.75,
+    lvp: 0.3125, laminate: 0.375, bamboo: 0.50,
+    carpet: 0.625, berber: 0.50,
+    tile: 0.50, 'large-tile': 0.50, checkerboard: 0.50,
+    stone: 0.625, terrazzo: 0.50, concrete: 0.25, plywood: 0.0
+  };
+
+  var STAGE_PRESETS = {
+    framing: {
+      label: 'Rough Framing',
+      xray: false,
+      layers: { joists: true, subfloor: false, underlayment: false, finishedFloor: false, wallFraming: true, wallSubstrate: false, wallFinish: false }
+    },
+    dryin: {
+      label: 'Subfloor & Dry-In',
+      xray: false,
+      layers: { joists: true, subfloor: true, underlayment: true, finishedFloor: false, wallFraming: true, wallSubstrate: true, wallFinish: false }
+    },
+    xray: {
+      label: 'X-Ray',
+      xray: true,
+      layers: { joists: true, subfloor: true, underlayment: true, finishedFloor: true, wallFraming: true, wallSubstrate: true, wallFinish: true }
+    },
+    finished: {
+      label: 'Finished',
+      xray: false,
+      layers: { joists: false, subfloor: true, underlayment: false, finishedFloor: true, wallFraming: false, wallSubstrate: false, wallFinish: true }
+    }
+  };
+
+  function defaultStack() {
+    return {
+      joistSize: '2x10',
+      joistSpacing: 16,
+      joistDir: 'ew',
+      subfloor: 'advantech',
+      underlayment: 'none',
+      studSize: '2x4',
+      studSpacing: 16,
+      wallSubstrate: 'drywall-12',
+      wallSubstrateOverrides: {},
+      stage: 'finished',
+      xrayOpacity: 0.28,
+      layers: Object.assign({}, STAGE_PRESETS.finished.layers)
+    };
+  }
+
+  function normalizeStack(raw) {
+    var base = defaultStack();
+    if (!raw || typeof raw !== 'object') return base;
+    if (JOIST_SPECS[raw.joistSize]) base.joistSize = raw.joistSize;
+    base.joistSpacing = Number(raw.joistSpacing) === 24 ? 24 : 16;
+    base.joistDir = raw.joistDir === 'ns' ? 'ns' : 'ew';
+    if (SUBFLOOR_SPECS[raw.subfloor]) base.subfloor = raw.subfloor;
+    if (UNDERLAY_SPECS[raw.underlayment]) base.underlayment = raw.underlayment;
+    if (STUD_SPECS[raw.studSize]) base.studSize = raw.studSize;
+    base.studSpacing = Number(raw.studSpacing) === 24 ? 24 : 16;
+    if (SUBSTRATE_SPECS[raw.wallSubstrate]) base.wallSubstrate = raw.wallSubstrate;
+    if (raw.wallSubstrateOverrides && typeof raw.wallSubstrateOverrides === 'object') {
+      var cleanOv = {};
+      Object.keys(raw.wallSubstrateOverrides).forEach(function(k) {
+        var v = raw.wallSubstrateOverrides[k];
+        if (SUBSTRATE_SPECS[v]) cleanOv[k] = v;
+      });
+      base.wallSubstrateOverrides = cleanOv;
+    }
+    if (STAGE_PRESETS[raw.stage]) base.stage = raw.stage;
+    var xo = Number(raw.xrayOpacity);
+    if (!isNaN(xo)) base.xrayOpacity = Math.max(0.10, Math.min(0.65, xo));
+    if (raw.layers && typeof raw.layers === 'object') {
+      var presetDef = STAGE_PRESETS[base.stage].layers;
+      Object.keys(presetDef).forEach(function(lk) {
+        base.layers[lk] = (raw.layers[lk] !== undefined) ? !!raw.layers[lk] : presetDef[lk];
+      });
+    } else {
+      base.layers = Object.assign({}, STAGE_PRESETS[base.stage].layers);
+    }
+    return base;
+  }
+
+  function applyStagePreset(stack, stageKey) {
+    var s = normalizeStack(stack);
+    var pr = STAGE_PRESETS[stageKey] || STAGE_PRESETS.finished;
+    s.stage = STAGE_PRESETS[stageKey] ? stageKey : 'finished';
+    s.layers = Object.assign({}, pr.layers);
+    return s;
+  }
+
+  function getStackMetrics(roomSpec) {
+    var rs = roomSpec && typeof roomSpec === 'object' ? roomSpec : {};
+    var st = normalizeStack(rs.constructionStack);
+    var js = JOIST_SPECS[st.joistSize];
+    var sf = SUBFLOOR_SPECS[st.subfloor];
+    var ul = UNDERLAY_SPECS[st.underlayment];
+    var sd = STUD_SPECS[st.studSize];
+    var sb = SUBSTRATE_SPECS[st.wallSubstrate];
+    var fType = rs.floorType || 'hardwood';
+    var finT = (FIN_FLOOR_THICK[fType] !== undefined) ? FIN_FLOOR_THICK[fType] : 0.5;
+    var underTopY = ul.t;
+    var finishTopY = underTopY + finT;
+    var totalFloorDepth = js.h + sf.t + ul.t + finT;
+    return {
+      stack: st,
+      joistH: js.h,
+      joistW: js.w,
+      isIJoist: js.ijoist,
+      subfloorT: sf.t,
+      underlayT: ul.t,
+      finishFloorT: finT,
+      studD: sd.d,
+      studT: sd.t,
+      substrateT: sb.t,
+      underTopY: underTopY,
+      finishTopY: finishTopY,
+      totalFloorDepth: totalFloorDepth
+    };
+  }
+
+  function getFinishedFloorTopY(roomSpec) {
+    return getStackMetrics(roomSpec).finishTopY;
+  }
+
+  function formatBlueprintSpec(roomSpec) {
+    var rs = roomSpec && typeof roomSpec === 'object' ? roomSpec : {};
+    var st = normalizeStack(rs.constructionStack);
+    var dirTxt = st.joistDir === 'ns' ? 'N–S' : 'E–W';
+    var jName = st.joistSize === 'ijoist' ? '11-7/8" I-JOISTS' : (st.joistSize.toUpperCase().replace('X', '×') + ' JOISTS');
+    var parts = [
+      jName + ' @ ' + st.joistSpacing + '" OC (' + dirTxt + ')',
+      SUBFLOOR_SPECS[st.subfloor].short
+    ];
+    if (UNDERLAY_SPECS[st.underlayment].short) parts.push(UNDERLAY_SPECS[st.underlayment].short);
+    parts.push(st.studSize.toUpperCase().replace('X', '×') + ' STUDS @ ' + st.studSpacing + '" OC');
+    return parts.join(' | ');
+  }
+
+  // ---- Cached Procedural Textures for Assembly Layers ----
+  var texCache = {};
+
+  function getCachedTex(key, drawFn, repeatX, repeatY) {
+    if (texCache[key]) return texCache[key];
+    var cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 256;
+    var ctx = cv.getContext('2d');
+    drawFn(ctx, 256, 256);
+    var tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX || 1 / 48, repeatY || 1 / 48);
+    tex.userData = { cached: true };
+    texCache[key] = tex;
+    return tex;
+  }
+
+  function getSubfloorTex(type) {
+    return getCachedTex('subfloor_' + type, function(ctx, W, H) {
+      if (type === 'osb') {
+        ctx.fillStyle = '#c9a26b';
+        ctx.fillRect(0, 0, W, H);
+        // Wood flake strands
+        var cols = ['#b5894f', '#d8b47c', '#9f753e', '#d1aa70', '#a97e48'];
+        for (var i = 0; i < 420; i++) {
+          ctx.fillStyle = cols[i % cols.length];
+          var fx = (i * 53) % W, fy = (i * 97) % H;
+          ctx.save();
+          ctx.translate(fx, fy);
+          ctx.rotate(((i * 37) % 180) * Math.PI / 180);
+          ctx.fillRect(-10, -2.5, 20, 5);
+          ctx.restore();
+        }
+        // 4x8 T&G sheet seams
+        ctx.strokeStyle = 'rgba(72,48,22,0.45)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, W - 2, H - 2);
+        ctx.beginPath(); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke();
+      } else if (type === 'advantech') {
+        ctx.fillStyle = '#d3a55d';
+        ctx.fillRect(0, 0, W, H);
+        var aCols = ['#be8e47', '#deb673', '#b1813c', '#e2be7f'];
+        for (var j = 0; j < 340; j++) {
+          ctx.fillStyle = aCols[j % aCols.length];
+          var ax = (j * 61) % W, ay = (j * 89) % H;
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(((j * 43) % 180) * Math.PI / 180);
+          ctx.fillRect(-9, -2.2, 18, 4.4);
+          ctx.restore();
+        }
+        // Iconic blue Advantech nail-grid lines & stamp
+        ctx.strokeStyle = 'rgba(30,64,175,0.42)';
+        ctx.lineWidth = 1.5;
+        for (var gx = 32; gx < W; gx += 64) {
+          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(185,28,28,0.45)';
+        ctx.beginPath(); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(30,58,138,0.50)';
+        ctx.font = '700 18px sans-serif';
+        ctx.fillText('ADVANTECH', 16, 46);
+        ctx.fillText('3/4" T&G', 152, 174);
+        ctx.strokeStyle = 'rgba(72,48,20,0.45)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, W - 2, H - 2);
+      } else if (type === 'cdx') {
+        ctx.fillStyle = '#cfa97a';
+        ctx.fillRect(0, 0, W, H);
+        for (var y = 0; y < H; y += 3) {
+          var wave = Math.sin(y * 0.14) * 14;
+          ctx.fillStyle = (y % 6 === 0) ? 'rgba(130,88,42,0.16)' : 'rgba(245,222,186,0.12)';
+          ctx.fillRect(0, y, W, 2);
+          if (y % 27 === 0) {
+            ctx.strokeStyle = 'rgba(105,68,30,0.22)';
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.quadraticCurveTo(W / 2, y + wave, W, y); ctx.stroke();
+          }
+        }
+        // Knots
+        ctx.fillStyle = 'rgba(98,62,28,0.42)';
+        ctx.beginPath(); ctx.ellipse(72, 84, 14, 7, 0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(196, 188, 11, 6, -0.3, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(70,45,20,0.45)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, W - 2, H - 2);
+      } else {
+        // 5/4 Deck Boards
+        ctx.fillStyle = '#a37143';
+        ctx.fillRect(0, 0, W, H);
+        var plankW = 32;
+        for (var px = 0; px < W; px += plankW) {
+          ctx.fillStyle = ((px / plankW) % 2 === 0) ? '#ad7949' : '#9c6b3e';
+          ctx.fillRect(px + 2, 0, plankW - 3, H);
+          ctx.fillStyle = 'rgba(30,18,10,0.65)';
+          ctx.fillRect(px, 0, 2, H);
+        }
+      }
+    }, 1 / 48, 1 / 48);
+  }
+
+  function getUnderlayTex(type) {
+    return getCachedTex('underlay_' + type, function(ctx, W, H) {
+      if (type === 'ditra') {
+        // Iconic Schluter Ditra bright orange waffle membrane
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(0, 0, W, H);
+        var cell = 16;
+        for (var y = 0; y < H; y += cell) {
+          for (var x = 0; x < W; x += cell) {
+            ctx.fillStyle = '#ea580c';
+            ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
+            ctx.strokeStyle = '#fdba74';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 2.5, y + 2.5, cell - 5, cell - 5);
+          }
+        }
+      } else if (type === 'cement-14' || type === 'cement-12') {
+        ctx.fillStyle = type === 'cement-12' ? '#7c848e' : '#9098a2';
+        ctx.fillRect(0, 0, W, H);
+        // HardieBacker fastener grid + speckle
+        ctx.strokeStyle = 'rgba(51,65,85,0.28)';
+        ctx.lineWidth = 1;
+        for (var gx = 0; gx < W; gx += 32) {
+          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+        }
+        for (var gy = 0; gy < H; gy += 32) {
+          ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(30,41,59,0.5)';
+        for (var sy = 16; sy < H; sy += 32) {
+          for (var sx = 16; sx < W; sx += 32) {
+            ctx.beginPath(); ctx.arc(sx, sy, 2, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        ctx.strokeStyle = 'rgba(15,23,42,0.5)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, W - 2, H - 2);
+      } else if (type === 'vapor') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = 'rgba(224,242,254,0.45)';
+        ctx.lineWidth = 2;
+        for (var d = -H; d < W + H; d += 28) {
+          ctx.beginPath(); ctx.moveTo(d, 0); ctx.lineTo(d + H, H); ctx.stroke();
+        }
+      } else {
+        // Rebond carpet pad (multi-color foam chips)
+        ctx.fillStyle = '#d6d3c8';
+        ctx.fillRect(0, 0, W, H);
+        var chips = ['#60a5fa', '#f472b6', '#fbbf24', '#34d399', '#a78bfa', '#f87171', '#f3f4f6'];
+        for (var i = 0; i < 420; i++) {
+          ctx.fillStyle = chips[i % chips.length];
+          ctx.fillRect((i * 47) % W, (i * 83) % H, 6 + (i % 5), 5 + (i % 4));
+        }
+      }
+    }, type === 'ditra' ? 1 / 16 : 1 / 36, type === 'ditra' ? 1 / 16 : 1 / 36);
+  }
+
+  function getSubstrateTex(type) {
+    return getCachedTex('substrate_' + type, function(ctx, W, H) {
+      if (type === 'waterproof') {
+        // RedGard liquid waterproof membrane + orange Kerdi seam tape bands
+        ctx.fillStyle = '#d93848';
+        ctx.fillRect(0, 0, W, H);
+        for (var i = 0; i < 240; i++) {
+          ctx.fillStyle = (i % 2 === 0) ? 'rgba(159,18,57,0.18)' : 'rgba(251,113,133,0.14)';
+          ctx.fillRect((i * 37) % W, (i * 67) % H, 18, 12);
+        }
+        // Waterproof orange band seam
+        ctx.fillStyle = 'rgba(249,115,22,0.75)';
+        ctx.fillRect(W - 22, 0, 22, H);
+        ctx.fillRect(0, H - 18, W, 18);
+      } else if (type === 'greenboard') {
+        ctx.fillStyle = '#9ec3ab';
+        ctx.fillRect(0, 0, W, H);
+        // Vertical taped mud joint & screw dots
+        ctx.fillStyle = 'rgba(241,245,249,0.55)';
+        ctx.fillRect(W - 14, 0, 14, H);
+        ctx.fillStyle = 'rgba(51,65,85,0.38)';
+        for (var y = 16; y < H; y += 36) {
+          ctx.beginPath(); ctx.arc(64, y, 2.2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(160, y, 2.2, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (type === 'drywall-58') {
+        ctx.fillStyle = '#e5d6d2';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = 'rgba(248,250,252,0.65)';
+        ctx.fillRect(W - 16, 0, 16, H);
+        ctx.fillStyle = 'rgba(153,27,27,0.38)';
+        ctx.font = '700 16px sans-serif';
+        ctx.fillText('5/8" TYPE X', 20, 68);
+        ctx.fillText('FIRE-RATED', 20, 92);
+        ctx.fillStyle = 'rgba(71,85,105,0.35)';
+        for (var y2 = 18; y2 < H; y2 += 36) {
+          ctx.beginPath(); ctx.arc(128, y2, 2.2, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        // 1/2" Standard Drywall
+        ctx.fillStyle = '#e5e3dc';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillRect(W - 16, 0, 16, H);
+        ctx.fillRect(0, H - 12, W, 12);
+        ctx.fillStyle = 'rgba(100,116,139,0.35)';
+        for (var y3 = 18; y3 < H; y3 += 36) {
+          ctx.beginPath(); ctx.arc(72, y3, 2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(168, y3, 2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }, 1 / 48, 1 / 48);
+  }
+
+  // ---- Shared Joist Line Geometry (Exact Match for 3D + 2D Blueprint, Clamped to L-Shape) ----
+  function computeJoistLines(cw, cd, cutoutRect, stack) {
+    var st = normalizeStack(stack);
+    var hw = cw / 2, hd = cd / 2;
+    var sp = st.joistSpacing;
+    var rim = 1.5;
+    var cut = cutoutRect || null;
+    var lines = []; // { x1, z1, x2, z2, len }
+
+    if (st.joistDir === 'ns') {
+      // Joists run along Z (North-South), spaced along X
+      for (var x = -hw + sp; x < hw - rim - 0.5; x += sp) {
+        var z0 = -hd + rim, z1 = hd - rim;
+        if (cut && (x + 0.75) > cut.xMin + 0.1 && (x - 0.75) < cut.xMax - 0.1) {
+          if (cut.corner === 'back-right' || cut.corner === 'back-left') {
+            z0 = cut.zMax + rim;
+          } else {
+            z1 = cut.zMin - rim;
+          }
+        }
+        if (z1 - z0 > 3) {
+          lines.push({ x1: x, z1: z0, x2: x, z2: z1, len: z1 - z0, axis: 'z' });
+        }
+      }
+    } else {
+      // Joists run along X (East-West), spaced along Z
+      for (var z = -hd + sp; z < hd - rim - 0.5; z += sp) {
+        var x0 = -hw + rim, x1 = hw - rim;
+        if (cut && (z + 0.75) > cut.zMin + 0.1 && (z - 0.75) < cut.zMax - 0.1) {
+          if (cut.corner === 'back-right' || cut.corner === 'front-right') {
+            x1 = cut.xMin - rim;
+          } else {
+            x0 = cut.xMax + rim;
+          }
+        }
+        if (x1 - x0 > 3) {
+          lines.push({ x1: x0, z1: z, x2: x1, z2: z, len: x1 - x0, axis: 'x' });
+        }
+      }
+    }
+    return lines;
+  }
+
+  // ---- 1. Build 4-Layer Floor Assembly Stack ----
+  function buildFloorAssembly(parentRoot, cw, cd, polyPts, wallSpecs, cutoutRect, roomSpec, finishedFloorTex) {
+    var m = getStackMetrics(roomSpec);
+    var st = m.stack;
+
+    var gJoists = new THREE.Group();        gJoists.name = 'cs-joists';
+    var gSubfloor = new THREE.Group();      gSubfloor.name = 'cs-subfloor';
+    var gUnderlay = new THREE.Group();      gUnderlay.name = 'cs-underlayment';
+    var gFinFloor = new THREE.Group();      gFinFloor.name = 'cs-finishedFloor';
+
+    // Materials
+    var matJoist = new THREE.MeshLambertMaterial({ color: 0xd4a96a });
+    var matRim = new THREE.MeshLambertMaterial({ color: 0xc29556 });
+    var matFlange = new THREE.MeshLambertMaterial({ color: 0xdcb474 });
+    var matWeb = new THREE.MeshLambertMaterial({ color: 0xa47c48 });
+
+    var joistTopY = -m.subfloorT;
+    var joistMidY = joistTopY - m.joistH / 2;
+
+    // Layer 1A: Perimeter Rim Joists along every edge of the polygon (4 for rect, 6 for L-shape)
+    wallSpecs.forEach(function(ws) {
+      var rimGeo = new THREE.BoxGeometry(ws.len, m.joistH, 1.5);
+      var rimMesh = new THREE.Mesh(rimGeo, matRim);
+      // Offset inward by 0.75" along wall inward normal (sin(rotY), cos(rotY))
+      var nx = Math.sin(ws.rotY), nz = Math.cos(ws.rotY);
+      rimMesh.position.set(ws.pos[0] + nx * 0.75, joistMidY, ws.pos[2] + nz * 0.75);
+      rimMesh.rotation.y = ws.rotY;
+      gJoists.add(rimMesh);
+    });
+
+    // Layer 1B: Field Joists (solid lumber or true 3-part I-Joist) strictly clamped inside L-shape
+    var jLines = computeJoistLines(cw, cd, cutoutRect, st);
+    jLines.forEach(function(jl) {
+      var cx = (jl.x1 + jl.x2) / 2;
+      var cz = (jl.z1 + jl.z2) / 2;
+      var isZ = jl.axis === 'z';
+      if (m.isIJoist) {
+        var fH = 1.5, fW = m.joistW;
+        var webH = Math.max(2, m.joistH - fH * 2);
+        var topGeo = isZ ? new THREE.BoxGeometry(fW, fH, jl.len) : new THREE.BoxGeometry(jl.len, fH, fW);
+        var botGeo = topGeo.clone();
+        var webGeo = isZ ? new THREE.BoxGeometry(0.45, webH, jl.len) : new THREE.BoxGeometry(jl.len, webH, 0.45);
+        var topM = new THREE.Mesh(topGeo, matFlange);
+        topM.position.set(cx, joistTopY - fH / 2, cz);
+        var botM = new THREE.Mesh(botGeo, matFlange);
+        botM.position.set(cx, joistTopY - m.joistH + fH / 2, cz);
+        var webM = new THREE.Mesh(webGeo, matWeb);
+        webM.position.set(cx, joistMidY, cz);
+        gJoists.add(topM, botM, webM);
+      } else {
+        var jGeo = isZ ? new THREE.BoxGeometry(m.joistW, m.joistH, jl.len) : new THREE.BoxGeometry(jl.len, m.joistH, m.joistW);
+        var jMesh = new THREE.Mesh(jGeo, matJoist);
+        jMesh.position.set(cx, joistMidY, cz);
+        gJoists.add(jMesh);
+      }
+    });
+
+    // Shared 2D polygon shape for Subfloor, Underlayment, and Finished Floor
+    var fShape = new THREE.Shape();
+    fShape.moveTo(polyPts[0][0], polyPts[0][1]);
+    for (var pi = 1; pi < polyPts.length; pi++) fShape.lineTo(polyPts[pi][0], polyPts[pi][1]);
+    fShape.closePath();
+
+    // Helper: ExtrudeGeometry rotated +PI/2 around X extrudes from y = posY DOWNWARD by depth
+    function addFloorSlab(grp, topY, thick, mat, isFloorPick) {
+      if (thick <= 0.001) return null;
+      var geo = new THREE.ExtrudeGeometry(fShape, { depth: thick, bevelEnabled: false });
+      var mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.y = topY;
+      if (isFloorPick) mesh.userData.isRoomFloor = true;
+      grp.add(mesh);
+      return mesh;
+    }
+
+    // Layer 2: Subfloor (top at y = 0, bottom at y = -subfloorT)
+    var matSub = new THREE.MeshLambertMaterial({ map: getSubfloorTex(st.subfloor) });
+    addFloorSlab(gSubfloor, 0, m.subfloorT, matSub, true);
+
+    // Layer 3: Underlayment / Wet Prep (top at y = underTopY, bottom at y = 0)
+    if (m.underlayT > 0.001) {
+      var matUnder = new THREE.MeshLambertMaterial({
+        map: getUnderlayTex(st.underlayment),
+        transparent: st.underlayment === 'vapor',
+        opacity: st.underlayment === 'vapor' ? 0.65 : 1.0
+      });
+      matUnder.userData.baseOpacity = st.underlayment === 'vapor' ? 0.65 : 1.0;
+      addFloorSlab(gUnderlay, m.underTopY, m.underlayT, matUnder, false);
+    }
+
+    // Layer 4: Finished Floor (top at y = finishTopY, bottom at y = underTopY)
+    if (m.finishFloorT > 0.001) {
+      var matFin = new THREE.MeshLambertMaterial({ map: finishedFloorTex });
+      addFloorSlab(gFinFloor, m.finishTopY, m.finishFloorT, matFin, true);
+    } else {
+      // If floorType === 'plywood' (0" finish thickness), add a thin pickable top cap at underTopY
+      var matFinThin = new THREE.MeshLambertMaterial({ map: finishedFloorTex });
+      addFloorSlab(gFinFloor, m.underTopY + 0.04, 0.04, matFinThin, true);
+    }
+
+    parentRoot.add(gJoists, gSubfloor, gUnderlay, gFinFloor);
+    return m;
+  }
+
+  // ---- 2. Build Procedural Wall Stud Framing (Outer Walls & Interior Partitions) ----
+  // openings: array of { x0, x1, y0, y1, isNotch } in wall local coords where x in [-len/2, +len/2], y in [0, h]
+  function buildWallFramingMembers(targetGroup, wallLen, wallH, openings, studD, studSpacing, centerZ) {
+    var hl = wallLen / 2;
+    var st = 1.5; // 1.5" lumber thickness
+    var matPlate = new THREE.MeshLambertMaterial({ color: 0xc99c5e });
+    var matStud = new THREE.MeshLambertMaterial({ color: 0xdcb374 });
+    var matHeader = new THREE.MeshLambertMaterial({ color: 0xb68446 });
+
+    function addBox(w, h, d, cx, cy, mat) {
+      if (w <= 0.25 || h <= 0.25 || d <= 0.25) return;
+      var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(cx, cy, centerZ);
+      targetGroup.add(mesh);
+    }
+
+    var isHalf = wallH < 60;
+    var topPlateH = isHalf ? 1.5 : 3.0; // Double top plate on full walls, single on half-walls
+    var studBotY = st;                  // 1.5"
+    var studTopY = Math.max(studBotY + 1, wallH - topPlateH);
+    var fullStudH = studTopY - studBotY;
+
+    // Double top plate (two 1.5" layers with a crisp seam)
+    if (isHalf) {
+      addBox(wallLen, 1.5, studD, 0, wallH - 0.75, matPlate);
+    } else {
+      addBox(wallLen, 1.46, studD, 0, wallH - 0.75, matPlate);
+      addBox(wallLen, 1.46, studD, 0, wallH - 2.25, matPlate);
+    }
+
+    // Bottom plate segments (interrupted cleanly at doorway/archway notches)
+    var notches = openings.filter(function(o) { return o.isNotch; }).sort(function(a, b) { return a.x0 - b.x0; });
+    var cursor = -hl;
+    notches.forEach(function(n) {
+      var segW = n.x0 - cursor;
+      if (segW > 0.5) addBox(segW, st, studD, cursor + segW / 2, st / 2, matPlate);
+      cursor = n.x1;
+    });
+    if (hl - cursor > 0.5) {
+      addBox(hl - cursor, st, studD, cursor + (hl - cursor) / 2, st / 2, matPlate);
+    }
+
+    // End / Corner Studs
+    addBox(st, fullStudH, studD, -hl + st / 2, studBotY + fullStudH / 2, matStud);
+    addBox(st, fullStudH, studD, hl - st / 2, studBotY + fullStudH / 2, matStud);
+
+    // Openings: King Studs, Jack Studs, Double Headers, Window Sills, Upper & Lower Cripples
+    var blockedZones = [];
+    openings.forEach(function(op) {
+      var ox0 = Math.max(-hl + 3, op.x0);
+      var ox1 = Math.min(hl - 3, op.x1);
+      var ow = ox1 - ox0;
+      if (ow < 6) return;
+
+      var hdrBot = Math.min(studTopY - 1.5, op.y1);
+      var hdrH = Math.min(5.5, Math.max(1.5, studTopY - hdrBot));
+      var hdrTop = hdrBot + hdrH;
+
+      // Double 2x6 Header spanning across opening + both jack studs
+      addBox(ow + st * 2, hdrH, studD, (ox0 + ox1) / 2, hdrBot + hdrH / 2, matHeader);
+
+      // Left & Right Jack (Trimmer) Studs supporting header
+      var jackH = Math.max(1, hdrBot - studBotY);
+      addBox(st, jackH, studD, ox0 - st / 2, studBotY + jackH / 2, matStud);
+      addBox(st, jackH, studD, ox1 + st / 2, studBotY + jackH / 2, matStud);
+
+      // Left & Right Full-Height King Studs
+      if (ox0 - st * 1.5 > -hl + st) {
+        addBox(st, fullStudH, studD, ox0 - st * 1.5, studBotY + fullStudH / 2, matStud);
+      }
+      if (ox1 + st * 1.5 < hl - st) {
+        addBox(st, fullStudH, studD, ox1 + st * 1.5, studBotY + fullStudH / 2, matStud);
+      }
+
+      // Upper Cripples (above header to top plate)
+      var upCripH = studTopY - hdrTop;
+      if (upCripH > 1.0) {
+        for (var ux = ox0 + studSpacing; ux < ox1 - 2; ux += studSpacing) {
+          addBox(st, upCripH, studD, ux, hdrTop + upCripH / 2, matStud);
+        }
+      }
+
+      // Window Sill + Lower Cripples (if not a floor-level notch)
+      if (!op.isNotch && op.y0 > studBotY + 2) {
+        var sillTop = op.y0;
+        var sillBot = Math.max(studBotY, sillTop - st);
+        addBox(ow, sillTop - sillBot, studD, (ox0 + ox1) / 2, (sillTop + sillBot) / 2, matPlate);
+        var loCripH = sillBot - studBotY;
+        if (loCripH > 1.0) {
+          for (var lx = ox0 + studSpacing; lx < ox1 - 2; lx += studSpacing) {
+            addBox(st, loCripH, studD, lx, studBotY + loCripH / 2, matStud);
+          }
+        }
+      }
+
+      blockedZones.push([ox0 - st * 2 - 1.0, ox1 + st * 2 + 1.0]);
+    });
+
+    // Regular Field Studs at studSpacing OC (skipping opening + king/jack zones)
+    for (var sx = -hl + studSpacing; sx < hl - st * 1.5; sx += studSpacing) {
+      var blocked = false;
+      for (var bi = 0; bi < blockedZones.length; bi++) {
+        if (sx >= blockedZones[bi][0] && sx <= blockedZones[bi][1]) { blocked = true; break; }
+      }
+      if (!blocked) {
+        addBox(st, fullStudH, studD, sx, studBotY + fullStudH / 2, matStud);
+      }
+    }
+  }
+
+  // ---- 3. Build Outer Wall Framing + Substrate Layers inside a Wall Group ----
+  function addOuterWallLayers(wallGroup, wallName, wallLen, wallH, wShape, acceptedOpenings, roomSpec) {
+    var m = getStackMetrics(roomSpec);
+    var st = m.stack;
+    var subKey = (st.wallSubstrateOverrides && st.wallSubstrateOverrides[wallName]) || st.wallSubstrate;
+    if (!SUBSTRATE_SPECS[subKey]) subKey = 'drywall-12';
+    var subT = SUBSTRATE_SPECS[subKey].t;
+
+    // Layer 2: Wall Substrate / Wet-Zone Backing (sits right behind Finish Surface at z = -0.08)
+    var gSub = new THREE.Group();
+    gSub.name = 'cs-wallSubstrate';
+    var subMat = new THREE.MeshLambertMaterial({ map: getSubstrateTex(subKey), side: THREE.FrontSide });
+    var subMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), subMat);
+    subMesh.position.z = -0.08;
+    gSub.add(subMesh);
+    wallGroup.add(gSub);
+
+    // Layer 1: Wall Framing (sits directly behind Substrate cavity)
+    var gFrame = new THREE.Group();
+    gFrame.name = 'cs-wallFraming';
+    var frameCenterZ = -0.08 - subT - m.studD / 2;
+    buildWallFramingMembers(gFrame, wallLen, wallH, acceptedOpenings, m.studD, st.studSpacing, frameCenterZ);
+    wallGroup.add(gFrame);
+  }
+
+  // ---- 4. Build Interior Partition Framing + 2-Sided Substrate Layers ----
+  function addPartitionLayers(partGroup, partId, pLen, ph, th, opRect, roomSpec) {
+    var m = getStackMetrics(roomSpec);
+    var st = m.stack;
+    var subKey = (st.wallSubstrateOverrides && st.wallSubstrateOverrides[partId]) || st.wallSubstrate;
+    if (!SUBSTRATE_SPECS[subKey]) subKey = 'drywall-12';
+
+    var studD = Math.max(2.0, Math.min(m.studD, th - 0.9));
+    var openings = opRect ? [opRect] : [];
+
+    // Layer 1: Partition Stud Framing (centered at z = 0)
+    var gFrame = new THREE.Group();
+    gFrame.name = 'cs-wallFraming';
+    buildWallFramingMembers(gFrame, pLen, ph, openings, studD, st.studSpacing, 0);
+    partGroup.add(gFrame);
+
+    // Layer 2: Partition Substrate on BOTH sides (just outside stud faces, just inside finish skin)
+    var gSub = new THREE.Group();
+    gSub.name = 'cs-wallSubstrate';
+    var subMat = new THREE.MeshLambertMaterial({ map: getSubstrateTex(subKey), side: THREE.DoubleSide });
+    var hl = pLen / 2;
+    var pShape = new THREE.Shape();
+    pShape.moveTo(-hl, 0);
+    if (opRect && opRect.isNotch) {
+      pShape.lineTo(opRect.x0, 0);
+      pShape.lineTo(opRect.x0, opRect.y1);
+      pShape.lineTo(opRect.x1, opRect.y1);
+      pShape.lineTo(opRect.x1, 0);
+    }
+    pShape.lineTo(hl, 0);
+    pShape.lineTo(hl, ph);
+    pShape.lineTo(-hl, ph);
+    if (opRect && !opRect.isNotch) {
+      var hp = new THREE.Path();
+      hp.moveTo(opRect.x0, opRect.y0);
+      hp.lineTo(opRect.x1, opRect.y0);
+      hp.lineTo(opRect.x1, opRect.y1);
+      hp.lineTo(opRect.x0, opRect.y1);
+      pShape.holes.push(hp);
+    }
+    var subZ = studD / 2 + 0.16;
+    var sFront = new THREE.Mesh(new THREE.ShapeGeometry(pShape), subMat);
+    sFront.position.z = subZ;
+    var sBack = new THREE.Mesh(new THREE.ShapeGeometry(pShape), subMat);
+    sBack.position.z = -subZ;
+    gSub.add(sFront, sBack);
+    partGroup.add(gSub);
+  }
+
+  // ---- 5. Instant Build-Stage, Layer Toggles & X-Ray Opacity Applier (Zero Rebuild!) ----
+  var XRAY_TRANSLUCENT_LAYERS = {
+    'cs-subfloor': true,
+    'cs-underlayment': true,
+    'cs-finishedFloor': true,
+    'cs-wallSubstrate': true,
+    'cs-wallFinish': true
+  };
+
+  var LAYER_NAME_TO_KEY = {
+    'cs-joists': 'joists',
+    'cs-subfloor': 'subfloor',
+    'cs-underlayment': 'underlayment',
+    'cs-finishedFloor': 'finishedFloor',
+    'cs-wallFraming': 'wallFraming',
+    'cs-wallSubstrate': 'wallSubstrate',
+    'cs-wallFinish': 'wallFinish'
+  };
+
+  function setGroupOpacity(grp, isXray, opacityVal) {
+    grp.traverse(function(n) {
+      if (!n.isMesh || !n.material) return;
+      if (n.material.colorWrite === false) return; // Keep invisible pick targets untouched
+      var baseOp = (n.material.userData && n.material.userData.baseOpacity !== undefined) ? n.material.userData.baseOpacity : 1.0;
+      if (isXray) {
+        n.material.transparent = true;
+        n.material.opacity = Math.min(baseOp, opacityVal);
+        n.material.depthWrite = false;
+      } else {
+        n.material.transparent = baseOp < 0.999;
+        n.material.opacity = baseOp;
+        n.material.depthWrite = baseOp >= 0.999;
+      }
+      n.material.needsUpdate = true;
+    });
+  }
+
+  function applyLayerState(customRoomGroup, stack) {
+    if (!customRoomGroup) return;
+    var st = normalizeStack(stack);
+    var isXray = st.stage === 'xray';
+    var xOp = st.xrayOpacity;
+
+    customRoomGroup.traverse(function(obj) {
+      var lKey = LAYER_NAME_TO_KEY[obj.name];
+      if (!lKey) return;
+      obj.visible = !!st.layers[lKey];
+      if (XRAY_TRANSLUCENT_LAYERS[obj.name]) {
+        setGroupOpacity(obj, isXray, xOp);
+      }
+    });
+  }
+
+  // ---- 6. v25 Photorealistic Render Guard (Snaps Custom Room to Opaque Finished & Restores) ----
+  var savedRenderStack = null;
+
+  function applyRenderFinishedOverride(customRoomGroup, liveSpec) {
+    if (!customRoomGroup) return false;
+    savedRenderStack = normalizeStack(liveSpec && liveSpec.constructionStack);
+    var finishedState = applyStagePreset(savedRenderStack, 'finished');
+    applyLayerState(customRoomGroup, finishedState);
+    return true;
+  }
+
+  function restoreAfterRender(customRoomGroup) {
+    if (!customRoomGroup || !savedRenderStack) return;
+    applyLayerState(customRoomGroup, savedRenderStack);
+    savedRenderStack = null;
+  }
+
+  TV.ConstructionStack = {
+    JOIST_SPECS: JOIST_SPECS,
+    SUBFLOOR_SPECS: SUBFLOOR_SPECS,
+    UNDERLAY_SPECS: UNDERLAY_SPECS,
+    STUD_SPECS: STUD_SPECS,
+    SUBSTRATE_SPECS: SUBSTRATE_SPECS,
+    STAGE_PRESETS: STAGE_PRESETS,
+    defaultStack: defaultStack,
+    normalizeStack: normalizeStack,
+    applyStagePreset: applyStagePreset,
+    getStackMetrics: getStackMetrics,
+    getFinishedFloorTopY: getFinishedFloorTopY,
+    formatBlueprintSpec: formatBlueprintSpec,
+    computeJoistLines: computeJoistLines,
+    buildFloorAssembly: buildFloorAssembly,
+    addOuterWallLayers: addOuterWallLayers,
+    addPartitionLayers: addPartitionLayers,
+    applyLayerState: applyLayerState,
+    applyRenderFinishedOverride: applyRenderFinishedOverride,
+    restoreAfterRender: restoreAfterRender
+  };
+})();
