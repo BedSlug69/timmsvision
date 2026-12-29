@@ -60,7 +60,9 @@
   TV.scene.add(elecRoot);
 
   var devicesGroup = new THREE.Group();
+  devicesGroup.name = 'elec-devices';
   var runsGroup = new THREE.Group();
+  runsGroup.name = 'elec-runs';
   elecRoot.add(devicesGroup);
   elecRoot.add(runsGroup);
 

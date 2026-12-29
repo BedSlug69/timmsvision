@@ -1066,37 +1066,106 @@
     });
   }
 
-  // ---- Photorealistic Concept Render Modal ----
-  function showRenderModal(beforeUrl, afterUrl, message) {
+  // ---- Interactive "3D vs. Photorealistic Render" Swipe Comparison Modal ----
+  var renderFidelityMode = 'strict'; // 'strict' | 'styled'
+  var renderFinishedWalls = true;
+
+  function showRenderModal(beforeUrl, afterUrl, message, meta) {
+    meta = meta || {};
     var modal = document.getElementById('render-modal');
     if (!modal) return;
+    var fidLabel = (meta.fidelityMode || renderFidelityMode) === 'styled' ? '✨ Styled Polish' : '🔒 Strict Geometry Lock';
+    var moodLabel = meta.moodLabel || ((TV.Moods && TV.Moods.getMood) ? TV.Moods.getMood() : 'studio');
+    var modelLabel = meta.modelUsed || '';
+
     modal.innerHTML =
-      '<div class="modal-card wide">' +
+      '<div class="modal-card wide" style="width:min(860px,95vw);max-height:93vh;overflow:auto;">' +
         '<div class="modal-head">' +
-          '<h3>Photorealistic Concept Render</h3>' +
+          '<h3>✨ Photorealistic Concept Render</h3>' +
           '<button class="icon-btn" id="render-close">✕</button>' +
         '</div>' +
         (afterUrl ? (
-          '<div class="compare-grid">' +
-            '<div class="compare-box"><span>3D Layout Snapshot</span><img src="' + beforeUrl + '" alt="3D Snapshot" /></div>' +
-            '<div class="compare-box"><span>AI Concept Render</span><img src="' + afterUrl + '" alt="AI Concept Render" /></div>' +
+          '<div id="render-swipe-wrap" style="position:relative;width:100%;overflow:hidden;border-radius:10px;border:1px solid var(--panel-border);background:#0b1222;user-select:none;touch-action:none;cursor:ew-resize;">' +
+            '<img id="render-img-before" src="' + beforeUrl + '" alt="Clean 3D Capture" draggable="false" style="width:100%;display:block;pointer-events:none;" />' +
+            '<div id="render-after-clip" style="position:absolute;inset:0;clip-path:inset(0 0 0 50%);pointer-events:none;">' +
+              '<img id="render-img-after" src="' + afterUrl + '" alt="Photorealistic Render" draggable="false" style="width:100%;height:100%;object-fit:fill;display:block;" />' +
+            '</div>' +
+            '<div id="render-swipe-line" style="position:absolute;top:0;bottom:0;left:50%;width:2px;background:#38bdf8;box-shadow:0 0 10px rgba(56,189,248,0.85);transform:translateX(-1px);pointer-events:none;">' +
+              '<div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:999px;background:rgba(15,23,42,0.92);border:2px solid #38bdf8;color:#e0f2fe;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;box-shadow:0 2px 10px rgba(0,0,0,0.5);">◀▶</div>' +
+            '</div>' +
+            '<span style="position:absolute;top:10px;left:10px;background:rgba(15,23,42,0.84);color:#e2e8f0;font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid rgba(148,163,184,0.4);pointer-events:none;">3D Model</span>' +
+            '<span style="position:absolute;top:10px;right:10px;background:rgba(2,132,199,0.88);color:#fff;font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid #7dd3fc;pointer-events:none;">Photorealistic</span>' +
           '</div>' +
-          '<div class="mini-row">' +
-            '<a class="mini-btn primary" style="text-align:center;text-decoration:none;" href="' + afterUrl + '" download="timms-vision-concept.png">Download Render PNG</a>' +
+          '<input type="range" id="render-swipe-range" min="0" max="100" value="50" aria-label="Before and after swipe slider" style="width:100%;margin:7px 0 4px;accent-color:#38bdf8;" />' +
+          '<div class="mini-row" style="margin-top:4px;flex-wrap:wrap;">' +
+            '<button class="mini-btn" id="render-toggle-view">⇄ Toggle 3D / Render</button>' +
+            '<button class="mini-btn" id="render-split-50">50 / 50 Split</button>' +
+            '<button class="mini-btn" id="render-regen">↻ Regenerate</button>' +
+            '<a class="mini-btn primary" style="text-align:center;text-decoration:none;" href="' + afterUrl + '" download="timms-vision-render.png">⬇ Download PNG</a>' +
+          '</div>' +
+          '<div id="render-meta-footer" style="margin-top:7px;padding-top:6px;border-top:1px solid var(--panel-border);font-size:10.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;">' +
+            '<span>Mode: <strong style="color:var(--text);">' + escHtml(fidLabel) + '</strong></span>' +
+            '<span>Mood: <strong style="color:var(--text);">' + escHtml(moodLabel) + '</strong></span>' +
+            (modelLabel ? '<span>Model: <strong style="color:#7dd3fc;">' + escHtml(modelLabel) + '</strong></span>' : '') +
           '</div>'
         ) : (
-          '<div class="compare-box" style="margin-bottom:10px;"><span>Current 3D Snapshot</span><img src="' + beforeUrl + '" style="max-height:300px;margin:0 auto;" alt="3D Snapshot" /></div>' +
+          '<div class="compare-box" style="margin-bottom:10px;"><span>Clean 3D Reference Frame (Overlays Hidden)</span><img src="' + beforeUrl + '" style="max-height:320px;margin:0 auto;display:block;border-radius:8px;" alt="3D Snapshot" /></div>' +
           '<div class="warn-pill" style="font-size:11.5px;">' + escHtml(message) + '</div>' +
           '<div class="mini-row" style="margin-top:8px;">' +
             '<button class="mini-btn primary" id="render-open-settings">Open AI Settings</button>' +
-            '<a class="mini-btn" style="text-align:center;text-decoration:none;" href="' + beforeUrl + '" download="timms-vision-snapshot.png">Download 3D Snapshot</a>' +
+            '<a class="mini-btn" style="text-align:center;text-decoration:none;" href="' + beforeUrl + '" download="timms-vision-clean-3d.png">⬇ Download Clean 3D Frame</a>' +
           '</div>'
         )) +
       '</div>';
+
     modal.classList.add('show');
     document.getElementById('render-close').onclick = function() { modal.classList.remove('show'); };
     var os = document.getElementById('render-open-settings');
     if (os) os.onclick = function() { modal.classList.remove('show'); openSettingsModal(); };
+
+    var wrap = document.getElementById('render-swipe-wrap');
+    var clip = document.getElementById('render-after-clip');
+    var line = document.getElementById('render-swipe-line');
+    var rng = document.getElementById('render-swipe-range');
+    if (wrap && clip && line && rng) {
+      var curPct = 50;
+      function applySplit(pct) {
+        curPct = Math.max(0, Math.min(100, Number(pct)));
+        clip.style.clipPath = 'inset(0 0 0 ' + curPct + '%)';
+        line.style.left = curPct + '%';
+        rng.value = String(Math.round(curPct));
+      }
+      applySplit(50);
+
+      rng.oninput = function() { applySplit(this.value); };
+      var dragging = false;
+      function updateFromClientX(cx) {
+        var r = wrap.getBoundingClientRect();
+        if (r.width <= 0) return;
+        applySplit(((cx - r.left) / r.width) * 100);
+      }
+      wrap.addEventListener('pointerdown', function(e) {
+        dragging = true;
+        if (wrap.setPointerCapture) { try { wrap.setPointerCapture(e.pointerId); } catch (err) {} }
+        updateFromClientX(e.clientX);
+      });
+      wrap.addEventListener('pointermove', function(e) { if (dragging) updateFromClientX(e.clientX); });
+      wrap.addEventListener('pointerup', function() { dragging = false; });
+      wrap.addEventListener('pointercancel', function() { dragging = false; });
+      // Explicit touch fallback for older mobile Safari
+      wrap.addEventListener('touchstart', function(e) { if (e.touches[0]) { dragging = true; updateFromClientX(e.touches[0].clientX); } }, { passive: true });
+      wrap.addEventListener('touchmove', function(e) { if (dragging && e.touches[0]) updateFromClientX(e.touches[0].clientX); }, { passive: true });
+      wrap.addEventListener('touchend', function() { dragging = false; });
+
+      document.getElementById('render-toggle-view').onclick = function() {
+        applySplit(curPct < 50 ? 100 : 0);
+      };
+      document.getElementById('render-split-50').onclick = function() { applySplit(50); };
+      document.getElementById('render-regen').onclick = function() {
+        modal.classList.remove('show');
+        handleConceptRender();
+      };
+    }
   }
 
   // ---- Local Smart Extraction Helper (reads ft-in / inch dimensions & bath/kitchen fixtures from PDF text/prompt) ----
@@ -1309,19 +1378,38 @@
     if (isBusy) return;
     var promptEl = document.getElementById('ai-prompt');
     var stylePrompt = promptEl ? promptEl.value.trim() : '';
-    var snapshot = TV.getSnapshotDataURL('image/png');
+    var finCb = document.getElementById('ai-finished-walls');
+    renderFinishedWalls = finCb ? finCb.checked : true;
+
+    // 1. Clean high-res offscreen 3D capture (zero clutter, zero flicker, finished porch shell guard)
+    var cap = (TV.RenderEngine && TV.RenderEngine.captureCleanFrame)
+      ? TV.RenderEngine.captureCleanFrame({ finishedPorchShell: renderFinishedWalls })
+      : { dataUrl: TV.getSnapshotDataURL('image/png') };
+    var snapshot = cap.dataUrl;
+
+    // 2. Camera-relative structural lock manifest
+    var lockObj = (TV.RenderEngine && TV.RenderEngine.buildStructuralLockManifest)
+      ? TV.RenderEngine.buildStructuralLockManifest({ finishedPorchShell: renderFinishedWalls })
+      : { manifestText: '', structured: { mood: 'studio', moodLabel: 'Studio' } };
+
+    var moodName = (lockObj.structured && lockObj.structured.mood) || 'studio';
+    var moodLabel = (lockObj.structured && lockObj.structured.moodLabel) || moodName;
     var imgs = [snapshot].concat(attachments.map(function(a) { return a.dataUrl; }));
 
     if (settings.apiKey) {
       setBusy(true, 'Rendering...');
-      callGeminiDirectRender(stylePrompt, imgs)
-        .then(function(res) { showRenderModal(snapshot, res.imageDataUrl, ''); })
-        .catch(function(err) { showRenderModal(snapshot, '', err.message); })
+      var directPrompt = (renderFidelityMode === 'strict' ? 'STRICT GEOMETRY LOCK — DO NOT move any wall, window, door, or furniture. ' : 'STYLED POLISH — keep all walls, windows, and doors locked. ') +
+        lockObj.manifestText + (stylePrompt ? ('\nStyle notes: ' + stylePrompt) : '');
+      callGeminiDirectRender(directPrompt, imgs)
+        .then(function(res) {
+          showRenderModal(snapshot, res.imageDataUrl, '', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, modelUsed: settings.renderModel });
+        })
+        .catch(function(err) { showRenderModal(snapshot, '', err.message, { fidelityMode: renderFidelityMode, moodLabel: moodLabel }); })
         .finally(function() { setBusy(false); });
       return;
     }
 
-    setBusy(true, 'Checking AI...');
+    setBusy(true, 'Rendering locked 3D frame...');
     fetch('/api/ai-studio', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1329,6 +1417,9 @@
       body: JSON.stringify({
         mode: 'render',
         prompt: stylePrompt,
+        fidelityMode: renderFidelityMode,
+        mood: moodName,
+        structuralLock: lockObj.manifestText,
         viewportImage: snapshot,
         images: attachments.map(function(a) { return a.dataUrl; }),
         apiKey: settings.apiKey || '',
@@ -1350,20 +1441,24 @@
         serverNeedsPasscode = false;
         setUnlockBoxVisible(false);
         updateStatusBadge();
-        showRenderModal(snapshot, renderImg, '');
+        showRenderModal(snapshot, renderImg, '', {
+          fidelityMode: data.fidelityMode || renderFidelityMode,
+          moodLabel: moodLabel,
+          modelUsed: data.modelUsed || 'gemini-image'
+        });
       } else if (res._status === 401 || (data && data.unauthorized)) {
         serverUnlocked = false;
         serverNeedsPasscode = true;
-        setUnlockBoxVisible(true, (data && data.message) || 'Enter the Timms Vision access passcode to unlock shared Gemini AI.');
+        setUnlockBoxVisible(true, (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.');
         updateStatusBadge();
-        showRenderModal(snapshot, '', (data && data.message) || 'Enter the access passcode in AI Studio or Settings to unlock shared Gemini Concept Renders.');
+        showRenderModal(snapshot, '', (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
       } else if (data && data.noKey) {
-        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or sign in with your invite link.');
+        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key or sign in on the cloud app.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
       } else {
-        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.');
+        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
       }
     }).catch(function() {
-      showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key (stored only in your browser) or sign in with your invite link.');
+      showRenderModal(snapshot, '', 'Concept Render requires cloud sign-in or a Gemini API key in Settings. Your clean offscreen 3D frame is shown above.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel });
     }).finally(function() {
       setBusy(false);
     });
@@ -1484,7 +1579,15 @@
           '<button class="mini-btn primary" id="ai-apply-btn">Apply to 3D Room</button>' +
           '<button class="mini-btn" id="ai-render-btn">✨ Concept Render</button>' +
         '</div>' +
-        '<div class="mini-row" style="margin-top:5px;">' +
+        '<div style="margin-top:6px;padding:6px;border-radius:7px;background:rgba(15,23,42,0.5);border:1px solid var(--panel-border);">' +
+          '<div style="font-size:9.5px;color:var(--muted);margin-bottom:3px;text-transform:uppercase;letter-spacing:0.04em;">Render Fidelity Mode</div>' +
+          '<div class="seg-row" style="margin:0 0 4px;">' +
+            '<button id="ai-fid-strict" class="active">🔒 Strict Geometry Lock</button>' +
+            '<button id="ai-fid-styled">✨ Styled Polish</button>' +
+          '</div>' +
+          '<label class="toggle-row" style="font-size:10.5px;padding:2px 0 0;"><input type="checkbox" id="ai-finished-walls" checked />Show finished walls in render</label>' +
+        '</div>' +
+        '<div class="mini-row" style="margin-top:6px;">' +
           '<button class="mini-btn" id="ai-genroom-btn" style="border-color:var(--accent);color:var(--accent);">🏠 Generate New 3D Room from Photos / PDF</button>' +
         '</div>' +
       '</div>' +
@@ -1521,6 +1624,20 @@
     document.getElementById('ai-apply-btn').addEventListener('click', handleApply);
     document.getElementById('ai-render-btn').addEventListener('click', handleConceptRender);
     document.getElementById('ai-genroom-btn').addEventListener('click', handleGenerateRoomClick);
+    var fidStrict = document.getElementById('ai-fid-strict');
+    var fidStyled = document.getElementById('ai-fid-styled');
+    if (fidStrict && fidStyled) {
+      fidStrict.onclick = function() {
+        renderFidelityMode = 'strict';
+        fidStrict.classList.add('active');
+        fidStyled.classList.remove('active');
+      };
+      fidStyled.onclick = function() {
+        renderFidelityMode = 'styled';
+        fidStyled.classList.add('active');
+        fidStrict.classList.remove('active');
+      };
+    }
 
     // Quick starters
     root.querySelectorAll('.ai-chip').forEach(function(chip) {
@@ -1574,6 +1691,7 @@
     refreshAuth: function() { return verifyServerPasscode(false); },
     generateRoomFromFiles: generateRoomFromFiles,
     readAttachmentFile: readAttachmentFile,
+    showRenderModal: showRenderModal,
     applyActions: applyActions,
     applyPrompt: function(txt) {
       var el = document.getElementById('ai-prompt');

@@ -1255,26 +1255,72 @@ async function handleAIStudio(req, env) {
     }
 
     if (mode === 'render') {
-      const renderModel = String(body.renderModel || 'gemini-2.5-flash-image');
-      const parts = [{
-        text: 'Transform this 3D sunroom architectural layout screenshot into a realistic, sunlit interior photograph while keeping the exact room geometry, windows, French doors, ceiling framing, and furniture positions. ' +
-          (body.prompt ? 'Style: ' + String(body.prompt) : 'Warm natural daylight, realistic wood grain, soft fabrics, cozy sunroom.')
-      }];
+      const fidelityMode = body.fidelityMode === 'styled' ? 'styled' : 'strict';
+      const moodName = String(body.mood || 'studio').slice(0, 32);
+      const structuralLock = String(body.structuralLock || '').slice(0, 4500);
+      const userStyle = String(body.prompt || '').trim().slice(0, 600);
+
+      const lockPromptLines = [
+        'TASK: Perform a STRICT PIXEL-LOCKED architectural photograph re-render (material, lighting, and photorealism pass) on the attached 3D scene capture (Image 1).',
+        'ABSOLUTE GEOMETRY & CAMERA LOCK:',
+        '- Treat Image 1 as an EXACT LOCKED CAMERA PHOTOGRAPH. Keep the exact same camera lens, camera angle, perspective, horizon line, framing, and aspect ratio.',
+        '- DO NOT move, flip, mirror, remove, add, widen, narrow, raise, lower, or rearrange ANY wall, room corner, 4x4 structural post, wall jut-out, L-notch, interior partition, window, door, muntin grid/divider, ceiling pitch, or major piece of furniture/fixture.',
+        '- Every wall edge, corner post, window frame, door frame, and major furniture silhouette MUST remain pixel-aligned with Image 1.',
+        fidelityMode === 'strict'
+          ? 'FIDELITY MODE — STRICT GEOMETRY LOCK: Pure photorealistic relight and material/texture upgrade ONLY. Do NOT add new furniture, new wall art, or extra objects. ONLY upgrade surface realism (wood grain, beadboard grooves, tile grout, paint sheen, fabric weave, hardware metal), natural shadows, ambient occlusion, subtle glass reflections, and realistic exterior daylight/foliage seen THROUGH existing clear glass.'
+          : 'FIDELITY MODE — STYLED POLISH: Keep 100% of walls, corners, posts, jut-outs, windows, doors, ceiling, and major furniture/fixtures strictly pixel-locked in place. You may add subtle interior staging polish (throw pillows, realistic indoor greenery, subtle decor accents) without obscuring or altering any architectural opening or wall.',
+        structuralLock ? ('CAMERA-RELATIVE STRUCTURAL MANIFEST (MUST MATCH EXACTLY):\n' + structuralLock) : '',
+        userStyle ? ('USER STYLE / FINISH NOTES: ' + userStyle) : 'Keep colors and finishes faithful to Image 1 with natural architectural photography lighting.'
+      ].filter(Boolean);
+
+      const parts = [{ text: lockPromptLines.join('\n\n') }];
       if (body.viewportImage) { const vp = parseDataUrlParts(body.viewportImage); if (vp) parts.push({ inlineData: vp }); }
       for (const img of images) { const parsed = parseDataUrlParts(img); if (parsed) parts.push({ inlineData: parsed }); }
 
-      const data = await callGeminiDirect(activeKey, renderModel, {
-        contents: [{ role: 'user', parts }],
-        generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
-      });
-      const candParts = data?.candidates?.[0]?.content?.parts || [];
-      let outImg = null, outText = '';
-      for (const p of candParts) {
-        if (p.inlineData && p.inlineData.data) outImg = 'data:' + (p.inlineData.mimeType || 'image/png') + ';base64,' + p.inlineData.data;
-        else if (p.text) outText += p.text + ' ';
+      // Highest-fidelity native Gemini image-editing models with graceful automatic fallback
+      const reqModel = String(body.renderModel || '').trim();
+      const renderCandidates = [];
+      if (reqModel && reqModel !== 'gemini-2.5-flash-image') renderCandidates.push(reqModel);
+      if (!renderCandidates.includes('gemini-3-pro-image-preview')) renderCandidates.push('gemini-3-pro-image-preview');
+      if (!renderCandidates.includes('gemini-2.5-flash-image')) renderCandidates.push('gemini-2.5-flash-image');
+
+      let outImg = null, outText = '', modelUsed = renderCandidates[0], lastErr = null;
+      for (const candidateModel of renderCandidates) {
+        try {
+          modelUsed = candidateModel;
+          const data = await callGeminiDirect(activeKey, candidateModel, {
+            contents: [{ role: 'user', parts }],
+            generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+          });
+          const candParts = data?.candidates?.[0]?.content?.parts || [];
+          let imgFound = null, txtFound = '';
+          for (const p of candParts) {
+            if (p.inlineData && p.inlineData.data) imgFound = 'data:' + (p.inlineData.mimeType || 'image/png') + ';base64,' + p.inlineData.data;
+            else if (p.text) txtFound += p.text + ' ';
+          }
+          if (imgFound) {
+            outImg = imgFound;
+            outText = txtFound.trim();
+            break;
+          }
+          lastErr = new Error(txtFound.trim() || 'Model returned no image');
+        } catch (err) {
+          lastErr = err;
+        }
       }
-      if (!outImg) return respond(502, { ok: false, error: 'Model did not return an image. ' + outText.trim() });
-      return respond(200, { ok: true, image: outImg, imageDataUrl: outImg, notes: outText.trim(), provider: 'google-gemini-direct' });
+      if (!outImg) {
+        return respond(502, { ok: false, error: 'Image render failed: ' + (lastErr && lastErr.message ? lastErr.message : 'No image returned') });
+      }
+      return respond(200, {
+        ok: true,
+        image: outImg,
+        imageDataUrl: outImg,
+        modelUsed,
+        fidelityMode,
+        mood: moodName,
+        notes: outText,
+        provider: 'google-gemini-direct'
+      });
     }
 
     const designModel = String(body.model || 'gemini-3.5-flash-lite');
