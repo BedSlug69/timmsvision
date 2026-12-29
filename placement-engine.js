@@ -371,6 +371,22 @@
     w.position.set(item.x, y, item.z);
   }
 
+  var contactShadowTex = null;
+  function getContactShadowTex() {
+    if (contactShadowTex) return contactShadowTex;
+    var c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    var ctx = c.getContext('2d');
+    var g = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+    g.addColorStop(0.0, 'rgba(10,15,28,0.44)');
+    g.addColorStop(0.62, 'rgba(10,15,28,0.22)');
+    g.addColorStop(1.0, 'rgba(10,15,28,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    contactShadowTex = new THREE.CanvasTexture(c);
+    return contactShadowTex;
+  }
+
   function rebuildItemMesh(item) {
     var existing = meshMap[item.id];
     if (existing) {
@@ -385,11 +401,32 @@
       if (obj.isMesh) {
         obj.userData.furnId = item.id;
         obj.userData.isRug = !!item.isRug;
+        if (!item.isRug) obj.castShadow = true;
+        obj.receiveShadow = true;
       }
     });
     var wrapper = new THREE.Group();
     wrapper.userData.furnId = item.id;
     wrapper.add(inner);
+
+    // Subtle grounded contact shadow beneath floor-mounted non-rug items (vanities, tubs, toilets, sofas, islands)
+    if (item.mount === 'floor' && !item.isRug) {
+      var csGeo = new THREE.PlaneGeometry((Number(item.w) || 24) * 1.15, (Number(item.d) || 24) * 1.15);
+      var csMat = new THREE.MeshBasicMaterial({
+        map: getContactShadowTex(),
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1
+      });
+      var csMesh = new THREE.Mesh(csGeo, csMat);
+      csMesh.rotation.x = -Math.PI / 2;
+      csMesh.position.y = 0.06;
+      csMesh.userData.isContactShadow = true;
+      wrapper.add(csMesh);
+    }
+
     TV.groups.furniture.add(wrapper);
     meshMap[item.id] = { wrapper: wrapper, inner: inner };
     syncItemTransform(item);
@@ -431,7 +468,7 @@
     var warnings = evaluateItemWarnings(item, getActiveDoorZones());
     var hasSevere = warnings.some(function(w) { return w.severe; });
     var col = hasSevere ? 0xef4444 : (warnings.length > 0 ? 0xf59e0b : 0x38bdf8);
-    selectionHelper = new THREE.BoxHelper(meshMap[selectedId].wrapper, col);
+    selectionHelper = new THREE.BoxHelper(meshMap[selectedId].inner, col);
     TV.scene.add(selectionHelper);
   }
 

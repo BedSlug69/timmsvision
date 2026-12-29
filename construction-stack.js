@@ -504,6 +504,7 @@
       var mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.x = Math.PI / 2;
       mesh.position.y = topY;
+      mesh.receiveShadow = true;
       if (isFloorPick) mesh.userData.isRoomFloor = true;
       grp.add(mesh);
       return mesh;

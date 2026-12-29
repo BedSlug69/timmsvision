@@ -14,17 +14,19 @@
     studio: {
       label: 'Studio',
       bg: 0x162235,
+      exposure: 1.08,
       hemiSky: 0xffffff, hemiGround: 0x334155, hemiInt: 0.85,
-      d1Col: 0xfff6e5, d1Int: 0.75, d1Pos: [160, 260, 200],
-      d2Col: 0xcbe5ff, d2Int: 0.40, d2Pos: [-180, 140, -160],
+      d1Col: 0xfff6e5, d1Int: 0.78, d1Pos: [160, 260, 200],
+      d2Col: 0xcbe5ff, d2Int: 0.42, d2Pos: [-180, 140, -160],
       lampGlow: 0.45,
       lampsOn: false
     },
     daylight: {
       label: 'Bright Daylight',
       bg: 0x9ecdf8,
-      hemiSky: 0xf8fbff, hemiGround: 0x7a8ca0, hemiInt: 1.08,
-      d1Col: 0xfffdf2, d1Int: 1.05, d1Pos: [95, 340, 140],
+      exposure: 1.12,
+      hemiSky: 0xf8fbff, hemiGround: 0x7a8ca0, hemiInt: 1.06,
+      d1Col: 0xfffdf2, d1Int: 1.02, d1Pos: [95, 340, 140],
       d2Col: 0xdbeafe, d2Int: 0.45, d2Pos: [-150, 180, -120],
       lampGlow: 0.30,
       lampsOn: false
@@ -32,22 +34,89 @@
     golden: {
       label: 'Golden Hour',
       bg: 0x3f2e48,
+      exposure: 1.04,
       hemiSky: 0xffd8a8, hemiGround: 0x4b3545, hemiInt: 0.78,
-      d1Col: 0xffa652, d1Int: 1.15, d1Pos: [290, 92, 175],
-      d2Col: 0xa5bdf0, d2Int: 0.32, d2Pos: [-180, 130, -160],
+      d1Col: 0xffa652, d1Int: 1.12, d1Pos: [290, 92, 175],
+      d2Col: 0xa5bdf0, d2Int: 0.34, d2Pos: [-180, 130, -160],
       lampGlow: 0.85,
       lampsOn: false
     },
     evening: {
       label: 'Cozy Evening',
       bg: 0x0a101f,
-      hemiSky: 0x8ea4d2, hemiGround: 0x1e293b, hemiInt: 0.36,
+      exposure: 0.96,
+      hemiSky: 0x8ea4d2, hemiGround: 0x1e293b, hemiInt: 0.38,
       d1Col: 0x93c5fd, d1Int: 0.24, d1Pos: [-140, 210, -160],
-      d2Col: 0xffb86c, d2Int: 0.22, d2Pos: [120, 100, 120],
+      d2Col: 0xffb86c, d2Int: 0.24, d2Pos: [120, 100, 120],
       lampGlow: 1.65,
       lampsOn: true
     }
   };
+
+  // ---- Procedural Showroom PBR Studio Environment Map (PMREMGenerator) ----
+  // Gives crisp specular reflections on Brushed Brass, Chrome, Matte Black, Glass, Mirrors & Marble
+  function initShowroomEnvironment() {
+    if (!TV.renderer || !THREE.PMREMGenerator) return;
+    try {
+      var pmrem = new THREE.PMREMGenerator(TV.renderer);
+      pmrem.compileEquirectangularShader();
+      var envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x1e293b);
+
+      // Soft studio enclosure shell
+      var roomBox = new THREE.Mesh(
+        new THREE.BoxGeometry(40, 24, 40),
+        new THREE.MeshBasicMaterial({ color: 0x2a3548, side: THREE.BackSide })
+      );
+      envScene.add(roomBox);
+
+      // Overhead warm-white studio softbox
+      var topLight = new THREE.Mesh(
+        new THREE.PlaneGeometry(18, 18),
+        new THREE.MeshBasicMaterial({ color: 0xfffaf0, side: THREE.DoubleSide })
+      );
+      topLight.rotation.x = Math.PI / 2;
+      topLight.position.set(0, 11.4, 0);
+      envScene.add(topLight);
+
+      // Warm key strip on +X side & cool daylight window bounce on -X / +Z
+      var sideWarm = new THREE.Mesh(
+        new THREE.PlaneGeometry(14, 9),
+        new THREE.MeshBasicMaterial({ color: 0xffedd5, side: THREE.DoubleSide })
+      );
+      sideWarm.rotation.y = -Math.PI / 2;
+      sideWarm.position.set(19.2, 3, 2);
+      envScene.add(sideWarm);
+
+      var sideCool = new THREE.Mesh(
+        new THREE.PlaneGeometry(16, 10),
+        new THREE.MeshBasicMaterial({ color: 0xdbeafe, side: THREE.DoubleSide })
+      );
+      sideCool.rotation.y = Math.PI / 2;
+      sideCool.position.set(-19.2, 2.5, -2);
+      envScene.add(sideCool);
+
+      var frontSoft = new THREE.Mesh(
+        new THREE.PlaneGeometry(14, 7),
+        new THREE.MeshBasicMaterial({ color: 0xf1f5f9, side: THREE.DoubleSide })
+      );
+      frontSoft.position.set(0, 4, -19.2);
+      envScene.add(frontSoft);
+
+      var floorBounce = new THREE.Mesh(
+        new THREE.PlaneGeometry(38, 38),
+        new THREE.MeshBasicMaterial({ color: 0x475569, side: THREE.DoubleSide })
+      );
+      floorBounce.rotation.x = -Math.PI / 2;
+      floorBounce.position.set(0, -11.4, 0);
+      envScene.add(floorBounce);
+
+      var envRT = pmrem.fromScene(envScene, 0.04);
+      scene.environment = envRT.texture;
+      pmrem.dispose();
+    } catch (e) {}
+  }
+  initShowroomEnvironment();
 
   var currentMood = 'studio';
 
@@ -158,6 +227,7 @@
     var cfg = MOODS[moodName];
 
     scene.background = new THREE.Color(cfg.bg);
+    if (TV.renderer && cfg.exposure) TV.renderer.toneMappingExposure = cfg.exposure;
     hemi.color.setHex(cfg.hemiSky);
     hemi.groundColor.setHex(cfg.hemiGround);
     hemi.intensity = cfg.hemiInt;

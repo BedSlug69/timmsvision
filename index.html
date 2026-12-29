@@ -210,6 +210,41 @@
   }
   .cb-jump:hover { border-color: var(--accent); color: var(--accent); }
   .cb-tag { font-size: 9.5px; color: var(--muted); font-weight: 400; text-transform: capitalize; }
+  /* Top-Level Workspace Mode Switch (Custom / Remodel rooms only) */
+  #workspace-mode-bar {
+    display: none; gap: 4px; padding: 6px 10px;
+    background: rgba(15, 23, 42, 0.72); border-bottom: 1px solid var(--panel-border);
+  }
+  .ws-mode-btn {
+    flex: 1; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--panel-border);
+    background: rgba(30, 41, 59, 0.65); color: var(--muted); font-size: 11.5px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s; text-align: center; white-space: nowrap;
+  }
+  .ws-mode-btn:hover { color: var(--text); border-color: rgba(56, 189, 248, 0.45); }
+  .ws-mode-btn.active {
+    background: linear-gradient(135deg, #0284c7, #0369a1); color: #fff;
+    border-color: #38bdf8; box-shadow: 0 2px 10px rgba(2, 132, 199, 0.35);
+  }
+  /* Guided New Project Wizard Cards */
+  .wiz-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+  .wiz-card {
+    display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 5px;
+    padding: 12px 11px; border-radius: 10px; cursor: pointer;
+    background: rgba(30, 41, 59, 0.85); border: 1px solid var(--panel-border); color: var(--text);
+    transition: border-color 0.15s, transform 0.12s, background 0.15s;
+  }
+  .wiz-card:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); transform: translateY(-1px); }
+  .wiz-card.featured { border-color: rgba(56, 189, 248, 0.55); background: rgba(14, 165, 233, 0.12); }
+  .wiz-icon { font-size: 22px; line-height: 1; }
+  .wiz-title { font-weight: 700; font-size: 12.5px; color: #f8fafc; }
+  .wiz-desc { font-size: 10.5px; color: var(--muted); line-height: 1.4; }
+  .wiz-tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .wiz-tpl-card {
+    display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 9px; cursor: pointer;
+    background: rgba(30, 41, 59, 0.85); border: 1px solid var(--panel-border); color: var(--text);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .wiz-tpl-card:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
 
   /* 3D projected labels */
   #labels-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
@@ -503,6 +538,7 @@
     #install-app-btn { padding: 6px 11px; font-size: 11.5px; }
     #inspector, #furn-inspector, #elec-inspector, #room-edit-inspector, #measure-hud { width: 230px; }
     #cam-views-popover { bottom: calc(106px + env(safe-area-inset-bottom, 0px)); right: 10px; width: 255px; }
+    .wiz-grid, .wiz-tpl-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -527,6 +563,10 @@
         </button>
         <button class="icon-btn" id="close-sb-btn" title="Hide Sidebar">✕</button>
       </div>
+    </div>
+    <div id="workspace-mode-bar" style="display:none;">
+      <button class="ws-mode-btn active" data-ws-mode="design">🎨 Design</button>
+      <button class="ws-mode-btn" data-ws-mode="build">🏗️ Build / MEP</button>
     </div>
     <div class="tabs">
       <button class="tab" data-tab="projects">Projects</button>
@@ -775,13 +815,27 @@
     var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     wrap.appendChild(renderer.domElement);
 
-    // Lighting
+    // Lighting (Showroom PBR key/fill + soft tuned shadows)
     var hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.85);
     scene.add(hemi);
-    var dir1 = new THREE.DirectionalLight(0xfff6e5, 0.75);
+    var dir1 = new THREE.DirectionalLight(0xfff6e5, 0.78);
     dir1.position.set(160, 260, 200);
+    dir1.castShadow = true;
+    dir1.shadow.mapSize.set(1024, 1024);
+    dir1.shadow.bias = -0.0008;
+    dir1.shadow.normalBias = 0.45;
+    dir1.shadow.camera.near = 40;
+    dir1.shadow.camera.far = 700;
+    dir1.shadow.camera.left = -190;
+    dir1.shadow.camera.right = 190;
+    dir1.shadow.camera.top = 190;
+    dir1.shadow.camera.bottom = -190;
     scene.add(dir1);
     var dir2 = new THREE.DirectionalLight(0xcbe5ff, 0.4);
     dir2.position.set(-180, 140, -160);
@@ -3736,6 +3790,7 @@
 <script src="./camera-bookmarks.js"></script>
 <script src="./profiles-projects.js"></script>
 <script src="./room-editor.js"></script>
+<script src="./project-wizard.js"></script>
 <script src="./blueprint-export.js"></script>
 <script>
 if ('serviceWorker' in navigator) {

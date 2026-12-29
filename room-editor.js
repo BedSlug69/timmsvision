@@ -369,7 +369,11 @@
     }
 
     var buildLayersSectionHtml = CS ? (
-      '<div class="section">' +
+      '<div id="re-design-build-hint" style="display:none;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;padding:7px 9px;border-radius:8px;background:rgba(14,165,233,0.10);border:1px solid rgba(56,189,248,0.28);font-size:10.5px;color:#bae6fd;">' +
+        '<span>Need Joists, X-Ray, Plumbing or Takeoff?</span>' +
+        '<button class="mini-btn primary" id="re-jump-build" style="flex:0 0 auto;padding:3px 7px;font-size:10px;">🏗️ Build / MEP</button>' +
+      '</div>' +
+      '<div class="section" id="re-build-layers-sec">' +
         '<div class="section-title">Build Layers &amp; X-Ray</div>' +
         '<div class="mini-row" style="gap:4px;margin-bottom:6px;flex-wrap:wrap;">' +
           '<button class="mini-btn' + (csStack.stage === 'framing' ? ' primary' : '') + '" data-cs-preset="framing" style="font-size:10.5px;padding:4px 6px;">🪵 Rough Framing</button>' +
@@ -683,6 +687,13 @@
     }
 
     // ---- Bind Build Layers & Construction Assembly Stack ----
+    var jumpBuildBtn = document.getElementById('re-jump-build');
+    if (jumpBuildBtn) {
+      jumpBuildBtn.onclick = function() {
+        if (TV.WorkspaceMode && TV.WorkspaceMode.setMode) TV.WorkspaceMode.setMode('build', false);
+      };
+    }
+    if (TV.WorkspaceMode && TV.WorkspaceMode.sync) TV.WorkspaceMode.sync();
     if (CS) {
       host.querySelectorAll('[data-cs-preset]').forEach(function(btn) {
         btn.onclick = function() {

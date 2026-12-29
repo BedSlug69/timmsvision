@@ -811,7 +811,12 @@
       '</div>' +
 
       '<div class="section">' +
-        '<div class="section-title">New Project</div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
+          '<div class="section-title" style="margin:0;">New Project</div>' +
+          '<button class="mini-btn" id="btn-sync-cloud" style="flex:0 0 auto;padding:3px 8px;">↻ Sync</button>' +
+        '</div>' +
+        '<button class="mini-btn primary" id="btn-open-wizard" style="width:100%;padding:8px 10px;font-size:12px;margin-bottom:8px;">✨ + New Project Wizard (Templates / AI / Blank)</button>' +
+        '<details style="font-size:11px;color:var(--muted);"><summary style="cursor:pointer;color:var(--accent);font-weight:600;margin-bottom:5px;">Quick Inline Form</summary>' +
         '<input type="text" class="text-input" id="new-proj-name" placeholder="Project name (e.g. Playroom, Bedroom)..." />' +
         '<div class="door-cfg-row" style="margin-top:6px;"><label>Starting Room</label>' +
           '<select class="select-input" id="new-proj-type">' +
@@ -841,8 +846,8 @@
         '</div>' +
         '<div class="mini-row" style="margin-top:7px;">' +
           '<button class="mini-btn primary" id="btn-create-proj">+ Create Project</button>' +
-          '<button class="mini-btn" id="btn-sync-cloud" style="flex:0 0 auto;">↻ Sync</button>' +
         '</div>' +
+        '</details>' +
       '</div>' +
 
       '<div class="section">' +
@@ -863,6 +868,8 @@
       '</div>';
 
     document.getElementById('proj-switch-prof').onclick = openProfileModal;
+    var wizBtn = document.getElementById('btn-open-wizard');
+    if (wizBtn) wizBtn.onclick = function() { if (TV.ProjectWizard && TV.ProjectWizard.open) TV.ProjectWizard.open(); };
 
     var typeSel = document.getElementById('new-proj-type');
     var dimsWrap = document.getElementById('custom-room-dims');
@@ -1202,10 +1209,21 @@
     return newProj;
   }
 
+  function createProjectFromObject(proj) {
+    if (!activeProfile || !proj) return null;
+    snapshotCurrentProjectIntoProfile();
+    activeProfile.projects.unshift(proj);
+    applyProjectToScene(proj, true);
+    snapshotCurrentProjectIntoProfile();
+    syncProfileToCloud(false);
+    return proj;
+  }
+
   TV.Projects = {
     openProfileModal: openProfileModal,
     switchProfile: switchProfile,
     createGeneratedRoomProject: createGeneratedRoomProject,
+    createProjectFromObject: createProjectFromObject,
     syncNow: function() { return syncProfileToCloud(true); },
     scheduleAutoSave: scheduleAutoSave,
     getActiveProfile: function() { return activeProfile; },
