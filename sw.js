@@ -1,4 +1,4 @@
-const CACHE_NAME = 'timms-vision-v31';
+const CACHE_NAME = 'timms-vision-v32';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   './icon-512.png',
   './construction-stack.js',
   './finish-library.js',
+  './multi-room.js',
   './furniture-catalog.js',
   './placement-engine.js',
   './pdf-intake.js',

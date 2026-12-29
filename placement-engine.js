@@ -483,6 +483,22 @@
     var cut = room.getCutoutRect ? room.getCutoutRect() : null;
     var parts = room.getPartitions ? room.getPartitions() : [];
 
+    // Multi-Room Aware Clamping & Cross-Room Dragging (host room switches seamlessly across shared doorways)
+    var MR = TV.MultiRoom;
+    var curSpec = (room.isCustomRoom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
+    if (MR && curSpec && MR.isMultiRoom(curSpec)) {
+      var allRooms = MR.normalizeRooms(curSpec);
+      var host = MR.findRoomAt(allRooms, tx, tz) || allRooms[0];
+      item.roomId = host.id;
+      b = {
+        xLeft: host.x - host.w / 2 + 0.6,
+        xRight: host.x + host.w / 2 - 0.6,
+        zHouse: host.z - host.d / 2 + 0.6,
+        zFront: host.z + host.d / 2 - 0.6
+      };
+      cut = MR.getRoomCutoutRect(host);
+    }
+
     if (item.mount === 'wall') {
       // Snap strictly to nearest interior wall plane (outer walls, L-notch walls, and interior partition faces)
       var hw = item.w / 2, hd = item.d / 2;
@@ -740,10 +756,18 @@
     var h = Math.max(0.25, Number(opts.h) || def.h);
     var mount = opts.mount || def.mount || 'floor';
 
-    // Smart non-stacking default placement offset
+    // Smart non-stacking default placement offset (spawns cleanly inside the Active Room in multi-room mode!)
     var countOffset = (items.length % 5) * 6 - 12;
-    var tx = (opts.x !== undefined) ? Number(opts.x) : (def.isRug ? 0 : countOffset);
-    var tz = (opts.z !== undefined) ? Number(opts.z) : (mount === 'wall' ? -room.HALF_D + d / 2 : (def.isRug ? 0 : countOffset * 0.7));
+    var spawnCx = 0, spawnCz = 0, spawnZBack = -room.HALF_D;
+    var MRadd = TV.MultiRoom;
+    var specAdd = (room.isCustomRoom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
+    if (MRadd && specAdd && MRadd.isMultiRoom(specAdd)) {
+      var actR = MRadd.getActiveRoom(specAdd);
+      spawnCx = actR.x; spawnCz = actR.z;
+      spawnZBack = actR.z - actR.d / 2;
+    }
+    var tx = (opts.x !== undefined) ? Number(opts.x) : (def.isRug ? spawnCx : spawnCx + countOffset);
+    var tz = (opts.z !== undefined) ? Number(opts.z) : (mount === 'wall' ? spawnZBack + d / 2 : (def.isRug ? spawnCz : spawnCz + countOffset * 0.7));
 
     var item = {
       id: id,

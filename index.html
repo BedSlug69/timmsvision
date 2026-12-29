@@ -67,7 +67,7 @@
     white-space: nowrap;
   }
   .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-  .sb-body { flex: 1; overflow-y: auto; padding: 12px 14px 24px; }
+  .sb-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 24px; }
   .section { margin-bottom: 14px; }
   .section-title {
     font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
@@ -245,6 +245,15 @@
     transition: border-color 0.15s, background 0.15s;
   }
   .wiz-tpl-card:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+  /* Multi-Room Strip Pills */
+  .mr-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
+  .mr-pill {
+    padding: 4px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; cursor: pointer;
+    background: rgba(30, 41, 59, 0.85); color: var(--muted); border: 1px solid var(--panel-border);
+    transition: all 0.12s; white-space: nowrap;
+  }
+  .mr-pill:hover { color: var(--text); border-color: var(--accent); }
+  .mr-pill.active { background: #0284c7; color: #fff; border-color: #38bdf8; }
 
   /* 3D projected labels */
   #labels-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
@@ -2929,6 +2938,21 @@
       customBackWallMesh = null;
       customEditTargets = { openings: [], partitions: [] };
       var rs = roomSpec && typeof roomSpec === 'object' ? roomSpec : {};
+      var MR = window.TimmsVision && window.TimmsVision.MultiRoom;
+      if (MR && MR.isMultiRoom(rs)) {
+        var mrRes = MR.buildMultiRoomScene(groups.customRoom, rs, {
+          getFloorTex: getFloorTex,
+          getWallTex: getWallTex,
+          getSwatchTex: getSwatchTex,
+          matHandle: matHandle,
+          addSwingArc: addSwingArc,
+          addZoneLabel: addZoneLabel,
+          customEditTargets: customEditTargets
+        });
+        lastCustomWalls = mrRes.customWalls || [];
+        customBackWallMesh = mrRes.backWallMesh || null;
+        return;
+      }
       var hw = cw / 2, hd = cd / 2, wt = 3.0;
       var wallCol = /^#[0-9a-fA-F]{6}$/.test(String(rs.wallColor || '')) ? rs.wallColor : '#e9e6df';
       var trimCol = /^#[0-9a-fA-F]{6}$/.test(String(rs.trimColor || '')) ? rs.trimColor : '#ffffff';
@@ -3212,6 +3236,14 @@
             var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
             mV.position.set(ox, cy, 0.1);
             og.add(mV);
+          } else if (op.type === 'pocket-door') {
+            var pdH2 = Math.max(20, oh - finFloorY - 0.5);
+            var visW2 = ow * 0.46;
+            var pSlab2 = new THREE.Mesh(new THREE.BoxGeometry(visW2, pdH2, 1.4), mDoorFace);
+            pSlab2.position.set(ox - ow / 2 + visW2 / 2, finFloorY + pdH2 / 2, -0.4);
+            var edgePull2 = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.2, 1.7), matHandle);
+            edgePull2.position.set(ox - ow / 2 + visW2 - 0.5, 36, -0.4);
+            og.add(pSlab2, edgePull2);
           } else if (op.type === 'french-door') {
             var fdGl = new THREE.Mesh(new THREE.PlaneGeometry(ow - 4, oh - 8), mWinGlass);
             fdGl.position.set(ox, 6 + (oh - 8) / 2, 0.0);
@@ -3411,7 +3443,10 @@
         window.TimmsVision.room.WALL_TOP_Y = ch;
         window.TimmsVision.room.slopeAngle = 0;
         window.TimmsVision.room.isCustomRoom = true;
-        var shapeTag = activeRoom.roomSpec.shape === 'l-shape' ? 'L-Shape Room' : 'Custom Room';
+        var MR2 = window.TimmsVision && window.TimmsVision.MultiRoom;
+        var shapeTag = (MR2 && MR2.isMultiRoom(activeRoom.roomSpec))
+          ? (MR2.normalizeRooms(activeRoom.roomSpec).length + ' Connected Rooms')
+          : (activeRoom.roomSpec.shape === 'l-shape' ? 'L-Shape Room' : 'Custom Room');
         if (subEl) subEl.textContent = Math.round(cw) + '" W × ' + Math.round(cd) + '" D × ' + Math.round(ch) + '" H • ' + shapeTag;
         if (porchWrap) porchWrap.style.display = 'none';
         if (customEd) customEd.style.display = 'block';
@@ -3681,6 +3716,16 @@
         },
         getBounds: function() {
           if (activeRoom.type === 'custom') {
+            var MRb = window.TimmsVision && window.TimmsVision.MultiRoom;
+            if (MRb && MRb.isMultiRoom(activeRoom.roomSpec)) {
+              var sb = MRb.getSuiteBounds(MRb.normalizeRooms(activeRoom.roomSpec));
+              return {
+                xLeft: sb.xMin + 0.6,
+                xRight: sb.xMax - 0.6,
+                zHouse: sb.zMin + 0.6,
+                zFront: sb.zMax - 0.6
+              };
+            }
             return {
               xLeft: -activeRoom.w / 2 + 0.6,
               xRight: activeRoom.w / 2 - 0.6,
@@ -3774,6 +3819,7 @@
 </script>
 <script src="./construction-stack.js"></script>
 <script src="./finish-library.js"></script>
+<script src="./multi-room.js"></script>
 <script src="./furniture-catalog.js"></script>
 <script src="./placement-engine.js"></script>
 <script src="./pdf-intake.js"></script>

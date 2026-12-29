@@ -337,6 +337,19 @@
       if (rs && rs.accentWall && rs.accentWall.wall) {
         finishLines.push('Accent Wall (' + rs.accentWall.wall + '): ' + (rs.accentWall.swatch && rs.accentWall.swatch.img ? 'custom uploaded swatch' : ((rs.accentWall.material || 'paint') + ' ' + rs.accentWall.color)));
       }
+      // Note any connected adjacent rooms visible through open shared-wall doorways (v32 Multi-Room Sightlines)
+      if (TV.MultiRoom && TV.MultiRoom.isMultiRoom(rs)) {
+        var mrList = TV.MultiRoom.normalizeRooms(rs);
+        var swList = TV.MultiRoom.detectSharedWalls(mrList);
+        roomHeader = 'Connected Multi-Room Suite (' + mrList.length + ' rooms: ' + mrList.map(function(r) {
+          return r.name + ' ' + Math.round(r.w) + '"×' + Math.round(r.d) + '"';
+        }).join(' + ') + ').';
+        if (swList.length) {
+          finishLines.push('Adjacent Room Sightlines: ' + mrList.map(function(r) {
+            return r.name + ' (' + (r.floorType || 'hardwood') + ' floor, ' + (r.wallColor || '#e9e6df') + ' walls)';
+          }).join(' | ') + ' — preserve exact open doorway/pocket-door sightlines into adjacent rooms');
+        }
+      }
     }
 
     // Visible Furniture & Fixtures sorted left-to-right in screen space

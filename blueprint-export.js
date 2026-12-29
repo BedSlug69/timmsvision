@@ -55,10 +55,17 @@
     var room = TV.room;
     var isCustom = !!room.isCustomRoom;
     var spec = (isCustom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
-    var rw = room.W || 161.5;
-    var rd = room.D || 141.75;
-    var rh = room.WALL_TOP_Y || 92;
+    var MR = TV.MultiRoom;
+    var isMulti = !!(isCustom && MR && spec && MR.isMultiRoom(spec));
+    var mrRooms = isMulti ? MR.normalizeRooms(spec) : null;
+    var suiteB = isMulti ? MR.getSuiteBounds(mrRooms) : null;
+
+    var rw = isMulti ? suiteB.w : (room.W || 161.5);
+    var rd = isMulti ? suiteB.d : (room.D || 141.75);
+    var rh = isMulti ? suiteB.maxH : (room.WALL_TOP_Y || 92);
     var hw = rw / 2, hd = rd / 2;
+    var boxCxIn = isMulti ? (suiteB.xMin + suiteB.xMax) / 2 : 0;
+    var boxCzIn = isMulti ? (suiteB.zMin + suiteB.zMax) / 2 : 0;
 
     // Drawing viewport box (leaves room for dimensions and bottom-right title block)
     var drawL = 160, drawT = 130, drawW = CW - 320, drawH = CH - 320;
@@ -66,8 +73,8 @@
     var cx = drawL + drawW / 2;
     var cy = drawT + drawH / 2 - 15;
 
-    function toX(xIn) { return cx + xIn * scale; }
-    function toY(zIn) { return cy + zIn * scale; }
+    function toX(xIn) { return cx + (xIn - boxCxIn) * scale; }
+    function toY(zIn) { return cy + (zIn - boxCzIn) * scale; }
 
     // 1-foot architectural grid inside drawing area
     var step12 = 12 * scale;
@@ -101,15 +108,29 @@
       polyPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
     }
 
-    // Fill floor footprint
-    ctx.beginPath();
-    polyPts.forEach(function(pt, i) {
-      if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
-      else ctx.lineTo(toX(pt[0]), toY(pt[1]));
-    });
-    ctx.closePath();
-    ctx.fillStyle = pal.floorFill;
-    ctx.fill();
+    // Fill floor footprint (single room or multi-room suite!)
+    if (isMulti) {
+      mrRooms.forEach(function(rm) {
+        var pw = MR.getRoomPolyAndWalls(rm);
+        ctx.beginPath();
+        pw.poly.forEach(function(pt, i) {
+          if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
+          else ctx.lineTo(toX(pt[0]), toY(pt[1]));
+        });
+        ctx.closePath();
+        ctx.fillStyle = pal.floorFill;
+        ctx.fill();
+      });
+    } else {
+      ctx.beginPath();
+      polyPts.forEach(function(pt, i) {
+        if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
+        else ctx.lineTo(toX(pt[0]), toY(pt[1]));
+      });
+      ctx.closePath();
+      ctx.fillStyle = pal.floorFill;
+      ctx.fill();
+    }
 
     // Optional Structural Floor Joist Layout Overlay (Custom / L-Shape rooms)
     var joistSpecNote = '';
@@ -271,17 +292,48 @@
     rugs.forEach(drawFurnItem);
     solids.forEach(drawFurnItem);
 
-    // Draw Perimeter Walls
-    ctx.beginPath();
-    polyPts.forEach(function(pt, i) {
-      if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
-      else ctx.lineTo(toX(pt[0]), toY(pt[1]));
-    });
-    ctx.closePath();
-    ctx.strokeStyle = pal.wall;
-    ctx.lineWidth = Math.max(5, 4.5 * scale);
-    ctx.lineJoin = 'miter';
-    ctx.stroke();
+    // Draw Perimeter Walls (single room OR multi-room welded walls!)
+    if (isMulti) {
+      mrRooms.forEach(function(rm) {
+        var pw = MR.getRoomPolyAndWalls(rm);
+        ctx.beginPath();
+        pw.poly.forEach(function(pt, i) {
+          if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
+          else ctx.lineTo(toX(pt[0]), toY(pt[1]));
+        });
+        ctx.closePath();
+        ctx.strokeStyle = pal.wall;
+        ctx.lineWidth = Math.max(4, 3.6 * scale);
+        ctx.lineJoin = 'miter';
+        ctx.stroke();
+      });
+      // Highlight welded 4.5" shared interior wall cavities cleanly
+      MR.detectSharedWalls(mrRooms).forEach(function(sw) {
+        ctx.save();
+        ctx.fillStyle = dark ? 'rgba(226,241,255,0.22)' : 'rgba(15,23,42,0.16)';
+        if (sw.axis === 'z') {
+          var wx0 = Math.min(toX(sw.coordA), toX(sw.coordB));
+          var wx1 = Math.max(toX(sw.coordA), toX(sw.coordB));
+          ctx.fillRect(wx0, toY(sw.s0), wx1 - wx0, toY(sw.s1) - toY(sw.s0));
+        } else {
+          var wy0 = Math.min(toY(sw.coordA), toY(sw.coordB));
+          var wy1 = Math.max(toY(sw.coordA), toY(sw.coordB));
+          ctx.fillRect(toX(sw.s0), wy0, toX(sw.s1) - toX(sw.s0), wy1 - wy0);
+        }
+        ctx.restore();
+      });
+    } else {
+      ctx.beginPath();
+      polyPts.forEach(function(pt, i) {
+        if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[1]));
+        else ctx.lineTo(toX(pt[0]), toY(pt[1]));
+      });
+      ctx.closePath();
+      ctx.strokeStyle = pal.wall;
+      ctx.lineWidth = Math.max(5, 4.5 * scale);
+      ctx.lineJoin = 'miter';
+      ctx.stroke();
+    }
 
     // Draw Openings (Custom Room or Porch)
     function drawOpeningSymbol(x1, z1, x2, z2, type, swingDirX, swingDirZ) {
@@ -301,6 +353,22 @@
         var nx = -dy / len * 3, ny = dx / len * 3;
         ctx.beginPath(); ctx.moveTo(px1 + nx, py1 + ny); ctx.lineTo(px2 + nx, py2 + ny); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(px1 - nx, py1 - ny); ctx.lineTo(px2 - nx, py2 - ny); ctx.stroke();
+      } else if (type === 'pocket-door') {
+        // Classic CAD Pocket Door: open doorway + dashed wall-pocket recess + sliding leaf
+        var pdx = px2 - px1, pdy = py2 - py1;
+        ctx.strokeStyle = pal.door;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(px1, py1);
+        ctx.lineTo(px1 + pdx * 0.45, py1 + pdy * 0.45);
+        ctx.stroke();
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(px1, py1);
+        ctx.lineTo(px1 - pdx * 0.85, py1 - pdy * 0.85);
+        ctx.stroke();
+        ctx.setLineDash([]);
       } else if (type === 'archway') {
         ctx.strokeStyle = pal.muted;
         ctx.lineWidth = 1.5;
@@ -338,7 +406,30 @@
       }
     }
 
-    if (isCustom && spec && Array.isArray(spec.openings)) {
+    if (isMulti) {
+      mrRooms.forEach(function(rm) {
+        var pw = MR.getRoomPolyAndWalls(rm);
+        var wMap = {};
+        pw.walls.forEach(function(wm) { wMap[wm.name] = wm; });
+        (rm.openings || []).forEach(function(op) {
+          var wm = wMap[op.wall];
+          if (!wm) return;
+          var ow = Math.max(18, Math.min(wm.len - 8, Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'archway' ? 48 : op.type === 'window' ? 36 : 30)));
+          var maxOff = Math.max(0, wm.len / 2 - ow / 2 - 3);
+          var off = Math.max(-maxOff, Math.min(maxOff, Number(op.offset) || 0));
+          var tx = Math.cos(wm.rotY), tz = -Math.sin(wm.rotY);
+          var nx = Math.sin(wm.rotY), nz = Math.cos(wm.rotY);
+          var swMult = op.swing === 'out' ? -1 : 1;
+          var x1 = wm.pos[0] + (off - ow / 2) * tx, z1 = wm.pos[2] + (off - ow / 2) * tz;
+          var x2 = wm.pos[0] + (off + ow / 2) * tx, z2 = wm.pos[2] + (off + ow / 2) * tz;
+          if (op.type === 'door' && op.hinge === 'right') {
+            drawOpeningSymbol(x2, z2, x1, z1, op.type, nx * swMult, nz * swMult);
+          } else {
+            drawOpeningSymbol(x1, z1, x2, z2, op.type, nx * swMult, nz * swMult);
+          }
+        });
+      });
+    } else if (isCustom && spec && Array.isArray(spec.openings)) {
       var customWalls = (room.getCustomWalls && room.getCustomWalls()) || [];
       var wallMap = {};
       customWalls.forEach(function(wm) { wallMap[wm.name] = wm; });
@@ -494,6 +585,33 @@
       });
     }
 
+    // Multi-Room Labels (Room Name + Dimensions + Net Sq Ft centered in each room!)
+    if (isMulti) {
+      mrRooms.forEach(function(rm) {
+        var rCut = MR.getRoomCutoutRect(rm);
+        var rArea = (rm.w * rm.d - (rCut ? (rCut.xMax - rCut.xMin) * (rCut.zMax - rCut.zMin) : 0)) / 144;
+        var lx = toX(rm.x), ly = toY(rm.z);
+        ctx.save();
+        ctx.font = '700 14px "Segoe UI", sans-serif';
+        var t1 = String(rm.name || 'Room').toUpperCase();
+        var t2 = Math.round(rm.w) + '"×' + Math.round(rm.d) + '" (' + rArea.toFixed(1) + ' sq ft)';
+        var bw = Math.max(ctx.measureText(t1).width, ctx.measureText(t2).width) + 18;
+        ctx.fillStyle = dark ? 'rgba(11,29,58,0.82)' : 'rgba(255,255,255,0.86)';
+        ctx.fillRect(lx - bw / 2, ly - 18, bw, 34);
+        ctx.strokeStyle = pal.zone;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(lx - bw / 2, ly - 18, bw, 34);
+        ctx.fillStyle = pal.zone;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(t1, lx, ly - 7);
+        ctx.fillStyle = pal.muted;
+        ctx.font = '600 11px "Segoe UI", sans-serif';
+        ctx.fillText(t2, lx, ly + 8);
+        ctx.restore();
+      });
+    }
+
     // Zone Labels
     if (isCustom && spec && Array.isArray(spec.zones)) {
       spec.zones.forEach(function(z) {
@@ -528,9 +646,11 @@
         ctx.fillText(label, (x1 + x2) / 2, y1 - 10);
       }
     }
-    drawDimLine(toX(-hw), toY(-hd) - 40, toX(hw), toY(-hd) - 40, fmtFtIn(rw), false);
-    drawDimLine(toX(-hw) - 42, toY(-hd), toX(-hw) - 42, toY(hd), fmtFtIn(rd), true);
-    if (cut) {
+    var dimX0 = isMulti ? suiteB.xMin : -hw, dimX1 = isMulti ? suiteB.xMax : hw;
+    var dimZ0 = isMulti ? suiteB.zMin : -hd, dimZ1 = isMulti ? suiteB.zMax : hd;
+    drawDimLine(toX(dimX0), toY(dimZ0) - 40, toX(dimX1), toY(dimZ0) - 40, fmtFtIn(rw), false);
+    drawDimLine(toX(dimX0) - 42, toY(dimZ0), toX(dimX0) - 42, toY(dimZ1), fmtFtIn(rd), true);
+    if (!isMulti && cut) {
       drawDimLine(toX(cut.xMin), toY(cut.zMin) - 18, toX(cut.xMax), toY(cut.zMin) - 18, 'Cut ' + Math.round(cut.xMax - cut.xMin) + '"×' + Math.round(cut.zMax - cut.zMin) + '"', false);
     }
 
@@ -572,10 +692,18 @@
       });
     }
 
-    // Compute exact net square footage
-    var grossArea = (rw * rd) / 144;
-    var cutArea = cut ? ((cut.xMax - cut.xMin) * (cut.zMax - cut.zMin)) / 144 : 0;
-    var netSqFt = Math.max(1, grossArea - cutArea);
+    // Compute exact net square footage (single room OR total multi-room suite!)
+    var netSqFt = 0;
+    if (isMulti) {
+      mrRooms.forEach(function(rm) {
+        var rCut = MR.getRoomCutoutRect(rm);
+        netSqFt += Math.max(1, (rm.w * rm.d - (rCut ? (rCut.xMax - rCut.xMin) * (rCut.zMax - rCut.zMin) : 0)) / 144);
+      });
+    } else {
+      var grossArea = (rw * rd) / 144;
+      var cutArea = cut ? ((cut.xMax - cut.xMin) * (cut.zMax - cut.zMin)) / 144 : 0;
+      netSqFt = Math.max(1, grossArea - cutArea);
+    }
 
     // Architectural Title Block (Bottom-Right)
     var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
@@ -597,7 +725,7 @@
     ctx.fillStyle = pal.muted;
     ctx.font = '13px "Segoe UI", sans-serif';
     ctx.fillText('Size: ' + fmtFtIn(rw) + ' × ' + fmtFtIn(rd) + '  |  Ceiling: ' + Math.round(rh) + '"', tbX + 16, tbY + 80);
-    ctx.fillText('Area: ' + netSqFt.toFixed(1) + ' sq ft  |  Items: ' + furn.length + '  |  ' + new Date().toLocaleDateString(), tbX + 16, tbY + 102);
+    ctx.fillText((isMulti ? ('Suite Total: ' + mrRooms.length + ' Rooms • ') : 'Area: ') + netSqFt.toFixed(1) + ' sq ft  |  Items: ' + furn.length + '  |  ' + new Date().toLocaleDateString(), tbX + 16, tbY + 102);
 
     // Assembly & Mechanical Spec Notes (above Legend when enabled)
     var mechSpecNote = (plumbData && (showPlumb || showRadiant)) ? plumbData.specNote : '';

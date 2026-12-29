@@ -101,6 +101,129 @@
   // =========================================================================
   var TEMPLATES = [
     {
+      id: 'primary-suite',
+      icon: '🏛️',
+      name: 'Primary Suite (Bath + Closet)',
+      subtitle: 'Multi-Room • 10\'×8\' Primary Bath welded to 6\'×8\' Walk-In Closet w/ pass-through door',
+      buildProject: function(now) {
+        return {
+          id: 'proj-' + Date.now(),
+          name: 'Primary Suite (Bath + Closet)',
+          type: 'custom',
+          roomDims: { w: 120, d: 96, h: 96 },
+          roomSpec: {
+            w: 120, d: 96, h: 96,
+            shape: 'rectangle', cutout: null,
+            activeRoomId: 'room-1',
+            wallMaterial: 'paint', wallColor: '#f2efe9', trimColor: '#ffffff',
+            trimFinishes: {
+              trimColor: '#ffffff', trimStyle: 'painted',
+              doorColor: '#f8fafc', doorStyle: 'painted',
+              windowFrameColor: '#1e2024', windowFrameStyle: 'painted', windowFramePreset: 'matte-black'
+            },
+            floorType: 'large-tile', floorColor: '#dce0e4',
+            openings: [
+              { wall: 'back', type: 'window', offset: 0, w: 36, h: 42, sillY: 38 },
+              { wall: 'front', type: 'door', offset: -28, w: 30, h: 80, sillY: 0, swing: 'in', hinge: 'left' },
+              { wall: 'right', type: 'door', offset: 16, w: 30, h: 80, sillY: 0, swing: 'in', hinge: 'left' }
+            ],
+            partitions: [], zones: [],
+            constructionStack: {
+              joistSize: '2x10', joistSpacing: 16, joistDir: 'ew',
+              subfloor: 'advantech', underlayment: 'ditra',
+              studSize: '2x4', studSpacing: 16, wallSubstrate: 'greenboard',
+              wallSubstrateOverrides: { left: 'waterproof' },
+              stage: 'finished', xrayOpacity: 0.28
+            },
+            rooms: [
+              {
+                id: 'room-1', name: 'Primary Bath',
+                x: 0, z: 0, w: 120, d: 96, h: 96,
+                shape: 'rectangle', cutout: null,
+                wallMaterial: 'paint', wallColor: '#f2efe9',
+                floorType: 'large-tile', floorColor: '#dce0e4',
+                trimColor: '#ffffff',
+                trimFinishes: {
+                  trimColor: '#ffffff', trimStyle: 'painted',
+                  doorColor: '#f8fafc', doorStyle: 'painted',
+                  windowFrameColor: '#1e2024', windowFrameStyle: 'painted', windowFramePreset: 'matte-black'
+                },
+                openings: [
+                  { wall: 'back', type: 'window', offset: 0, w: 36, h: 42, sillY: 38 },
+                  { wall: 'front', type: 'door', offset: -28, w: 30, h: 80, sillY: 0, swing: 'in', hinge: 'left' },
+                  { wall: 'right', type: 'door', offset: 16, w: 30, h: 80, sillY: 0, swing: 'in', hinge: 'left' }
+                ],
+                partitions: [], zones: [], attachedTo: null
+              },
+              {
+                id: 'room-2', name: 'Walk-In Closet',
+                x: 100.5, z: 0, w: 72, d: 96, h: 96,
+                shape: 'rectangle', cutout: null,
+                wallMaterial: 'paint', wallColor: '#ece8e0',
+                floorType: 'hardwood', floorColor: '#9a683a',
+                trimColor: '#ffffff',
+                trimFinishes: {
+                  trimColor: '#ffffff', trimStyle: 'painted',
+                  doorColor: '#f8fafc', doorStyle: 'painted',
+                  windowFrameColor: '#ffffff', windowFrameStyle: 'painted', windowFramePreset: 'white'
+                },
+                openings: [],
+                partitions: [], zones: [],
+                attachedTo: { roomId: 'room-1', side: 'east', align: 'center', slideOffset: 0 }
+              }
+            ]
+          },
+          stage: 'finished',
+          lightingMood: 'daylight',
+          doorSwings: { french: 'inswing', masonite: 'inswing' },
+          items: [
+            {
+              id: 'f-1', roomId: 'room-1', catalogId: 'vanity-double', name: 'Double Vanity w/ Sinks',
+              w: 60, d: 21, h: 34, baseW: 60, baseD: 21, baseH: 34,
+              mount: 'floor', isRug: false, wallY: 0,
+              x: -48.5, z: -8, rotY: 90,
+              colors: { primary: '#7f9682', accent: '#d4a94e', wood: '#8c6239' },
+              finishes: { cabinetColor: '#7f9682', cabinetStyle: 'painted', countertop: 'carrara-marble', sink: 'white-porcelain', hardware: 'brushed-brass' }
+            },
+            {
+              id: 'f-2', roomId: 'room-1', catalogId: 'walkin-shower', name: 'Walk-In Glass Shower',
+              w: 44, d: 34, h: 82, baseW: 48, baseD: 36, baseH: 82,
+              mount: 'floor', isRug: false, wallY: 0,
+              x: 36, z: -29, rotY: 0,
+              colors: { primary: '#f1f5f9', accent: '#d4a94e', wood: '#94a3b8' },
+              finishes: { showerTile: 'subway', showerPan: '#f8fafc', showerGlass: 'black-grid', hardware: 'brushed-brass' }
+            },
+            {
+              id: 'f-3', roomId: 'room-1', catalogId: 'toilet', name: 'Toilet',
+              w: 18, d: 28, h: 30, baseW: 18, baseD: 28, baseH: 30,
+              mount: 'floor', isRug: false, wallY: 0,
+              x: -8, z: -33, rotY: 0,
+              colors: { primary: '#f8fafc', accent: '#d4a94e', wood: '#94a3b8' },
+              finishes: { porcelain: 'white', hardware: 'brushed-brass' }
+            },
+            {
+              id: 'f-4', roomId: 'room-2', catalogId: 'tall-pantry', name: 'Tall Wardrobe / Closet',
+              w: 36, d: 22, h: 78, baseW: 30, baseD: 22, baseH: 78,
+              mount: 'floor', isRug: false, wallY: 0,
+              x: 100.5, z: -36, rotY: 0,
+              colors: { primary: '#f8fafc', accent: '#d4a94e', wood: '#a67c52' },
+              finishes: { cabinetColor: '#f8fafc', cabinetStyle: 'painted', hardware: 'brushed-brass' }
+            },
+            {
+              id: 'f-5', roomId: 'room-2', catalogId: 'credenza', name: 'Closet Dresser',
+              w: 48, d: 18, h: 32, baseW: 58, baseD: 17, baseH: 30,
+              mount: 'floor', isRug: false, wallY: 0,
+              x: 126, z: 12, rotY: -90,
+              colors: { primary: '#c8a87e', accent: '#d4a94e', wood: '#8f673c' },
+              finishes: { cabinetColor: '#c8a87e', cabinetStyle: 'wood', hardware: 'brushed-brass' }
+            }
+          ],
+          electrical: { devices: [], runs: [], showOverlay: true },
+          createdAt: now, updatedAt: now
+        };
+      }
+    },
+    {
       id: 'primary-bath',
       icon: '🛁',
       name: 'Primary Bathroom',

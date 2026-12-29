@@ -86,7 +86,7 @@
     }).join('');
   }
 
-  function getSpec() {
+  function getFullSpec() {
     var cur = TV.getRoomSpec ? TV.getRoomSpec() : null;
     if (!cur) return null;
     var base = defaultSpec();
@@ -100,12 +100,219 @@
     return merged;
   }
 
+  function getSpec() {
+    var full = getFullSpec();
+    if (!full) return null;
+    var MR = TV.MultiRoom;
+    if (MR && MR.isMultiRoom(full)) {
+      var rooms = MR.normalizeRooms(full);
+      var act = MR.getActiveRoom(full);
+      var view = Object.assign({}, defaultSpec(), act);
+      if (!view.cutout || typeof view.cutout !== 'object') {
+        view.cutout = { corner: 'back-right', w: Math.round((view.w || 144) * 0.38), d: Math.round((view.d || 120) * 0.4) };
+      }
+      view.constructionStack = full.constructionStack;
+      view._fullSpec = full;
+      view._rooms = rooms;
+      return view;
+    }
+    return full;
+  }
+
+  function mergeActiveViewIntoFull(specView) {
+    var MR = TV.MultiRoom;
+    if (MR && specView && specView._fullSpec && MR.isMultiRoom(specView._fullSpec)) {
+      var full = JSON.parse(JSON.stringify(specView._fullSpec));
+      var rooms = MR.normalizeRooms(full);
+      var aid = MR.getActiveRoomId(full);
+      var cleanRoom = Object.assign({}, specView);
+      delete cleanRoom._fullSpec;
+      delete cleanRoom._rooms;
+      delete cleanRoom.constructionStack;
+      for (var i = 0; i < rooms.length; i++) {
+        if (rooms[i].id === aid) {
+          rooms[i] = Object.assign({}, rooms[i], cleanRoom);
+          // If this room is attached to another room and resized, keep its attached edge welded!
+          if (rooms[i].attachedTo && i > 0) {
+            var att = rooms[i].attachedTo;
+            var host = rooms.filter(function(r) { return r.id === att.roomId; })[0];
+            if (host) {
+              var nextPos = MR.computeAttachedOrigin(host, att.side, rooms[i].w, rooms[i].d, att.align || 'center', att.slideOffset || 0);
+              rooms[i].x = nextPos.x;
+              rooms[i].z = nextPos.z;
+            }
+          }
+          break;
+        }
+      }
+      full.rooms = rooms;
+      full.constructionStack = specView.constructionStack || full.constructionStack;
+      MR.syncRootToSpec(full);
+      return full;
+    }
+    return specView;
+  }
+
   function commitSpec(spec, rerender) {
     if (!TV.updateCustomRoomSpec) return;
-    TV.updateCustomRoomSpec(spec);
+    var toSave = mergeActiveViewIntoFull(spec);
+    TV.updateCustomRoomSpec(toSave);
     if (TV.Planner && TV.Planner.reclampAll) TV.Planner.reclampAll();
     if (rerender) renderEditor();
     syncEditSelectionVisuals();
+  }
+
+  function previewSpec(spec) {
+    if (!TV.previewCustomRoomSpec) return;
+    TV.previewCustomRoomSpec(mergeActiveViewIntoFull(spec));
+  }
+
+  function openAddRoomModal() {
+    var modal = document.getElementById('profile-modal');
+    var MR = TV.MultiRoom;
+    var full = getFullSpec();
+    if (!modal || !MR || !full) return;
+    var rooms = MR.normalizeRooms(full);
+    if (rooms.length >= MR.MAX_ROOMS) {
+      if (TV.showToast) TV.showToast('Max ' + MR.MAX_ROOMS + ' connected rooms reached.');
+      return;
+    }
+    var host = MR.getActiveRoom(full);
+    var preset = MR.ROOM_PRESETS[0];
+    var state = {
+      name: preset.label,
+      w: preset.w,
+      d: preset.d,
+      floorType: preset.floorType,
+      wallColor: preset.wallColor,
+      side: 'east',
+      align: 'center',
+      slide: 0,
+      doorType: 'door'
+    };
+
+    function renderAddModal() {
+      var pos = MR.computeAttachedOrigin(host, state.side, state.w, state.d, state.align, state.slide);
+      var clash = MR.findOverlap(rooms, { x: pos.x, z: pos.z, w: state.w, d: state.d }, null);
+      var statusHtml = clash
+        ? '<div class="warn-pill severe" style="margin:6px 0;font-size:11px;">⚠️ Overlaps with <strong>' + escHtml(clash.name) + '</strong> — pick another wall, slide offset, or smaller size.</div>'
+        : '<div style="margin:6px 0;padding:5px 8px;border-radius:6px;background:rgba(34,197,94,0.14);border:1px solid rgba(34,197,94,0.35);font-size:11px;color:#86efac;">✓ Ready to weld onto ' + escHtml(host.name) + '\'s ' + state.side.toUpperCase() + ' wall</div>';
+
+      modal.innerHTML =
+        '<div class="modal-card" style="width:min(460px,95vw);max-height:92vh;overflow:auto;">' +
+          '<div class="modal-head">' +
+            '<h3>➕ Add Adjacent Room</h3>' +
+            '<button class="icon-btn" id="mr-add-close">✕</button>' +
+          '</div>' +
+          '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Attaching to: <strong style="color:var(--text);">' + escHtml(host.name) + '</strong> (' + Math.round(host.w) + '"×' + Math.round(host.d) + '")</div>' +
+          '<div class="door-cfg-row"><label>Room Preset</label>' +
+            '<select class="select-input" id="mr-preset">' +
+              MR.ROOM_PRESETS.map(function(p) {
+                return '<option value="' + p.id + '"' + (p.label === state.name ? ' selected' : '') + '>' + escHtml(p.label) + ' (' + Math.round(p.w / 12) + '\'×' + Math.round(p.d / 12) + '\')</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="door-cfg-row"><label>Room Name</label>' +
+            '<input type="text" class="text-input" id="mr-name" value="' + escHtml(state.name) + '" />' +
+          '</div>' +
+          '<div class="door-cfg-row"><label>Attach to Wall</label>' +
+            '<select class="select-input" id="mr-side">' +
+              '<option value="east"' + (state.side === 'east' ? ' selected' : '') + '>East (Right +X)</option>' +
+              '<option value="west"' + (state.side === 'west' ? ' selected' : '') + '>West (Left -X)</option>' +
+              '<option value="north"' + (state.side === 'north' ? ' selected' : '') + '>North (Back -Z)</option>' +
+              '<option value="south"' + (state.side === 'south' ? ' selected' : '') + '>South (Front +Z)</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="dim-grid" style="grid-template-columns:1fr 1fr;">' +
+            '<div class="dim-field">Width (in)<input type="number" id="mr-w" value="' + state.w + '" min="36" max="360" step="6" /></div>' +
+            '<div class="dim-field">Depth (in)<input type="number" id="mr-d" value="' + state.d + '" min="36" max="360" step="6" /></div>' +
+          '</div>' +
+          '<div class="dim-grid" style="grid-template-columns:1fr 1fr;">' +
+            '<div class="dim-field">Alignment' +
+              '<select class="select-input" id="mr-align" style="margin-top:2px;">' +
+                '<option value="center"' + (state.align === 'center' ? ' selected' : '') + '>Center</option>' +
+                '<option value="start"' + (state.align === 'start' ? ' selected' : '') + '>Align Start</option>' +
+                '<option value="end"' + (state.align === 'end' ? ' selected' : '') + '>Align End</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="dim-field">Slide Offset"<input type="number" id="mr-slide" value="' + state.slide + '" min="-180" max="180" step="6" /></div>' +
+          '</div>' +
+          '<div class="door-cfg-row"><label>Shared Wall Opening</label>' +
+            '<select class="select-input" id="mr-door">' +
+              '<option value="door"' + (state.doorType === 'door' ? ' selected' : '') + '>Standard Pass-Through Door (30")</option>' +
+              '<option value="pocket-door"' + (state.doorType === 'pocket-door' ? ' selected' : '') + '>Pocket Door (30")</option>' +
+              '<option value="archway"' + (state.doorType === 'archway' ? ' selected' : '') + '>Open Archway (48")</option>' +
+              '<option value="none"' + (state.doorType === 'none' ? ' selected' : '') + '>Solid Welded Wall (Add Opening Later)</option>' +
+            '</select>' +
+          '</div>' +
+          statusHtml +
+          '<div class="mini-row" style="margin-top:8px;">' +
+            '<button class="mini-btn primary" id="mr-confirm"' + (clash ? ' disabled' : '') + '>+ Weld &amp; Add Room</button>' +
+          '</div>' +
+        '</div>';
+
+      modal.classList.add('show');
+      document.getElementById('mr-add-close').onclick = function() { modal.classList.remove('show'); };
+      document.getElementById('mr-preset').onchange = function() {
+        var pr = MR.ROOM_PRESETS.filter(function(p) { return p.id === this.value; }.bind(this))[0];
+        if (pr) {
+          state.name = pr.label; state.w = pr.w; state.d = pr.d;
+          state.floorType = pr.floorType; state.wallColor = pr.wallColor;
+          renderAddModal();
+        }
+      };
+      document.getElementById('mr-name').oninput = function() { state.name = this.value; };
+      document.getElementById('mr-side').onchange = function() { state.side = this.value; renderAddModal(); };
+      document.getElementById('mr-w').onchange = function() { state.w = Math.max(36, Math.min(360, Number(this.value) || 72)); renderAddModal(); };
+      document.getElementById('mr-d').onchange = function() { state.d = Math.max(36, Math.min(360, Number(this.value) || 72)); renderAddModal(); };
+      document.getElementById('mr-align').onchange = function() { state.align = this.value; renderAddModal(); };
+      document.getElementById('mr-slide').onchange = function() { state.slide = Number(this.value) || 0; renderAddModal(); };
+      document.getElementById('mr-door').onchange = function() { state.doorType = this.value; };
+      document.getElementById('mr-confirm').onclick = function() {
+        if (clash) return;
+        var nextFull = JSON.parse(JSON.stringify(full));
+        var nextRooms = MR.normalizeRooms(nextFull);
+        var newId = 'room-' + Date.now();
+        var oppWall = state.side === 'east' ? 'left' : state.side === 'west' ? 'right' : state.side === 'north' ? 'front' : 'back';
+        var initOpenings = [];
+        if (state.doorType && state.doorType !== 'none') {
+          initOpenings.push({
+            wall: oppWall,
+            type: state.doorType,
+            offset: 0,
+            w: state.doorType === 'archway' ? 48 : 30,
+            h: 80,
+            sillY: 0,
+            swing: 'in',
+            hinge: 'left'
+          });
+        }
+        nextRooms.push({
+          id: newId,
+          name: (state.name || 'Adjacent Room').trim().slice(0, 36),
+          x: pos.x, z: pos.z,
+          w: state.w, d: state.d, h: host.h || 96,
+          shape: 'rectangle', cutout: null,
+          wallMaterial: 'paint', wallColor: state.wallColor || '#ece8e0', wallSwatch: null,
+          floorType: state.floorType || 'hardwood', floorColor: '', floorSwatch: null,
+          trimColor: host.trimColor || '#ffffff', trimFinishes: host.trimFinishes ? JSON.parse(JSON.stringify(host.trimFinishes)) : null,
+          accentWall: null,
+          openings: initOpenings,
+          partitions: [],
+          zones: [],
+          attachedTo: { roomId: host.id, side: state.side, align: state.align, slideOffset: state.slide }
+        });
+        nextFull.rooms = nextRooms;
+        nextFull.activeRoomId = newId;
+        MR.syncRootToSpec(nextFull);
+        modal.classList.remove('show');
+        TV.updateCustomRoomSpec(nextFull);
+        if (TV.Planner && TV.Planner.reclampAll) TV.Planner.reclampAll();
+        renderEditor();
+        if (TV.showToast) TV.showToast('Added "' + state.name + '" welded to ' + host.name + '!');
+      };
+    }
+    renderAddModal();
   }
 
   function applyLayersFast(spec, rerender) {
@@ -201,7 +408,7 @@
         var cur = getTargetSwatch(s);
         if (!cur || !cur.img) return;
         setTargetSwatch(s, { img: cur.img, scale: val });
-        if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(s);
+        if (TV.previewCustomRoomSpec) previewSpec(s);
       };
       scInp.onchange = function() {
         var val = Number(this.value) || 24;
@@ -262,6 +469,7 @@
                 '<select class="select-input op-type" style="flex:1;padding:3px 5px;font-size:11px;">' +
                   '<option value="window"' + (op.type === 'window' ? ' selected' : '') + '>Window</option>' +
                   '<option value="door"' + (op.type === 'door' ? ' selected' : '') + '>Door</option>' +
+                  '<option value="pocket-door"' + (op.type === 'pocket-door' ? ' selected' : '') + '>Pocket Door</option>' +
                   '<option value="french-door"' + (op.type === 'french-door' ? ' selected' : '') + '>French Door</option>' +
                   '<option value="archway"' + (op.type === 'archway' ? ' selected' : '') + '>Archway</option>' +
                 '</select>' +
@@ -478,10 +686,43 @@
       '</div>'
     ) : '';
 
+    var MR = TV.MultiRoom;
+    var mrFull = getFullSpec();
+    var mrRooms = (MR && mrFull) ? MR.normalizeRooms(mrFull) : [];
+    var mrActiveId = (MR && mrFull) ? MR.getActiveRoomId(mrFull) : 'room-1';
+    var mrActiveIdx = 0;
+    for (var mi = 0; mi < mrRooms.length; mi++) { if (mrRooms[mi].id === mrActiveId) { mrActiveIdx = mi; break; } }
+    var mrActiveRoom = mrRooms[mrActiveIdx] || null;
+    var roomsBarHtml = MR ? (
+      '<div class="section" id="re-rooms-bar" style="padding-bottom:8px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:6px;">' +
+          '<div class="section-title" style="margin:0;">Rooms (' + mrRooms.length + '/' + MR.MAX_ROOMS + ')</div>' +
+          '<button class="mini-btn primary" id="re-add-adj-room" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;">+ Add Adjacent Room</button>' +
+        '</div>' +
+        '<div class="mr-pills">' +
+          mrRooms.map(function(rm) {
+            return '<button class="mr-pill' + (rm.id === mrActiveId ? ' active' : '') + '" data-mr-id="' + escHtml(rm.id) + '">' + escHtml(rm.name) + '</button>';
+          }).join('') +
+        '</div>' +
+        (mrRooms.length >= 2 && mrActiveRoom
+          ? '<div style="display:flex;gap:4px;align-items:center;">' +
+              '<input type="text" class="text-input" id="re-room-rename" value="' + escHtml(mrActiveRoom.name) + '" style="flex:1;padding:3px 6px;font-size:11px;" title="Rename active room" />' +
+              (mrActiveIdx > 0 && mrActiveRoom.attachedTo
+                ? '<label style="font-size:9.5px;color:var(--muted);display:flex;align-items:center;gap:3px;">Slide"<input type="number" class="text-input" id="re-room-slide" value="' + Math.round(Number(mrActiveRoom.attachedTo.slideOffset) || 0) + '" step="6" style="width:48px;padding:3px 4px;font-size:10.5px;" /></label>'
+                : '') +
+              (mrActiveIdx > 0
+                ? '<button class="mini-btn danger" id="re-room-del" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;" title="Delete this room">×</button>'
+                : '') +
+            '</div>'
+          : '') +
+      '</div>'
+    ) : '';
+
     host.innerHTML =
+      roomsBarHtml +
       '<div class="section">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:6px;flex-wrap:wrap;">' +
-          '<div class="section-title" style="margin:0;">Room Shape &amp; Dimensions</div>' +
+          '<div class="section-title" style="margin:0;">' + (mrRooms.length >= 2 && mrActiveRoom ? escHtml(mrActiveRoom.name) + ' Dims' : 'Room Shape &amp; Dimensions') + '</div>' +
           '<div style="display:flex;gap:4px;">' +
             '<button class="mini-btn primary" id="re-open-takeoff" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;">📋 Takeoff</button>' +
             '<button class="mini-btn primary" id="re-export-bp" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;">📐 Blueprint</button>' +
@@ -614,6 +855,7 @@
         '<div class="mini-row" style="margin-bottom:7px;flex-wrap:wrap;">' +
           '<button class="mini-btn" id="re-add-win">+ Window</button>' +
           '<button class="mini-btn" id="re-add-door">+ Door</button>' +
+          '<button class="mini-btn" id="re-add-pocket">+ Pocket</button>' +
           '<button class="mini-btn" id="re-add-french">+ French</button>' +
           '<button class="mini-btn" id="re-add-arch">+ Arch</button>' +
         '</div>' +
@@ -631,6 +873,78 @@
         '<div id="re-partitions-list">' + partitionsHtml + '</div>' +
         (zonesHtml ? '<div style="margin-top:6px;"><div style="font-size:10.5px;color:var(--muted);margin-bottom:4px;">Zone Labels (Name, X", Z")</div><div id="re-zones-list">' + zonesHtml + '</div></div>' : '') +
       '</div>';
+
+    // ---- Bind Multi-Room Strip & Add Adjacent Room ----
+    var addAdjBtn = document.getElementById('re-add-adj-room');
+    if (addAdjBtn) addAdjBtn.onclick = openAddRoomModal;
+    host.querySelectorAll('[data-mr-id]').forEach(function(pill) {
+      pill.onclick = function() {
+        var nextId = pill.getAttribute('data-mr-id');
+        var f = getFullSpec(); if (!f || !MR) return;
+        f.rooms = MR.normalizeRooms(f);
+        f.activeRoomId = nextId;
+        clearSelection();
+        TV.updateCustomRoomSpec(f);
+        renderEditor();
+      };
+    });
+    var renInp = document.getElementById('re-room-rename');
+    if (renInp) {
+      renInp.onchange = function() {
+        var f = getFullSpec(); if (!f || !MR) return;
+        var rms = MR.normalizeRooms(f);
+        var aid = MR.getActiveRoomId(f);
+        rms.forEach(function(rm) { if (rm.id === aid) rm.name = (renInp.value || '').trim().slice(0, 36) || rm.name; });
+        f.rooms = rms;
+        TV.updateCustomRoomSpec(f);
+        renderEditor();
+      };
+    }
+    var slideInp = document.getElementById('re-room-slide');
+    if (slideInp) {
+      slideInp.onchange = function() {
+        var f = getFullSpec(); if (!f || !MR) return;
+        var rms = MR.normalizeRooms(f);
+        var aid = MR.getActiveRoomId(f);
+        var cur = rms.filter(function(r) { return r.id === aid; })[0];
+        if (!cur || !cur.attachedTo) return;
+        var hostR = rms.filter(function(r) { return r.id === cur.attachedTo.roomId; })[0];
+        if (!hostR) return;
+        var nextSlide = Number(this.value) || 0;
+        var pos = MR.computeAttachedOrigin(hostR, cur.attachedTo.side, cur.w, cur.d, cur.attachedTo.align || 'center', nextSlide);
+        var clash = MR.findOverlap(rms, { x: pos.x, z: pos.z, w: cur.w, d: cur.d }, cur.id);
+        if (clash) {
+          if (TV.showToast) TV.showToast('Cannot slide — overlaps with ' + clash.name);
+          this.value = String(Math.round(cur.attachedTo.slideOffset || 0));
+          return;
+        }
+        cur.attachedTo.slideOffset = nextSlide;
+        cur.x = pos.x; cur.z = pos.z;
+        f.rooms = rms;
+        TV.updateCustomRoomSpec(f);
+        if (TV.Planner && TV.Planner.reclampAll) TV.Planner.reclampAll();
+        renderEditor();
+      };
+    }
+    var delRmBtn = document.getElementById('re-room-del');
+    if (delRmBtn) {
+      delRmBtn.onclick = function() {
+        var f = getFullSpec(); if (!f || !MR) return;
+        var rms = MR.normalizeRooms(f);
+        var aid = MR.getActiveRoomId(f);
+        if (rms.length <= 1 || rms[0].id === aid) return;
+        var kept = rms.filter(function(r) { return r.id !== aid; });
+        f.rooms = kept.length >= 2 ? kept : undefined;
+        f.activeRoomId = kept[0].id;
+        MR.syncRootToSpec(Object.assign(f, { rooms: kept }));
+        if (kept.length < 2) delete f.rooms;
+        clearSelection();
+        TV.updateCustomRoomSpec(f);
+        if (TV.Planner && TV.Planner.reclampAll) TV.Planner.reclampAll();
+        renderEditor();
+        if (TV.showToast) TV.showToast('Removed room');
+      };
+    }
 
     // ---- Bind Shape & Dimensions ----
     var tkBtn = document.getElementById('re-open-takeoff');
@@ -887,7 +1201,7 @@
     // ---- Bind Openings ----
     function addOpening(type) {
       var s = getSpec(); if (!s) return;
-      var defW = type === 'french-door' ? 64 : type === 'archway' ? 54 : type === 'door' ? 32 : 36;
+      var defW = type === 'french-door' ? 64 : type === 'archway' ? 54 : (type === 'door' || type === 'pocket-door') ? 30 : 36;
       var defH = type === 'window' ? 48 : 80;
       var defWall = type === 'window' ? 'right' : 'left';
       s.openings.push({ wall: defWall, type: type, offset: 0, w: defW, h: defH, sillY: type === 'window' ? 32 : 0 });
@@ -895,6 +1209,8 @@
     }
     document.getElementById('re-add-win').onclick = function() { addOpening('window'); };
     document.getElementById('re-add-door').onclick = function() { addOpening('door'); };
+    var pckBtn = document.getElementById('re-add-pocket');
+    if (pckBtn) pckBtn.onclick = function() { addOpening('pocket-door'); };
     document.getElementById('re-add-french').onclick = function() { addOpening('french-door'); };
     document.getElementById('re-add-arch').onclick = function() { addOpening('archway'); };
 
@@ -1128,8 +1444,13 @@
 
   function getWallMeta(wallName) {
     var list = (TV.room && TV.room.getCustomWalls) ? TV.room.getCustomWalls() : [];
+    var full = getFullSpec();
+    var actId = (TV.MultiRoom && full && TV.MultiRoom.isMultiRoom(full)) ? TV.MultiRoom.getActiveRoomId(full) : null;
     for (var i = 0; i < list.length; i++) {
-      if (list[i].name === wallName) return list[i];
+      if (list[i].name === wallName && (!actId || list[i].roomId === actId)) return list[i];
+    }
+    for (var j = 0; j < list.length; j++) {
+      if (list[j].name === wallName) return list[j];
     }
     return null;
   }
@@ -1159,7 +1480,7 @@
       var isDoor = op.type === 'door' || op.type === 'french-door';
       var swingDir = op.swing === 'out' ? 'out' : 'in';
       var hingeSide = op.hinge === 'right' ? 'right' : 'left';
-      var titleMap = { window: 'Window', door: 'Door', 'french-door': 'French Door', archway: 'Archway' };
+      var titleMap = { window: 'Window', door: 'Door', 'pocket-door': 'Pocket Door', 'french-door': 'French Door', archway: 'Archway' };
 
       el.innerHTML =
         '<button class="close-ins" id="rei-close" title="Deselect">×</button>' +
@@ -1169,6 +1490,7 @@
           '<select class="select-input" id="rei-op-type" style="flex:1;padding:3px 5px;font-size:11px;">' +
             '<option value="window"' + (op.type === 'window' ? ' selected' : '') + '>Window</option>' +
             '<option value="door"' + (op.type === 'door' ? ' selected' : '') + '>Door</option>' +
+            '<option value="pocket-door"' + (op.type === 'pocket-door' ? ' selected' : '') + '>Pocket Door</option>' +
             '<option value="french-door"' + (op.type === 'french-door' ? ' selected' : '') + '>French Door</option>' +
             '<option value="archway"' + (op.type === 'archway' ? ' selected' : '') + '>Archway</option>' +
           '</select>' +
@@ -1228,7 +1550,7 @@
         document.getElementById('rei-off-val').textContent = v + '"';
         var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
         s.openings[editSel.idx].offset = v;
-        if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(s);
+        if (TV.previewCustomRoomSpec) previewSpec(s);
         var tg = TV.getRoomEditTargets && TV.getRoomEditTargets().openings[editSel.idx];
         clearEditHelper();
         if (tg) { tg.updateMatrixWorld(true); editHelper = new THREE.BoxHelper(tg, 0x38bdf8); TV.scene.add(editHelper); }
@@ -1422,6 +1744,27 @@
         var hit = pickRoomEditTarget(cx, cy);
         if (!hit) {
           if (editSel) clearSelection();
+          // Click a different room's floor in 3D to switch Active Room cleanly!
+          var MRf = TV.MultiRoom;
+          var fullSp = getFullSpec();
+          if (MRf && fullSp && MRf.isMultiRoom(fullSp) && TV.groups && TV.groups.customRoom) {
+            var rectF = TV.dom.getBoundingClientRect();
+            ndc.x = ((cx - rectF.left) / rectF.width) * 2 - 1;
+            ndc.y = -((cy - rectF.top) / rectF.height) * 2 + 1;
+            raycaster.setFromCamera(ndc, TV.camera);
+            var fHits = raycaster.intersectObjects(TV.groups.customRoom.children, true);
+            for (var fi = 0; fi < fHits.length; fi++) {
+              var fo = fHits[fi].object;
+              if (fo.userData && fo.userData.isRoomFloor && fo.userData.roomId) {
+                if (fo.userData.roomId !== MRf.getActiveRoomId(fullSp)) {
+                  fullSp.activeRoomId = fo.userData.roomId;
+                  TV.updateCustomRoomSpec(fullSp);
+                  renderEditor();
+                }
+                break;
+              }
+            }
+          }
           return false;
         }
         selectRoomEdit(hit.kind, hit.idx);
@@ -1479,7 +1822,7 @@
           if (nextOff === op.offset) return;
           dragState.moved = true;
           op.offset = nextOff;
-          if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(spec);
+          if (TV.previewCustomRoomSpec) previewSpec(spec);
           var offEl = document.getElementById('rei-off');
           var offV = document.getElementById('rei-off-val');
           if (offEl) offEl.value = String(nextOff);
@@ -1508,7 +1851,7 @@
             dragState.moved = true;
             pt.pos = nextPosZ; pt.start = nextSZ; pt.end = nextSZ + len;
           }
-          if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(spec);
+          if (TV.previewCustomRoomSpec) previewSpec(spec);
           var posInp = document.getElementById('rei-pt-pos');
           if (posInp) posInp.value = String(pt.pos);
           var pg = TV.getRoomEditTargets && TV.getRoomEditTargets().partitions[dragState.idx];
