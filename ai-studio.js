@@ -1107,12 +1107,14 @@
             '<span>Mode: <strong style="color:var(--text);">' + escHtml(fidLabel) + '</strong></span>' +
             '<span>Mood: <strong style="color:var(--text);">' + escHtml(moodLabel) + '</strong></span>' +
             (modelLabel ? '<span>Model: <strong style="color:#7dd3fc;">' + escHtml(modelLabel) + '</strong></span>' : '') +
+            (meta.createdAt ? '<span>Saved: <strong style="color:var(--text);">' + escHtml(new Date(meta.createdAt).toLocaleString()) + '</strong></span>' : '') +
           '</div>'
         ) : (
           '<div class="compare-box" style="margin-bottom:10px;"><span>Clean 3D Reference Frame (Overlays Hidden)</span><img src="' + beforeUrl + '" style="max-height:320px;margin:0 auto;display:block;border-radius:8px;" alt="3D Snapshot" /></div>' +
           '<div class="warn-pill" style="font-size:11.5px;">' + escHtml(message) + '</div>' +
-          '<div class="mini-row" style="margin-top:8px;">' +
+          '<div class="mini-row" style="margin-top:8px;flex-wrap:wrap;">' +
             '<button class="mini-btn primary" id="render-open-settings">Open AI Settings</button>' +
+            '<button class="mini-btn" id="render-save-local">💾 Save Preview to History</button>' +
             '<a class="mini-btn" style="text-align:center;text-decoration:none;" href="' + beforeUrl + '" download="timms-vision-clean-3d.png">⬇ Download Clean 3D Frame</a>' +
           '</div>'
         )) +
@@ -1122,6 +1124,22 @@
     document.getElementById('render-close').onclick = function() { modal.classList.remove('show'); };
     var os = document.getElementById('render-open-settings');
     if (os) os.onclick = function() { modal.classList.remove('show'); openSettingsModal(); };
+    var svLoc = document.getElementById('render-save-local');
+    if (svLoc) svLoc.onclick = function() {
+      if (!TV.RenderHistory || !TV.RenderHistory.saveRender) return;
+      TV.RenderHistory.saveRender({
+        beforeUrl: beforeUrl,
+        afterUrl: beforeUrl,
+        fidelityMode: meta.fidelityMode || renderFidelityMode,
+        mood: (TV.Moods && TV.Moods.getMood) ? TV.Moods.getMood() : 'studio',
+        moodLabel: moodLabel,
+        modelUsed: 'local-3d-preview',
+        prompt: ''
+      }).then(function() {
+        modal.classList.remove('show');
+        if (TV.showToast) TV.showToast('Saved preview to Render History');
+      });
+    };
 
     var wrap = document.getElementById('render-swipe-wrap');
     var clip = document.getElementById('render-after-clip');
@@ -1402,7 +1420,11 @@
         lockObj.manifestText + (stylePrompt ? ('\nStyle notes: ' + stylePrompt) : '');
       callGeminiDirectRender(directPrompt, imgs)
         .then(function(res) {
-          showRenderModal(snapshot, res.imageDataUrl, '', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, modelUsed: settings.renderModel });
+          var metaObj = { fidelityMode: renderFidelityMode, mood: moodName, moodLabel: moodLabel, modelUsed: settings.renderModel, prompt: stylePrompt, createdAt: new Date().toISOString() };
+          showRenderModal(snapshot, res.imageDataUrl, '', metaObj);
+          if (TV.RenderHistory && TV.RenderHistory.saveRender) {
+            TV.RenderHistory.saveRender(Object.assign({ beforeUrl: snapshot, afterUrl: res.imageDataUrl }, metaObj));
+          }
         })
         .catch(function(err) { showRenderModal(snapshot, '', err.message, { fidelityMode: renderFidelityMode, moodLabel: moodLabel }); })
         .finally(function() { setBusy(false); });
@@ -1441,11 +1463,18 @@
         serverNeedsPasscode = false;
         setUnlockBoxVisible(false);
         updateStatusBadge();
-        showRenderModal(snapshot, renderImg, '', {
+        var metaObj = {
           fidelityMode: data.fidelityMode || renderFidelityMode,
+          mood: data.mood || moodName,
           moodLabel: moodLabel,
-          modelUsed: data.modelUsed || 'gemini-image'
-        });
+          modelUsed: data.modelUsed || 'gemini-image',
+          prompt: stylePrompt,
+          createdAt: new Date().toISOString()
+        };
+        showRenderModal(snapshot, renderImg, '', metaObj);
+        if (TV.RenderHistory && TV.RenderHistory.saveRender) {
+          TV.RenderHistory.saveRender(Object.assign({ beforeUrl: snapshot, afterUrl: renderImg }, metaObj));
+        }
       } else if (res._status === 401 || (data && data.unauthorized)) {
         serverUnlocked = false;
         serverNeedsPasscode = true;
@@ -1593,6 +1622,7 @@
       '</div>' +
 
       '<div id="ai-import-host"></div>' +
+      '<div id="ai-render-history-host"></div>' +
 
       '<div class="section" style="margin-top:8px;">' +
         '<div class="section-title">Quick Starters</div>' +
@@ -1681,6 +1711,7 @@
   }
 
   mountAITab();
+  if (TV.RenderHistory && TV.RenderHistory.refresh) TV.RenderHistory.refresh();
 
   if (TV.Auth && TV.Auth.onAuthChange) {
     TV.Auth.onAuthChange(function() { verifyServerPasscode(false); });

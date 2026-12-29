@@ -13,7 +13,9 @@
     return ft + "'-" + remStr + '" (' + (v % 1 === 0 ? v : v.toFixed(1)) + '")';
   }
 
-  function renderBlueprintCanvas(theme) {
+  function renderBlueprintCanvas(theme, opts) {
+    opts = opts || {};
+    var showTape = opts.showMeasurements !== false;
     var dark = theme === 'blueprint';
     var CW = 1600, CH = 1200;
     var c = document.createElement('canvas');
@@ -375,6 +377,44 @@
       drawDimLine(toX(cut.xMin), toY(cut.zMin) - 18, toX(cut.xMax), toY(cut.zMin) - 18, 'Cut ' + Math.round(cut.xMax - cut.xMin) + '"×' + Math.round(cut.zMax - cut.zMin) + '"', false);
     }
 
+    // Draw Saved 3D Tape-Measure Lines (if enabled)
+    var measList = (showTape && TV.Measure && TV.Measure.getMeasurements) ? TV.Measure.getMeasurements() : [];
+    if (measList.length) {
+      measList.forEach(function(m) {
+        var mx1 = toX(m.a[0]), my1 = toY(m.a[2]);
+        var mx2 = toX(m.b[0]), my2 = toY(m.b[2]);
+        var mCol = m.clearance ? m.clearance.color : (dark ? '#22d3ee' : '#0891b2');
+        ctx.save();
+        ctx.strokeStyle = mCol;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath(); ctx.moveTo(mx1, my1); ctx.lineTo(mx2, my2); ctx.stroke();
+        ctx.setLineDash([]);
+        // End ticks
+        var mdx = mx2 - mx1, mdy = my2 - my1, mlen = Math.hypot(mdx, mdy) || 1;
+        var pnx = (-mdy / mlen) * 7, pny = (mdx / mlen) * 7;
+        ctx.beginPath();
+        ctx.moveTo(mx1 - pnx, my1 - pny); ctx.lineTo(mx1 + pnx, my1 + pny);
+        ctx.moveTo(mx2 - pnx, my2 - pny); ctx.lineTo(mx2 + pnx, my2 + pny);
+        ctx.stroke();
+        // Pill label at midpoint
+        var lbl = (TV.Measure && TV.Measure.formatFeetInches) ? TV.Measure.formatFeetInches(m.distIn) : (m.distIn + '"');
+        var mmx = (mx1 + mx2) / 2, mmy = (my1 + my2) / 2;
+        ctx.font = '700 12px "Segoe UI", sans-serif';
+        var tw = ctx.measureText(lbl).width + 12;
+        ctx.fillStyle = dark ? '#0f172a' : '#ffffff';
+        ctx.fillRect(mmx - tw / 2, mmy - 10, tw, 20);
+        ctx.strokeStyle = mCol;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(mmx - tw / 2, mmy - 10, tw, 20);
+        ctx.fillStyle = mCol;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, mmx, mmy);
+        ctx.restore();
+      });
+    }
+
     // Compute exact net square footage
     var grossArea = (rw * rd) / 144;
     var cutArea = cut ? ((cut.xMax - cut.xMin) * (cut.zMax - cut.zMin)) / 144 : 0;
@@ -414,12 +454,14 @@
     var modal = document.getElementById('profile-modal');
     if (!modal) return;
     var currentTheme = 'light';
+    var showMeas = true;
 
     function drawIntoModal() {
-      var canvas = renderBlueprintCanvas(currentTheme);
+      var canvas = renderBlueprintCanvas(currentTheme, { showMeasurements: showMeas });
       var dataUrl = canvas.toDataURL('image/png');
       var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
       var safeName = (proj ? proj.name : 'floorplan').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      var measCnt = (TV.Measure && TV.Measure.getMeasurements) ? TV.Measure.getMeasurements().length : 0;
 
       modal.innerHTML =
         '<div class="modal-card" style="width:min(760px,95vw);max-height:92vh;overflow:auto;">' +
@@ -427,12 +469,16 @@
             '<h3>📐 2D Architectural Blueprint</h3>' +
             '<button class="icon-btn" id="bp-close" title="Close">✕</button>' +
           '</div>' +
-          '<div class="mini-row" style="margin-bottom:8px;">' +
+          '<div class="mini-row" style="margin-bottom:6px;flex-wrap:wrap;">' +
             '<button class="mini-btn' + (currentTheme === 'light' ? ' primary' : '') + '" id="bp-light">Print White CAD</button>' +
             '<button class="mini-btn' + (currentTheme === 'blueprint' ? ' primary' : '') + '" id="bp-dark">Classic Blueprint Navy</button>' +
             '<button class="mini-btn primary" id="bp-dl">⬇ Download PNG</button>' +
             '<button class="mini-btn" id="bp-print">🖨 Print / Save PDF</button>' +
           '</div>' +
+          '<label class="toggle-row" style="font-size:11px;padding:2px 0 6px;">' +
+            '<input type="checkbox" id="bp-show-meas"' + (showMeas ? ' checked' : '') + ' />' +
+            'Show Tape Measurements (' + measCnt + ')' +
+          '</label>' +
           '<div style="border:1px solid var(--panel-border);border-radius:8px;overflow:hidden;background:#0f172a;">' +
             '<img src="' + dataUrl + '" alt="2D Blueprint" style="width:100%;display:block;" />' +
           '</div>' +
@@ -442,6 +488,7 @@
       document.getElementById('bp-close').onclick = function() { modal.classList.remove('show'); };
       document.getElementById('bp-light').onclick = function() { currentTheme = 'light'; drawIntoModal(); };
       document.getElementById('bp-dark').onclick = function() { currentTheme = 'blueprint'; drawIntoModal(); };
+      document.getElementById('bp-show-meas').onchange = function() { showMeas = this.checked; drawIntoModal(); };
       document.getElementById('bp-dl').onclick = function() {
         var a = document.createElement('a');
         a.href = dataUrl;

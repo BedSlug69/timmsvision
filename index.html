@@ -241,16 +241,16 @@
   .layout-item button.li-del { color: #fca5a5; }
 
   /* Floating Furniture & Electrical Inspectors */
-  #furn-inspector, #elec-inspector, #room-edit-inspector { display: none; width: 268px; max-height: calc(100vh - 150px); overflow-y: auto; }
-  #furn-inspector.show, #elec-inspector.show, #room-edit-inspector.show { display: block; }
-  #furn-inspector h4, #elec-inspector h4, #room-edit-inspector h4 { font-size: 12.5px; color: var(--accent); margin-bottom: 4px; padding-right: 18px; line-height: 1.25; }
+  #furn-inspector, #elec-inspector, #room-edit-inspector, #measure-hud { display: none; width: 268px; max-height: calc(100vh - 150px); overflow-y: auto; }
+  #furn-inspector.show, #elec-inspector.show, #room-edit-inspector.show, #measure-hud.show { display: block; }
+  #furn-inspector h4, #elec-inspector h4, #room-edit-inspector h4, #measure-hud h4 { font-size: 12.5px; color: var(--accent); margin-bottom: 4px; padding-right: 18px; line-height: 1.25; }
   .seg-row { display: flex; gap: 4px; margin: 4px 0; }
   .seg-row button { flex: 1; background: var(--btn-bg); color: var(--text); border: 1px solid var(--btn-border); border-radius: 5px; padding: 4px 5px; font-size: 10.5px; cursor: pointer; }
   .seg-row button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 700; }
   .swatch-chip { display: inline-block; width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--btn-border); background-size: cover; background-position: center; vertical-align: middle; }
   #mood-select { cursor: pointer; padding-right: 6px; }
   #mood-select option { background: #0f172a; color: #e2e8f0; }
-  #furn-inspector .close-ins, #elec-inspector .close-ins, #room-edit-inspector .close-ins {
+  #furn-inspector .close-ins, #elec-inspector .close-ins, #room-edit-inspector .close-ins, #measure-hud .close-ins {
     float: right; background: none; border: none; color: var(--muted); font-size: 15px; cursor: pointer;
   }
   .warn-pill {
@@ -450,7 +450,7 @@
     .cam-btn { padding: 6px 8px; font-size: 10.5px; }
     #hud-top-right { max-width: 235px; }
     #install-app-btn { padding: 6px 11px; font-size: 11.5px; }
-    #inspector, #furn-inspector, #elec-inspector, #room-edit-inspector { width: 230px; }
+    #inspector, #furn-inspector, #elec-inspector, #room-edit-inspector, #measure-hud { width: 230px; }
   }
 </style>
 </head>
@@ -624,6 +624,7 @@
     <div class="hud-pill" id="furn-inspector"></div>
     <div class="hud-pill" id="elec-inspector"></div>
     <div class="hud-pill" id="room-edit-inspector"></div>
+    <div class="hud-pill" id="measure-hud"></div>
   </div>
   <div id="tv-toast"></div>
   <div class="modal-backdrop" id="ai-settings-modal"></div>
@@ -640,6 +641,7 @@
     <button class="cam-btn" data-cam="door">Door Wall</button>
     <button class="cam-btn" data-cam="small">Smaller Wall</button>
     <button class="cam-btn" data-cam="top">Top-Down Plan</button>
+    <button class="cam-btn" id="btn-measure-mode" title="3D Tape-Measure &amp; Clearance Ruler">📏 Measure</button>
     <select class="cam-btn" id="mood-select" title="Lighting &amp; time-of-day mood">
       <option value="studio">💡 Studio</option>
       <option value="daylight">☀️ Bright Daylight</option>
@@ -3507,11 +3509,13 @@
 <script src="./placement-engine.js"></script>
 <script src="./pdf-intake.js"></script>
 <script src="./render-engine.js"></script>
+<script src="./render-history.js"></script>
 <script src="./ai-studio.js"></script>
 <script src="./install-app.js"></script>
 <script src="./electrical-engine.js"></script>
 <script src="./auth-ui.js"></script>
 <script src="./lighting-moods.js"></script>
+<script src="./measure-tool.js"></script>
 <script src="./profiles-projects.js"></script>
 <script src="./room-editor.js"></script>
 <script src="./blueprint-export.js"></script>

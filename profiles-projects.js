@@ -168,6 +168,9 @@
     if (TV.Moods && TV.Moods.getMood) {
       proj.lightingMood = TV.Moods.getMood();
     }
+    if (TV.Measure && TV.Measure.exportState) {
+      proj.measurements = TV.Measure.exportState();
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -248,6 +251,12 @@
       }
       if (TV.Moods && TV.Moods.setMood) {
         TV.Moods.setMood(proj.lightingMood || 'studio', true);
+      }
+      if (TV.Measure && TV.Measure.loadState) {
+        TV.Measure.loadState(proj.measurements || { show: true, lines: [] });
+      }
+      if (TV.RenderHistory && TV.RenderHistory.refresh) {
+        setTimeout(TV.RenderHistory.refresh, 30);
       }
       persistActiveToLocal();
     } finally {
@@ -1028,6 +1037,9 @@
       } else if (act === 'delete') {
         if (activeProfile.projects.length <= 1) return;
         if (!window.confirm('Delete project "' + target.name + '"?')) return;
+        if (TV.RenderHistory && TV.RenderHistory.cleanupLocalProject) {
+          TV.RenderHistory.cleanupLocalProject(activeProfile.id, pid);
+        }
         activeProfile.projects = activeProfile.projects.filter(function(p) { return p.id !== pid; });
         if (activeProjectId === pid) {
           applyProjectToScene(activeProfile.projects[0], true);

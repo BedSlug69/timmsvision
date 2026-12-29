@@ -930,6 +930,20 @@ async function handleProjects(req, env) {
       const projects = Array.isArray(incoming.projects) && incoming.projects.length
         ? incoming.projects.slice(0, 30)
         : [defaultPorchProject()];
+
+      // Clean up dedicated KV render keys for any project removed from this profile
+      try {
+        const prevProf = await kv.get('profiles/' + pid + '.json', 'json');
+        if (prevProf && Array.isArray(prevProf.projects)) {
+          const nextIds = new Set(projects.map((pr) => String(pr && pr.id)));
+          for (const oldP of prevProf.projects) {
+            if (oldP && oldP.id && !nextIds.has(String(oldP.id))) {
+              await cleanupProjectRenders(kv, pid, String(oldP.id));
+            }
+          }
+        }
+      } catch {}
+
       const cleanProfile = {
         id: pid,
         name: cleanName,
@@ -1601,6 +1615,113 @@ async function handleFetchProduct(req, env) {
   }
 }
 
+// ---- Dedicated KV Render History Storage (/api/projects/:id/renders) ----
+function renderIdxKey(uid, projId) {
+  return 'renders_idx:' + slugifyId(uid) + ':' + slugifyId(projId);
+}
+function renderBlobKey(uid, projId, rid) {
+  return 'render:' + slugifyId(uid) + ':' + slugifyId(projId) + ':' + slugifyId(rid);
+}
+
+async function cleanupProjectRenders(kv, uid, projId) {
+  const idxKey = renderIdxKey(uid, projId);
+  const list = (await kv.get(idxKey, 'json')) || [];
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      if (item && item.id) {
+        try { await kv.delete(renderBlobKey(uid, projId, item.id)); } catch {}
+      }
+    }
+  }
+  try { await kv.delete(idxKey); } catch {}
+}
+
+async function handleProjectRenders(req, env, rawProjId, rawRenderId) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: auth.error || 'Sign in required.' });
+
+  const kv = env.TIMMS_VISION_KV;
+  const url = new URL(req.url);
+  const reqPid = url.searchParams.get('profileId') || '';
+  const isAdmin = auth.role === 'admin';
+  const targetUid = (isAdmin && reqPid) ? slugifyId(reqPid) : auth.profileId;
+  if (!isAdmin && reqPid && slugifyId(reqPid) !== auth.profileId) {
+    return respond(403, { ok: false, forbidden: true, error: 'You can only access your own render history.' });
+  }
+
+  const projId = slugifyId(decodeURIComponent(rawProjId || ''));
+  if (!projId) return respond(400, { ok: false, error: 'Missing project ID' });
+  const idxKey = renderIdxKey(targetUid, projId);
+  const extraHeaders = auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null;
+
+  try {
+    // GET /api/projects/:id/renders (lightweight list + tiny thumbs)
+    if (req.method === 'GET' && !rawRenderId) {
+      const list = (await kv.get(idxKey, 'json')) || [];
+      return respond(200, { ok: true, renders: Array.isArray(list) ? list : [] }, extraHeaders);
+    }
+
+    // GET /api/projects/:id/renders/:renderId (full Before + After image pair)
+    if (req.method === 'GET' && rawRenderId) {
+      const rid = slugifyId(decodeURIComponent(rawRenderId));
+      const blob = await kv.get(renderBlobKey(targetUid, projId, rid), 'json');
+      if (!blob) return respond(404, { ok: false, error: 'Render not found.' }, extraHeaders);
+      return respond(200, { ok: true, render: blob }, extraHeaders);
+    }
+
+    // POST /api/projects/:id/renders (save new render pair in dedicated KV key, cap at 6 & evict oldest)
+    if (req.method === 'POST' && !rawRenderId) {
+      let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+      const beforeUrl = String(body.beforeUrl || '');
+      const afterUrl = String(body.afterUrl || '');
+      if (!beforeUrl.startsWith('data:image/') || !afterUrl.startsWith('data:image/')) {
+        return respond(400, { ok: false, error: 'Missing valid Before/After render images.' });
+      }
+      const rid = 'r-' + Date.now() + '-' + randomHex(4);
+      const createdAt = new Date().toISOString();
+      const meta = {
+        id: rid,
+        createdAt,
+        fidelityMode: body.fidelityMode === 'styled' ? 'styled' : 'strict',
+        mood: String(body.mood || 'studio').slice(0, 32),
+        moodLabel: String(body.moodLabel || body.mood || 'Studio').slice(0, 64),
+        modelUsed: String(body.modelUsed || '').slice(0, 64),
+        prompt: String(body.prompt || '').slice(0, 240),
+        thumbDataUrl: String(body.thumbDataUrl || '').startsWith('data:image/') ? String(body.thumbDataUrl).slice(0, 65000) : ''
+      };
+      const blobRecord = Object.assign({}, meta, { beforeUrl, afterUrl });
+      await kv.put(renderBlobKey(targetUid, projId, rid), JSON.stringify(blobRecord));
+
+      const prevList = (await kv.get(idxKey, 'json')) || [];
+      const nextList = [meta].concat(Array.isArray(prevList) ? prevList : []);
+      const kept = nextList.slice(0, 6);
+      const evicted = nextList.slice(6);
+      await kv.put(idxKey, JSON.stringify(kept));
+      for (const oldR of evicted) {
+        if (oldR && oldR.id) {
+          try { await kv.delete(renderBlobKey(targetUid, projId, oldR.id)); } catch {}
+        }
+      }
+      return respond(200, { ok: true, render: meta, renders: kept }, extraHeaders);
+    }
+
+    // DELETE /api/projects/:id/renders/:renderId
+    if (req.method === 'DELETE' && rawRenderId) {
+      const rid = slugifyId(decodeURIComponent(rawRenderId));
+      await kv.delete(renderBlobKey(targetUid, projId, rid));
+      const prevList = (await kv.get(idxKey, 'json')) || [];
+      const kept = (Array.isArray(prevList) ? prevList : []).filter((r) => r && r.id !== rid);
+      await kv.put(idxKey, JSON.stringify(kept));
+      return respond(200, { ok: true, renders: kept }, extraHeaders);
+    }
+
+    return respond(405, { ok: false, error: 'Method not allowed' }, extraHeaders);
+  } catch (err) {
+    return respond(500, { ok: false, error: err && err.message ? err.message : 'Render storage error' });
+  }
+}
+
 // ---- Main Worker Fetch Entrypoint ----
 export default {
   async fetch(request, env) {
@@ -1618,6 +1739,8 @@ export default {
     if (p === '/api/admin/users') return handleAdminUsers(request, env);
 
     // App data & AI endpoints (session-cookie protected)
+    const renderMatch = p.match(/^\/api\/projects\/([^/]+)\/renders(?:\/([^/]+))?$/);
+    if (renderMatch) return handleProjectRenders(request, env, renderMatch[1], renderMatch[2] || null);
     if (p === '/api/projects' || p === '/.netlify/functions/projects') return handleProjects(request, env);
     if (p === '/api/ai-studio' || p === '/api/ai/generate-room' || p === '/.netlify/functions/ai-studio') return handleAIStudio(request, env);
     if (p === '/api/electrical-ai' || p === '/.netlify/functions/electrical-ai') return handleElectricalAI(request, env);

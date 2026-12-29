@@ -93,9 +93,11 @@
     var dataUrl = '';
 
     try {
-      // Hide ALL non-architectural overlays and helpers
+      // Hide ALL non-architectural overlays and helpers (including 3D tape-measure lines)
       if (groups.laser) setVisTemp(groups.laser, false);
       if (groups.doorSwings) setVisTemp(groups.doorSwings, false);
+      var measRoot = scene.getObjectByName('measurements');
+      if (measRoot) setVisTemp(measRoot, false);
 
       // Hide electrical wire runs overlay while keeping physical fixtures/outlets visible
       var elecRoot = scene.getObjectByName('electrical');
