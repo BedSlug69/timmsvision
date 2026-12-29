@@ -1172,6 +1172,363 @@
         }
         return g;
       }
+    },
+
+    // ===== BATHROOM ARCHITECTURAL FIXTURES =====
+    {
+      id: 'alcove-tub', name: 'Alcove Bathtub', cat: 'bath', w: 60, d: 30, h: 20,
+      colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#94a3b8' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mTub = makeMat(c.primary, 'gloss');
+        var mIn = makeMat('#e2e8f0', 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        var rim = 3.2;
+        // Front apron, back, and left/right deck walls around recessed basin
+        box(g, w, h, rim, 0, h / 2, d / 2 - rim / 2, mTub);
+        box(g, w, h, rim, 0, h / 2, -d / 2 + rim / 2, mTub);
+        box(g, rim + 1.5, h, d - rim * 2, -w / 2 + (rim + 1.5) / 2, h / 2, 0, mTub);
+        box(g, rim + 1.5, h, d - rim * 2, w / 2 - (rim + 1.5) / 2, h / 2, 0, mTub);
+        // Tub floor & inner sloped backrest
+        box(g, w - (rim + 1.5) * 2, 3.2, d - rim * 2, 0, 1.6, 0, mIn);
+        box(g, 3.0, h - 4, d - rim * 2 - 1, w / 2 - rim - 3.0, (h - 2) / 2, 0, mTub, 0, 0, 0.24);
+        // Drain + chrome spout + mixing valve on left wet end
+        cyl(g, 1.3, 1.3, 0.4, 14, -w / 2 + 9, 3.3, 0, mMet);
+        box(g, 4.8, 1.2, 1.4, -w / 2 + 5.5, h + 3.5, 0, mMet);
+        cyl(g, 2.0, 2.0, 0.7, 16, -w / 2 + 1.2, h + 12, 0, mMet, 0, 0, Math.PI / 2);
+        return g;
+      }
+    },
+    {
+      id: 'soaking-tub', name: 'Freestanding Soaking Tub', cat: 'bath', w: 66, d: 32, h: 23,
+      colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#334155' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mTub = makeMat(c.primary, 'gloss');
+        var mIn = makeMat('#e2e8f0', 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        // Sculpted oval body (outer shell + recessed dark-rimmed interior illusion + floor filler)
+        var outer = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.84, h, 32), mTub);
+        outer.scale.set(w / 2, 1, d / 2);
+        outer.position.y = h / 2;
+        g.add(outer);
+        var inner = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.88, 1.2, 30), mIn);
+        inner.scale.set(w / 2 - 2.6, 1, d / 2 - 2.6);
+        inner.position.y = h - 0.5;
+        g.add(inner);
+        cyl(g, 1.2, 1.2, 0.4, 14, 0, h + 0.15, 0, mMet);
+        // Floor-mount freestanding tub filler at rear center
+        cyl(g, 0.8, 1.1, h + 11, 12, 0, (h + 11) / 2, -d / 2 - 2.5, mMet);
+        box(g, 1.2, 1.2, 7.5, 0, h + 10.5, -d / 2 + 1.0, mMet);
+        return g;
+      }
+    },
+    {
+      id: 'walkin-shower', name: 'Walk-In Glass Shower', cat: 'bath', w: 48, d: 36, h: 82,
+      colors: { primary: '#e2e8f0', accent: '#cbd5e1', wood: '#94a3b8' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mPan = makeMat(c.primary, 'gloss');
+        var mGlass = makeMat('#bae6fd', 'glass');
+        var mMet = makeMat(c.accent, 'metal');
+        // Shower pan + perimeter curb + center drain
+        box(g, w, 3.0, d, 0, 1.5, 0, mPan);
+        box(g, w, 4.5, 2.8, 0, 2.25, d / 2 - 1.4, mPan);
+        cyl(g, 1.8, 1.8, 0.4, 16, 0, 3.1, 0, mMet);
+        // Frameless clear glass front panel + hinged door + top header bar
+        var glH = h - 5;
+        box(g, w * 0.48, glH, 0.45, -w * 0.25, 4.5 + glH / 2, d / 2 - 1.4, mGlass);
+        box(g, w * 0.47, glH, 0.45, w * 0.25, 4.5 + glH / 2, d / 2 - 1.4, mGlass);
+        // Side glass return panel on right
+        box(g, 0.45, glH, d - 2.8, w / 2 - 0.5, 4.5 + glH / 2, 0, mGlass);
+        // Chrome vertical framing, door handle, rainfall showerhead + mixing valve on back wall
+        box(g, w, 1.1, 1.2, 0, h - 0.55, d / 2 - 1.4, mMet);
+        cyl(g, 0.4, 0.4, 10, 10, w * 0.06, 40, d / 2 + 0.3, mMet);
+        cyl(g, 0.5, 0.5, 11, 10, 0, h - 6, -d / 2 + 5.5, mMet, Math.PI / 2);
+        cyl(g, 4.5, 4.5, 0.7, 20, 0, h - 7.5, -d / 2 + 10.5, mMet);
+        cyl(g, 2.4, 2.4, 0.8, 16, 0, 44, -d / 2 + 0.6, mMet, Math.PI / 2);
+        return g;
+      }
+    },
+    {
+      id: 'vanity-single', name: 'Single Vanity w/ Sink', cat: 'bath', w: 36, d: 21, h: 34,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mTop = makeMat('#f8fafc', 'gloss');
+        var mBowl = makeMat('#e2e8f0', 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        // Toe kick + cabinet box + stone counter & 4" backsplash
+        box(g, w - 1, 3.5, d - 2.5, 0, 1.75, -0.75, makeMat('#334155', 'matte'));
+        box(g, w - 0.5, h - 5.0, d - 1.0, 0, 3.5 + (h - 5.0) / 2, 0, mCab);
+        box(g, w, 1.5, d, 0, h - 0.75, 0, mTop);
+        box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
+        // Twin shaker door panels & pulls
+        var dw = (w - 3.5) / 2;
+        box(g, dw, h - 10, 0.7, -dw / 2 - 0.6, 3.5 + (h - 6) / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+        box(g, dw, h - 10, 0.7, dw / 2 + 0.6, 3.5 + (h - 6) / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+        box(g, 0.5, 4.5, 1.0, -2.0, h - 10, d / 2 + 0.6, mMet);
+        box(g, 0.5, 4.5, 1.0, 2.0, h - 10, d / 2 + 0.6, mMet);
+        // Undermount sink basin + chrome faucet
+        var sink = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.85, 0.8, 22), mBowl);
+        sink.scale.set(Math.min(9.5, w * 0.28), 1, 6.2);
+        sink.position.set(0, h + 0.1, 0.8);
+        g.add(sink);
+        cyl(g, 0.55, 0.65, 5.2, 10, 0, h + 2.6, -d / 2 + 3.2, mMet);
+        box(g, 0.8, 0.8, 4.5, 0, h + 5.0, -d / 2 + 5.2, mMet);
+        return g;
+      }
+    },
+    {
+      id: 'vanity-double', name: 'Double Vanity w/ Sinks', cat: 'bath', w: 60, d: 21, h: 34,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mTop = makeMat('#f8fafc', 'gloss');
+        var mBowl = makeMat('#e2e8f0', 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        box(g, w - 1, 3.5, d - 2.5, 0, 1.75, -0.75, makeMat('#334155', 'matte'));
+        box(g, w - 0.5, h - 5.0, d - 1.0, 0, 3.5 + (h - 5.0) / 2, 0, mCab);
+        box(g, w, 1.5, d, 0, h - 0.75, 0, mTop);
+        box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
+        // Center drawer bank (3 drawers) + left & right sink basins
+        for (var dr = 0; dr < 3; dr++) {
+          box(g, w * 0.22, 6.8, 0.7, 0, 8.2 + dr * 7.8, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+          box(g, 4.5, 0.5, 1.0, 0, 8.2 + dr * 7.8, d / 2 + 0.6, mMet);
+        }
+        [-w * 0.28, w * 0.28].forEach(function(sx) {
+          var sink = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.85, 0.8, 22), mBowl);
+          sink.scale.set(8.5, 1, 6.0);
+          sink.position.set(sx, h + 0.1, 0.8);
+          g.add(sink);
+          cyl(g, 0.5, 0.6, 5.0, 10, sx, h + 2.5, -d / 2 + 3.2, mMet);
+          box(g, 0.8, 0.8, 4.2, sx, h + 4.8, -d / 2 + 5.0, mMet);
+          box(g, w * 0.28, h - 10, 0.7, sx, 3.5 + (h - 6) / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+          box(g, 0.5, 4.5, 1.0, sx, h - 10, d / 2 + 0.6, mMet);
+        });
+        return g;
+      }
+    },
+    {
+      id: 'toilet', name: 'Toilet', cat: 'bath', w: 18, d: 28, h: 30,
+      colors: { primary: '#f8fafc', accent: '#cbd5e1', wood: '#94a3b8' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mPorc = makeMat(c.primary, 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        // Rear water tank + lid + chrome flush handle
+        box(g, w * 0.88, h * 0.52, d * 0.30, 0, h * 0.72, -d / 2 + d * 0.16, mPorc);
+        box(g, w * 0.94, 1.4, d * 0.33, 0, h - 0.7, -d / 2 + d * 0.16, mPorc);
+        box(g, 2.2, 0.6, 0.8, -w * 0.48, h - 4.2, -d / 2 + d * 0.25, mMet);
+        // Pedestal base + contoured bowl + seat lid
+        cyl(g, w * 0.30, w * 0.36, 13.5, 18, 0, 6.75, 2.0, mPorc);
+        var bowl = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.72, 6.5, 22), mPorc);
+        bowl.scale.set(w * 0.44, 1, d * 0.36);
+        bowl.position.set(0, 14.2, 3.2);
+        g.add(bowl);
+        var lid = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1.3, 22), mPorc);
+        lid.scale.set(w * 0.43, 1, d * 0.35);
+        lid.position.set(0, 17.8, 3.2);
+        g.add(lid);
+        return g;
+      }
+    },
+    {
+      id: 'vanity-mirror', name: 'Vanity Mirror / Med. Cab.', cat: 'bath', w: 30, d: 5, h: 32,
+      mount: 'wall', defaultY: 42,
+      colors: { primary: '#334155', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mFrame = makeMat(c.primary, 'metal');
+        var mMirr = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, metalness: 0.82, roughness: 0.12 });
+        box(g, w, h, Math.max(1.2, d - 0.4), 0, h / 2, 0, mFrame);
+        box(g, w - 2.4, h - 2.4, 0.5, 0, h / 2, d / 2 - 0.1, mMirr);
+        return g;
+      }
+    },
+    {
+      id: 'linen-tower', name: 'Linen Cabinet / Tower', cat: 'bath', w: 24, d: 18, h: 78,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mMet = makeMat(c.accent, 'metal');
+        var mTowel = makeMat('#e2e8f0', 'fabric');
+        box(g, w, h, d - 1, 0, h / 2, -0.5, mCab);
+        // Lower closed cabinet door
+        box(g, w - 2.4, h * 0.42, 0.8, 0, h * 0.23, d / 2 - 0.2, makeMat(c.primary, 'matte'));
+        box(g, 0.5, 4.5, 1.0, w * 0.35, h * 0.36, d / 2 + 0.5, mMet);
+        // Upper open cubbies with folded linen stacks
+        for (var s = 0; s < 3; s++) {
+          var sy = h * 0.50 + s * (h * 0.16);
+          box(g, w - 2.4, 1.0, d - 1.5, 0, sy, 0, mCab);
+          box(g, w * 0.62, 4.2, d * 0.62, 0, sy + 2.6, 0.5, mTowel);
+        }
+        return g;
+      }
+    },
+    {
+      id: 'towel-bar', name: 'Heated Towel Bar', cat: 'bath', w: 24, d: 4, h: 32,
+      mount: 'wall', defaultY: 44,
+      colors: { primary: '#cbd5e1', accent: '#f8fafc', wood: '#64748b' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mMet = makeMat(c.primary, 'metal');
+        cyl(g, 0.55, 0.55, h, 10, -w / 2 + 1.2, h / 2, d / 2 - 0.6, mMet);
+        cyl(g, 0.55, 0.55, h, 10, w / 2 - 1.2, h / 2, d / 2 - 0.6, mMet);
+        for (var r = 0; r < 6; r++) {
+          var ry = 3 + r * ((h - 6) / 5);
+          cyl(g, 0.42, 0.42, w - 2.4, 10, 0, ry, d / 2 - 0.6, mMet, 0, 0, Math.PI / 2);
+        }
+        // Wall standoffs
+        [-w / 2 + 1.2, w / 2 - 1.2].forEach(function(rx) {
+          [4, h - 4].forEach(function(ry2) {
+            cyl(g, 0.5, 0.5, d, 8, rx, ry2, 0, mMet, Math.PI / 2);
+          });
+        });
+        return g;
+      }
+    },
+
+    // ===== KITCHEN ARCHITECTURAL FIXTURES =====
+    {
+      id: 'kitchen-base-run', name: 'Kitchen Base Counter Run', cat: 'kitchen', w: 72, d: 25, h: 36,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mTop = makeMat('#f8fafc', 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        box(g, w - 1, 3.5, d - 3, 0, 1.75, -1, makeMat('#334155', 'matte'));
+        box(g, w - 0.5, h - 5.0, d - 1.2, 0, 3.5 + (h - 5.0) / 2, -0.3, mCab);
+        box(g, w, 1.6, d, 0, h - 0.8, 0, mTop);
+        box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
+        var cols = Math.max(2, Math.round(w / 24));
+        var cw = (w - 2) / cols;
+        for (var i = 0; i < cols; i++) {
+          var cx = -w / 2 + 1 + cw * (i + 0.5);
+          box(g, cw - 1.6, 5.5, 0.7, cx, h - 5.2, d / 2 - 0.3, makeMat(c.primary, 'matte'));
+          box(g, 4.5, 0.5, 1.0, cx, h - 5.2, d / 2 + 0.4, mMet);
+          box(g, cw - 1.6, h - 13.5, 0.7, cx, 3.5 + (h - 13.5) / 2 + 0.8, d / 2 - 0.3, makeMat(c.primary, 'matte'));
+          box(g, 0.5, 4.8, 1.0, cx + cw * 0.34, h - 14, d / 2 + 0.4, mMet);
+        }
+        return g;
+      }
+    },
+    {
+      id: 'kitchen-island', name: 'Kitchen Island', cat: 'kitchen', w: 72, d: 36, h: 36,
+      colors: { primary: '#334155', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mTop = makeMat('#f8fafc', 'gloss');
+        var mMet = makeMat(c.accent, 'metal');
+        // Recessed cabinet body (leaves 10" seating overhang along front +Z)
+        var bodyD = Math.max(16, d - 10);
+        box(g, w - 3, h - 1.6, bodyD, 0, (h - 1.6) / 2, -5, mCab);
+        box(g, w, 1.8, d, 0, h - 0.9, 0, mTop);
+        var cols = Math.max(2, Math.round(w / 24));
+        var cw = (w - 4) / cols;
+        for (var i = 0; i < cols; i++) {
+          var cx = -w / 2 + 2 + cw * (i + 0.5);
+          box(g, cw - 1.6, h - 8, 0.7, cx, (h - 2) / 2, -5 - bodyD / 2 - 0.2, makeMat(c.primary, 'matte'));
+          box(g, 0.5, 5.0, 1.0, cx, h - 9, -5 - bodyD / 2 - 0.8, mMet);
+        }
+        return g;
+      }
+    },
+    {
+      id: 'refrigerator', name: 'Refrigerator', cat: 'kitchen', w: 36, d: 31, h: 70,
+      colors: { primary: '#cbd5e1', accent: '#64748b', wood: '#334155' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mBody = makeMat('#475569', 'metal');
+        var mDoor = makeMat(c.primary, 'metal');
+        var mHand = makeMat('#e2e8f0', 'metal');
+        box(g, w - 0.6, h - 0.5, d - 3.0, 0, (h - 0.5) / 2, -1.5, mBody);
+        // French upper doors + bottom freezer drawer
+        var fzH = h * 0.30;
+        var upH = h - fzH - 1.5;
+        box(g, w / 2 - 0.6, upH, 2.4, -w / 4, fzH + 1.0 + upH / 2, d / 2 - 1.2, mDoor);
+        box(g, w / 2 - 0.6, upH, 2.4, w / 4, fzH + 1.0 + upH / 2, d / 2 - 1.2, mDoor);
+        box(g, w - 0.6, fzH - 0.8, 2.4, 0, fzH / 2, d / 2 - 1.2, mDoor);
+        // Handles + water dispenser niche
+        cyl(g, 0.5, 0.5, upH * 0.55, 10, -2.2, fzH + upH * 0.48, d / 2 + 1.1, mHand);
+        cyl(g, 0.5, 0.5, upH * 0.55, 10, 2.2, fzH + upH * 0.48, d / 2 + 1.1, mHand);
+        cyl(g, 0.5, 0.5, w * 0.65, 10, 0, fzH - 3.0, d / 2 + 1.1, mHand, 0, 0, Math.PI / 2);
+        box(g, 6.5, 10.5, 0.8, -w / 4, fzH + upH * 0.52, d / 2 - 0.1, makeMat('#1e293b', 'matte'));
+        return g;
+      }
+    },
+    {
+      id: 'range-oven', name: 'Range / Oven', cat: 'kitchen', w: 30, d: 28, h: 36,
+      colors: { primary: '#cbd5e1', accent: '#1e293b', wood: '#475569' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mSt = makeMat(c.primary, 'metal');
+        var mDark = makeMat(c.accent, 'matte');
+        var mGlass = makeMat('#0f172a', 'gloss');
+        box(g, w, h, d - 1.5, 0, h / 2, -0.5, mSt);
+        // Rear control backsplash
+        box(g, w, 7.5, 3.5, 0, h + 3.75, -d / 2 + 1.75, mSt);
+        // Oven door + window + towel handle
+        box(g, w - 1.2, h * 0.56, 1.4, 0, h * 0.44, d / 2 - 0.4, mSt);
+        box(g, w * 0.64, h * 0.30, 0.6, 0, h * 0.48, d / 2 + 0.1, mGlass);
+        cyl(g, 0.5, 0.5, w * 0.78, 10, 0, h * 0.68, d / 2 + 1.4, makeMat('#e2e8f0', 'metal'), 0, 0, Math.PI / 2);
+        // Cooktop deck + 4 burner grates
+        box(g, w - 1.2, 0.6, d - 4.0, 0, h + 0.3, 0.5, mDark);
+        [[-w * 0.24, -d * 0.18], [w * 0.24, -d * 0.18], [-w * 0.24, d * 0.20], [w * 0.24, d * 0.20]].forEach(function(bp) {
+          cyl(g, 3.4, 3.6, 0.7, 16, bp[0], h + 0.85, bp[1], makeMat('#334155', 'metal'));
+        });
+        return g;
+      }
+    },
+    {
+      id: 'kitchen-sink-base', name: 'Kitchen Sink Base', cat: 'kitchen', w: 36, d: 25, h: 36,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mTop = makeMat('#f8fafc', 'gloss');
+        var mSink = makeMat('#94a3b8', 'metal');
+        var mMet = makeMat(c.accent, 'metal');
+        box(g, w - 1, 3.5, d - 3, 0, 1.75, -1, makeMat('#334155', 'matte'));
+        box(g, w - 0.5, h - 5.0, d - 1.2, 0, 3.5 + (h - 5.0) / 2, -0.3, mCab);
+        box(g, w, 1.6, d, 0, h - 0.8, 0, mTop);
+        box(g, w, 4.0, 0.8, 0, h + 2.0, -d / 2 + 0.4, mTop);
+        // Deep stainless sink basin + high-arc gooseneck faucet
+        box(g, Math.min(28, w - 6), 0.7, 16, 0, h + 0.2, 0.8, mSink);
+        cyl(g, 0.5, 0.6, 10.5, 10, 0, h + 5.2, -d / 2 + 3.0, mMet);
+        box(g, 0.9, 0.9, 6.2, 0, h + 10.2, -d / 2 + 5.8, mMet);
+        cyl(g, 0.45, 0.55, 2.5, 10, 0, h + 9.0, -d / 2 + 8.6, mMet);
+        // Twin shaker doors
+        var dw = (w - 3.2) / 2;
+        box(g, dw, h - 10, 0.7, -dw / 2 - 0.5, 3.5 + (h - 6) / 2, d / 2 - 0.2, makeMat(c.primary, 'matte'));
+        box(g, dw, h - 10, 0.7, dw / 2 + 0.5, 3.5 + (h - 6) / 2, d / 2 - 0.2, makeMat(c.primary, 'matte'));
+        box(g, 0.5, 4.8, 1.0, -1.8, h - 12, d / 2 + 0.5, mMet);
+        box(g, 0.5, 4.8, 1.0, 1.8, h - 12, d / 2 + 0.5, mMet);
+        return g;
+      }
+    },
+    {
+      id: 'kitchen-upper-cab', name: 'Upper Wall Cabinets', cat: 'kitchen', w: 36, d: 13, h: 30,
+      mount: 'wall', defaultY: 54,
+      colors: { primary: '#f1f5f9', accent: '#cbd5e1', wood: '#8c6239' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        var mCab = makeMat(c.primary, 'wood');
+        var mMet = makeMat(c.accent, 'metal');
+        box(g, w, h, d - 0.8, 0, h / 2, -0.4, mCab);
+        box(g, w + 1.0, 1.6, d + 0.6, 0, h + 0.6, 0.2, mCab);
+        var dw = (w - 2.6) / 2;
+        box(g, dw, h - 2.0, 0.7, -dw / 2 - 0.4, h / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+        box(g, dw, h - 2.0, 0.7, dw / 2 + 0.4, h / 2, d / 2 - 0.1, makeMat(c.primary, 'matte'));
+        box(g, 0.5, 4.5, 1.0, -1.8, 5.5, d / 2 + 0.5, mMet);
+        box(g, 0.5, 4.5, 1.0, 1.8, 5.5, d / 2 + 0.5, mMet);
+        return g;
+      }
     }
   ];
 
@@ -1354,6 +1711,8 @@
   TV.Catalog = {
     CATEGORIES: [
       { id: 'all', label: 'All' },
+      { id: 'bath', label: 'Bathroom' },
+      { id: 'kitchen', label: 'Kitchen' },
       { id: 'kids', label: 'Kids & Play' },
       { id: 'storage', label: 'Cabinets' },
       { id: 'seating', label: 'Seating' },

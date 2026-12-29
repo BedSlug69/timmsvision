@@ -124,8 +124,37 @@
       ctx.fillRect(-fw / 2, -fd / 2, fw, fd);
       ctx.strokeRect(-fw / 2, -fd / 2, fw, fd);
       ctx.setLineDash([]);
-      // Front-edge indicator tick
-      if (!it.isRug) {
+      var cid = String(it.catalogId || '');
+      // Proper architectural 2D CAD symbols for Bathroom & Kitchen fixtures
+      if (cid === 'alcove-tub' || cid === 'soaking-tub') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, fw * 0.40, fd * 0.36, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath(); ctx.arc(cid === 'alcove-tub' ? -fw * 0.32 : 0, 0, 3.5, 0, Math.PI * 2); ctx.stroke();
+      } else if (cid === 'walkin-shower') {
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-fw / 2, -fd / 2); ctx.lineTo(fw / 2, fd / 2);
+        ctx.moveTo(fw / 2, -fd / 2); ctx.lineTo(-fw / 2, fd / 2);
+        ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, 4.0, 0, Math.PI * 2); ctx.stroke();
+      } else if (cid === 'toilet') {
+        ctx.strokeRect(-fw * 0.44, -fd * 0.46, fw * 0.88, fd * 0.28);
+        ctx.beginPath(); ctx.ellipse(0, fd * 0.14, fw * 0.36, fd * 0.32, 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (cid === 'vanity-single' || cid === 'kitchen-sink-base') {
+        ctx.beginPath(); ctx.ellipse(0, fd * 0.05, Math.min(fw * 0.30, 14), Math.min(fd * 0.30, 10), 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (cid === 'vanity-double') {
+        ctx.beginPath(); ctx.ellipse(-fw * 0.26, fd * 0.05, Math.min(fw * 0.16, 12), Math.min(fd * 0.30, 10), 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(fw * 0.26, fd * 0.05, Math.min(fw * 0.16, 12), Math.min(fd * 0.30, 10), 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (cid === 'range-oven') {
+        var rB = Math.max(3, Math.min(fw, fd) * 0.13);
+        [[-0.24, -0.22], [0.24, -0.22], [-0.24, 0.22], [0.24, 0.22]].forEach(function(p) {
+          ctx.beginPath(); ctx.arc(fw * p[0], fd * p[1], rB, 0, Math.PI * 2); ctx.stroke();
+        });
+      } else if (cid === 'refrigerator') {
+        ctx.beginPath(); ctx.moveTo(0, fd * 0.36); ctx.lineTo(0, fd / 2); ctx.stroke();
+      } else if (!it.isRug) {
+        // Front-edge indicator tick
         ctx.beginPath();
         ctx.moveTo(-Math.min(12, fw * 0.2), fd / 2 - 4);
         ctx.lineTo(Math.min(12, fw * 0.2), fd / 2 - 4);

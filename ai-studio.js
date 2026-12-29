@@ -151,9 +151,24 @@
     return null;
   }
 
-  // ---- Rich Synonym Dictionary for All ~48 Built-In Items ----
+  // ---- Rich Synonym Dictionary for Built-In Items (including Bathroom & Kitchen Fixtures) ----
   var SYNONYMS = [
-    { id: 'play-kitchen', terms: ['play kitchen', 'kids kitchen', 'toy kitchen', 'kitchenette', 'kitchen'] },
+    { id: 'alcove-tub', terms: ['alcove tub', 'alcove bathtub', 'bathtub', 'tub'] },
+    { id: 'soaking-tub', terms: ['soaking tub', 'freestanding tub', 'clawfoot tub', 'standalone tub'] },
+    { id: 'walkin-shower', terms: ['walk-in shower', 'walk in shower', 'glass shower', 'shower stall', 'shower enclosure', 'shower'] },
+    { id: 'vanity-double', terms: ['double vanity', 'dual vanity', '60 vanity', '60" vanity', '72 vanity', '72" vanity', 'double sink vanity'] },
+    { id: 'vanity-single', terms: ['single vanity', 'bathroom vanity', 'vanity', 'pedestal sink', 'bathroom sink'] },
+    { id: 'toilet', terms: ['toilet', 'water closet', 'commode', 'wc'] },
+    { id: 'vanity-mirror', terms: ['vanity mirror', 'medicine cabinet', 'bathroom mirror', 'mirror'] },
+    { id: 'linen-tower', terms: ['linen tower', 'linen cabinet', 'bathroom tower', 'towel cabinet'] },
+    { id: 'towel-bar', terms: ['heated towel bar', 'towel warmer', 'towel bar', 'towel rack'] },
+    { id: 'kitchen-island', terms: ['kitchen island', 'island'] },
+    { id: 'kitchen-base-run', terms: ['kitchen base', 'counter run', 'kitchen counter', 'kitchen cabinets'] },
+    { id: 'refrigerator', terms: ['refrigerator', 'fridge', 'french door fridge'] },
+    { id: 'range-oven', terms: ['range', 'oven', 'stove', 'cooktop'] },
+    { id: 'kitchen-sink-base', terms: ['kitchen sink', 'farmhouse sink', 'apron sink', 'sink base'] },
+    { id: 'kitchen-upper-cab', terms: ['kitchen upper', 'upper wall cabinet'] },
+    { id: 'play-kitchen', terms: ['play kitchen', 'kids kitchen', 'toy kitchen', 'kitchenette'] },
     { id: 'art-easel', terms: ['art easel', 'kids easel', 'chalkboard easel', 'easel'] },
     { id: 'montessori-cubby', terms: ['montessori cubby', 'montessori', 'toy organizer', 'toy cubby', 'cubby shelf', 'cubby'] },
     { id: 'play-couch', terms: ['play couch', 'nugget', 'modular sofa', 'kids couch', 'play sofa'] },
@@ -319,7 +334,7 @@
         .replace(/\s+/g, ' ')
         .trim();
       var title = best ? best.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); }) : 'Imported Product';
-      return { ok: true, blocked: true, url: rawUrl, title: title, dimensions: parseDims(title, /rug/i.test(title)), message: 'Parsed product details from link slug (offline/local mode). Edit W×D×H or drop a screenshot.' };
+      return { ok: true, blocked: true, url: rawUrl, retailer: u.hostname.replace(/^www\./, ''), title: title, dimensions: parseDims(title, /rug/i.test(title)), message: 'This retailer blocks automated links — drop a screenshot or paste the specs text below' };
     } catch (e) {
       return null;
     }
@@ -372,7 +387,8 @@
         d.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;font-size:9px;color:#e0f2fe;background:rgba(14,165,233,0.18);border-color:var(--accent);text-align:center;';
         d.innerHTML = '<div style="font-size:15px;line-height:1;">' + (att.isPdf ? '📄' : '🖼️') + '</div><div style="max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="' + escHtml(att.name) + '">' + escHtml(att.isPdf ? 'PDF' : (att.rawBadge || 'IMG')) + '</div>';
       } else {
-        d.innerHTML = '<img src="' + att.dataUrl + '" alt="' + escHtml(att.name) + '" />';
+        d.innerHTML = '<img src="' + att.dataUrl + '" alt="' + escHtml(att.name) + '" />' +
+          (att.tag ? '<span style="position:absolute;left:2px;bottom:2px;right:2px;background:rgba(15,23,42,0.86);color:#7dd3fc;font-size:8px;padding:1px 2px;border-radius:3px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(att.tag) + '</span>' : '');
       }
       var btn = document.createElement('button');
       btn.textContent = '×';
@@ -470,7 +486,21 @@
     if (!fileList || !fileList.length) return;
     Array.prototype.slice.call(fileList, 0, 6).forEach(function(file) {
       if (!isSupportedUpload(file)) return;
+      var isPdf = String(file.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(String(file.name || ''));
+      if (isPdf && TV.Intake && TV.Intake.openPdfPicker) {
+        TV.Intake.openPdfPicker(file, function(selectedPages) {
+          (selectedPages || []).forEach(function(pg) {
+            attachments.push(pg);
+            if (attachments.length > 6) attachments.shift();
+          });
+          renderAttachments();
+          addLog('Selected ' + selectedPages.length + ' high-res PDF page(s) — click "🏠 Generate New 3D Room" to extract & review.');
+          if (TV.showToast) TV.showToast('Added ' + selectedPages.length + ' high-res PDF page(s)');
+        });
+        return;
+      }
       readAttachmentFile(file, function(att) {
+        att.tag = att.tag || 'Inspo Photo';
         attachments.push(att);
         if (attachments.length > 6) attachments.shift();
         renderAttachments();
@@ -511,12 +541,23 @@
       return;
     }
     var p = pendingImport;
+    var blockedBanner = p.blocked
+      ? '<div class="warn-pill" id="imp-blocked-banner" style="margin:4px 0 6px;">🔒 This retailer blocks automated links — drop a screenshot or paste the specs text below</div>' +
+        '<textarea class="ai-textarea" id="imp-specs" style="min-height:48px;margin-bottom:5px;" placeholder="Paste specs text here (e.g. 60 in. W x 30 in. D x 20 in. H Kohler Alcove Tub)..."></textarea>' +
+        '<div class="mini-row" style="margin-bottom:6px;">' +
+          '<button class="mini-btn" id="imp-parse-specs">Extract Specs</button>' +
+          '<button class="mini-btn" id="imp-shot-btn">📷 Upload Screenshot</button>' +
+          '<input type="file" id="imp-shot-file" accept="image/*" style="display:none;" />' +
+        '</div>'
+      : '';
+
     host.innerHTML =
       '<div class="ai-card">' +
         '<button class="close-ins" id="imp-close" style="float:right;background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;">×</button>' +
-        '<h4>Imported Product / Photo</h4>' +
+        '<h4>Imported Product / Photo' + (p.price ? (' <span style="color:#86efac;font-weight:600;">' + escHtml(p.price) + '</span>') : '') + '</h4>' +
         (p.imageDataUrl ? '<img src="' + p.imageDataUrl + '" alt="Imported preview" />' : '') +
-        '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">' + escHtml(p.note || '') + '</div>' +
+        blockedBanner +
+        (!p.blocked && p.note ? '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">' + escHtml(p.note) + '</div>' : '') +
         '<input type="text" class="text-input" id="imp-name" value="' + escHtml(p.name) + '" placeholder="Item name..." />' +
         '<div class="dim-grid" style="margin-top:6px;">' +
           '<div class="dim-field">W"<input type="number" id="imp-w" min="2" max="160" step="0.5" value="' + p.w + '" /></div>' +
@@ -530,6 +571,37 @@
       '</div>';
 
     document.getElementById('imp-close').onclick = function() { pendingImport = null; renderImportCard(); };
+    var parseBtn = document.getElementById('imp-parse-specs');
+    if (parseBtn) {
+      parseBtn.onclick = function() {
+        var sp = (document.getElementById('imp-specs').value || '').trim();
+        if (!sp) return;
+        var dm = parseDims(sp, /rug/i.test(sp));
+        if (dm) {
+          if (dm.w) { p.w = dm.w; document.getElementById('imp-w').value = dm.w; }
+          if (dm.d) { p.d = dm.d; document.getElementById('imp-d').value = dm.d; }
+          if (dm.h) { p.h = dm.h; document.getElementById('imp-h').value = dm.h; }
+        }
+        var mc = matchCatalogId(sp);
+        if (mc) p.catalogId = mc;
+        if (TV.showToast) TV.showToast(dm ? ('Extracted ' + p.w + '"×' + p.d + '"×' + p.h + '" from specs!') : 'Parsed specs — adjust W×D×H if needed');
+      };
+    }
+    var shotBtn = document.getElementById('imp-shot-btn');
+    var shotFile = document.getElementById('imp-shot-file');
+    if (shotBtn && shotFile) {
+      shotBtn.onclick = function() { shotFile.click(); };
+      shotFile.onchange = function() {
+        var f = this.files && this.files[0];
+        this.value = '';
+        if (!f) return;
+        downscaleImageFile(f, function(att) {
+          p.imageDataUrl = att.dataUrl;
+          renderImportCard();
+          if (TV.showToast) TV.showToast('Attached screenshot to imported item!');
+        });
+      };
+    }
 
     function readFormDef() {
       var name = document.getElementById('imp-name').value.trim() || 'Custom Item';
@@ -730,9 +802,9 @@
       });
   }
 
-  // ---- Fetch Product URL via Netlify Function (with client-side slug fallback) ----
+  // ---- Fetch Product URL via Worker /api/fetch-link (with JSON-LD & blocked-retailer fallback) ----
   function fetchProductInfo(url) {
-    return fetch('/api/fetch-product', {
+    return fetch('/api/fetch-link', {
       method: 'POST',
       credentials: 'same-origin',
       headers: functionHeaders(),
@@ -742,7 +814,7 @@
         return r.json().catch(function() { return null; }).then(function(d) {
           serverNeedsPasscode = true;
           serverUnlocked = false;
-          setUnlockBoxVisible(true, (d && d.message) || 'Enter the access passcode to enable live product link fetching.');
+          setUnlockBoxVisible(true, (d && d.message) || 'Sign in to enable live product link fetching.');
           updateStatusBadge();
           return (d && d.title) ? d : clientSlugParse(url);
         });
@@ -763,31 +835,34 @@
     var text = String(promptText || '').trim();
 
     if (productInfo) {
-      var matchedId = matchCatalogId(productInfo.title || '');
+      var matchedId = matchCatalogId((productInfo.title || '') + ' ' + (productInfo.description || ''));
       var baseDef = matchedId ? Catalog.getDef(matchedId) : null;
       var pd = productInfo.dimensions || {};
       var w = pd.w || (baseDef ? baseDef.w : 36);
-      var d = pd.d || (baseDef ? baseDef.d : 18);
-      var h = pd.h || (baseDef ? baseDef.h : 30);
+      var d = pd.d || (baseDef ? baseDef.d : 22);
+      var h = pd.h || (baseDef ? baseDef.h : 34);
       var col = detectColor(productInfo.title || '') || (baseDef ? baseDef.colors.primary : '#c49a6c');
       pendingImport = {
         name: productInfo.title || 'Imported Item',
         url: productInfo.url || '',
-        imageDataUrl: (attachments[0] && attachments[0].dataUrl) || '',
+        imageDataUrl: productInfo.image || (attachments[0] && attachments[0].dataUrl) || '',
+        price: productInfo.price || '',
+        blocked: !!productInfo.blocked,
         w: w, d: d, h: h,
         mount: baseDef ? (baseDef.mount || 'floor') : 'floor',
         isRug: baseDef ? !!baseDef.isRug : /rug/i.test(productInfo.title || ''),
         catalogId: matchedId,
         colors: { primary: col, accent: baseDef ? baseDef.colors.accent : '#64748b', wood: '#9e7448' },
-        note: productInfo.message || (productInfo.blocked ? 'Site blocked fetch — parsed from link slug. Adjust W×D×H below.' : 'Fetched product details! Adjust W×D×H if needed.')
+        note: productInfo.message || productInfo.note || (productInfo.blocked ? 'This retailer blocks automated links — drop a screenshot or paste the specs text below' : 'Fetched product details! Adjust W×D×H if needed.')
       };
       renderImportCard();
-      if (baseDef) {
+      if (productInfo.blocked) {
+        addLog('Retailer blocked link — drop a screenshot or paste specs text in the card below.', true);
+      } else if (baseDef) {
         addLog('Matched link to "' + baseDef.name + '" (' + w + '"×' + d + '"×' + h + '"). Click "Place in Room" or edit dimensions.');
       } else {
         addLog('Imported "' + pendingImport.name + '" (' + w + '"×' + d + '"×' + h + '"). Edit W×D×H below to place or save.');
       }
-      // If user only pasted a URL, don't force-place blindly unless prompt asks to add
       if (!/\b(add|put|place|center)\b/i.test(text.replace(productInfo.url, ''))) {
         return;
       }
@@ -913,6 +988,11 @@
 
     var productPromise = detectedUrl ? fetchProductInfo(detectedUrl) : Promise.resolve(null);
     productPromise.then(function(productInfo) {
+      // Never feed bot-blocked HTML / empty scrape into AI — show the clean inline fallback card immediately!
+      if (productInfo && productInfo.blocked && !attachments.length) {
+        runLocalSmartParser(promptText, productInfo);
+        return;
+      }
       var payload = {
         mode: 'design',
         prompt: promptText || 'Analyze the attached photo and create/place a matching scaled 3D furniture item.',
@@ -1019,10 +1099,123 @@
     if (os) os.onclick = function() { modal.classList.remove('show'); openSettingsModal(); };
   }
 
-  // ---- Generate Full 3D Custom Room From Photos / PDF / Dimensions ----
+  // ---- Local Smart Extraction Helper (reads ft-in / inch dimensions & bath/kitchen fixtures from PDF text/prompt) ----
+  function buildLocalExtractedRoom(projectName, dims, promptText, pages) {
+    var combined = [projectName, promptText].concat((pages || []).map(function(p) { return p.extractedText || ''; })).join(' ');
+    var lower = combined.toLowerCase();
+
+    function ftInToInches(ft, inch) { return (Number(ft) || 0) * 12 + (Number(inch) || 0); }
+    var fw = Number(dims && dims.w) || 0;
+    var fd = Number(dims && dims.d) || 0;
+    var fh = Number(dims && dims.h) || 96;
+
+    if (!fw || !fd) {
+      // Match ft-in x ft-in (handles straight or curly/prime quotes from PDF.js Type1 fonts)
+      var ftM = combined.match(/(\d{1,2})\s*['’′]\s*-?\s*(\d{0,2})\s*["”″]?\s*[WwLl]?\s*[x×]\s*(\d{1,2})\s*['’′]\s*-?\s*(\d{0,2})\s*["”″]?/i);
+      if (ftM) {
+        if (!fw) fw = ftInToInches(ftM[1], ftM[2]);
+        if (!fd) fd = ftInToInches(ftM[3], ftM[4]);
+      } else {
+        // Match explicit inch pairs (e.g. 102" W x 120" D), preferring room-sized pairs >= 60" over fixture callouts like 48"x36"
+        var allIn = combined.match(/(\d{2,3})\s*["”″]?\s*[WwLl]?\s*[x×]\s*(\d{2,3})\s*["”″]?\s*[DdLl]?/gi) || [];
+        var bestPair = null;
+        allIn.forEach(function(seg) {
+          var mm = seg.match(/(\d{2,3})\s*["”″]?\s*[WwLl]?\s*[x×]\s*(\d{2,3})/i);
+          if (!mm) return;
+          var a = Number(mm[1]), b = Number(mm[2]);
+          if (a >= 48 && b >= 48 && a <= 480 && b <= 480) {
+            if (!bestPair || (a * b) > (bestPair[0] * bestPair[1])) bestPair = [a, b];
+          }
+        });
+        if (bestPair) {
+          if (!fw) fw = bestPair[0];
+          if (!fd) fd = bestPair[1];
+        }
+      }
+    }
+    var isBath = /bath|tub|shower|vanity|toilet|powder room|restroom/.test(lower);
+    var isKitchen = !isBath && /kitchen|island|fridge|refrigerator|range|oven/.test(lower);
+
+    fw = Math.max(48, Math.min(480, fw || (isBath ? 102 : 168)));
+    fd = Math.max(48, Math.min(480, fd || (isBath ? 120 : 144)));
+    fh = Math.max(72, Math.min(144, fh || 96));
+    var hw = fw / 2, hd = fd / 2;
+
+    var actions = [];
+    var openings = [];
+    var notes = [];
+    if (isBath) {
+      openings.push({ wall: 'front', type: 'door', offset: Math.round(-hw * 0.35), w: 30, h: 80, sillY: 0, swing: 'in', hinge: 'left' });
+      openings.push({ wall: 'back', type: 'window', offset: 0, w: 36, h: 36, sillY: 48 });
+      if (/soaking|freestanding/.test(lower)) {
+        actions.push({ type: 'add', catalogId: 'soaking-tub', name: 'Freestanding Soaking Tub', x: Math.round(-hw + 34), z: Math.round(-hd + 18), rotY: 0, w: 66, d: 32, h: 23 });
+      } else if (/tub|bath/.test(lower)) {
+        actions.push({ type: 'add', catalogId: 'alcove-tub', name: 'Alcove Bathtub (60")', x: Math.round(-hw + 31), z: Math.round(-hd + 16), rotY: 0, w: 60, d: 30, h: 20 });
+      }
+      if (/shower/.test(lower)) {
+        actions.push({ type: 'add', catalogId: 'walkin-shower', name: 'Walk-In Glass Shower', x: Math.round(hw - 25), z: Math.round(-hd + 19), rotY: 0, w: 48, d: 36, h: 82 });
+      }
+      if (/double vanity|60"? vanity|72"? vanity/.test(lower)) {
+        actions.push({ type: 'add', catalogId: 'vanity-double', name: 'Double Vanity w/ Sinks', x: Math.round(hw - 12), z: 10, rotY: -90, w: 60, d: 21, h: 34 });
+        actions.push({ type: 'add', catalogId: 'vanity-mirror', name: 'Vanity Mirror', x: Math.round(hw - 3), z: 10, rotY: -90, wallY: 42, w: 54, d: 5, h: 32, mount: 'wall' });
+      } else {
+        actions.push({ type: 'add', catalogId: 'vanity-single', name: 'Single Vanity w/ Sink', x: Math.round(hw - 12), z: 12, rotY: -90, w: 36, d: 21, h: 34 });
+        actions.push({ type: 'add', catalogId: 'vanity-mirror', name: 'Vanity Mirror', x: Math.round(hw - 3), z: 12, rotY: -90, wallY: 42, w: 30, d: 5, h: 32, mount: 'wall' });
+      }
+      if (/toilet|wc|commode/.test(lower) || isBath) {
+        actions.push({ type: 'add', catalogId: 'toilet', name: 'Toilet', x: Math.round(-hw + 15), z: Math.round(hd - 34), rotY: 90, w: 18, d: 28, h: 30 });
+      }
+      if (/linen/.test(lower)) {
+        actions.push({ type: 'add', catalogId: 'linen-tower', name: 'Linen Cabinet', x: Math.round(hw - 14), z: Math.round(hd - 14), rotY: 180, w: 24, d: 18, h: 78 });
+      }
+      notes.push('Extracted bathroom dimensions (' + Math.round(fw) + '" × ' + Math.round(fd) + '") & fixtures from PDF/text.');
+    } else if (isKitchen) {
+      openings.push({ wall: 'back', type: 'window', offset: 0, w: 48, h: 44, sillY: 42 });
+      openings.push({ wall: 'left', type: 'archway', offset: 0, w: 60, h: 82, sillY: 0 });
+      actions.push({ type: 'add', catalogId: 'kitchen-sink-base', name: 'Kitchen Sink Base', x: 0, z: Math.round(-hd + 14), rotY: 0, w: 36, d: 25, h: 36 });
+      actions.push({ type: 'add', catalogId: 'range-oven', name: 'Range / Oven', x: Math.round(hw - 15), z: -12, rotY: -90, w: 30, d: 28, h: 36 });
+      actions.push({ type: 'add', catalogId: 'refrigerator', name: 'Refrigerator', x: Math.round(hw - 16), z: 26, rotY: -90, w: 36, d: 31, h: 70 });
+      actions.push({ type: 'add', catalogId: 'kitchen-island', name: 'Kitchen Island', x: -6, z: 12, rotY: 0, w: 72, d: 36, h: 36 });
+      notes.push('Extracted kitchen dimensions (' + Math.round(fw) + '" × ' + Math.round(fd) + '") & appliances.');
+    } else {
+      openings.push({ wall: 'right', type: 'window', offset: 0, w: 48, h: 48, sillY: 32 });
+      openings.push({ wall: 'left', type: 'door', offset: 24, w: 32, h: 80, sillY: 0, swing: 'in', hinge: 'left' });
+      notes.push('Local mode starter shell — sign in on cloud app for Gemini Pro visual analysis.');
+    }
+
+    return {
+      projectName: projectName || (isBath ? 'Bathroom Remodel Plan' : isKitchen ? 'Kitchen Remodel Plan' : ('Custom Room (' + Math.round(fw / 12) + "'×" + Math.round(fd / 12) + "')")),
+      confidence: isBath || isKitchen ? 'medium' : 'low',
+      modelUsed: 'local-smart-parser',
+      notes: notes,
+      summary: 'Extracted ' + Math.round(fw) + '" × ' + Math.round(fd) + '" × ' + Math.round(fh) + '" ' + (isBath ? 'bathroom' : isKitchen ? 'kitchen' : 'room') + ' with ' + actions.length + ' fixture(s). Review & click Build 3D Room.',
+      roomSpec: {
+        w: fw, d: fd, h: fh, shape: 'rectangle', cutout: null,
+        wallMaterial: isBath ? 'wainscoting' : 'paint',
+        wallColor: '#eae6df', trimColor: '#ffffff',
+        floorType: isBath ? 'tile' : 'hardwood',
+        floorColor: isBath ? '#e2e8f0' : '#9a683a',
+        openings: openings, partitions: [], zones: []
+      },
+      actions: actions
+    };
+  }
+
+  // ---- Generate Full 3D Custom Room From Photos / Tagged PDF Pages / Dimensions ----
   function generateRoomFromFiles(opts) {
     opts = opts || {};
-    var filesArr = Array.isArray(opts.files) ? opts.files : attachments.map(function(a) { return a.dataUrl; });
+    var pageList = Array.isArray(opts.pages) && opts.pages.length
+      ? opts.pages
+      : attachments.map(function(a) {
+          return {
+            name: a.name,
+            tag: a.tag || (a.isPdfPage ? 'Floorplan' : 'Inspo Photo'),
+            pageNum: a.pageNum || null,
+            imageDataUrl: a.dataUrl,
+            extractedText: a.extractedText || ''
+          };
+        });
+    var filesArr = Array.isArray(opts.files) && opts.files.length ? opts.files : pageList.map(function(p) { return p.imageDataUrl; });
     var promptText = String(opts.prompt || '').trim();
     var dims = opts.dims || {};
     var projectName = String(opts.projectName || '').trim();
@@ -1032,18 +1225,38 @@
       return Promise.resolve({ ok: false });
     }
 
+    function presentForReview(extracted) {
+      var commitBuilt = function(sanitizedPlan) {
+        if (TV.Projects && TV.Projects.createGeneratedRoomProject) {
+          TV.Projects.createGeneratedRoomProject({
+            name: sanitizedPlan.projectName || projectName || 'AI Generated Room',
+            roomSpec: sanitizedPlan.roomSpec,
+            actions: sanitizedPlan.actions || [],
+            summary: sanitizedPlan.summary || ''
+          });
+        }
+        addLog('🏠 Built 3D room "' + (sanitizedPlan.projectName || 'AI Room') + '": ' + (sanitizedPlan.summary || ''));
+      };
+      if (TV.Intake && TV.Intake.openRoomReview) {
+        TV.Intake.openRoomReview(extracted, commitBuilt);
+      } else {
+        commitBuilt(extracted);
+      }
+    }
+
     var payload = {
       mode: 'generate_room',
       projectName: projectName,
       dims: dims,
       prompt: promptText,
+      pages: pageList.slice(0, 6),
       files: filesArr.slice(0, 6),
       catalogSummary: Catalog.getCatalogSummary(),
       apiKey: settings.apiKey || '',
       model: settings.model
     };
 
-    return fetch('/api/ai-studio', {
+    return fetch('/api/ai/generate-room', {
       method: 'POST',
       credentials: 'same-origin',
       headers: functionHeaders(),
@@ -1056,46 +1269,20 @@
         serverNeedsPasscode = false;
         setUnlockBoxVisible(false);
         updateStatusBadge();
-        if (TV.Projects && TV.Projects.createGeneratedRoomProject) {
-          TV.Projects.createGeneratedRoomProject({
-            name: res.data.projectName || projectName || 'AI Generated Room',
-            roomSpec: res.data.roomSpec,
-            actions: res.data.actions || [],
-            summary: res.data.summary || ''
-          });
-        }
-        addLog('🏠 Generated 3D room "' + (res.data.projectName || 'AI Room') + '": ' + (res.data.summary || ''));
+        presentForReview(res.data);
         return { ok: true, data: res.data };
       }
       if (res.status === 401) {
         if (TV.Auth && TV.Auth.showAuthScreen) TV.Auth.showAuthScreen({ mode: 'login', info: 'Sign in to generate 3D rooms from photos or PDFs.' });
         return { ok: false, error: 'Sign in required' };
       }
-      // Local static fallback (e.g. offline/localhost testing)
-      var fw = Math.max(48, Math.min(480, Number(dims.w) || 168));
-      var fd = Math.max(48, Math.min(480, Number(dims.d) || 144));
-      var fh = Math.max(72, Math.min(144, Number(dims.h) || 96));
-      var fallbackSpec = {
-        w: fw, d: fd, h: fh,
-        wallColor: '#eae6df', trimColor: '#ffffff', floorType: 'hardwood', floorColor: '#9a683a',
-        openings: [
-          { wall: 'right', type: 'window', offset: 0, w: 48, h: 48, sillY: 32 },
-          { wall: 'left', type: 'door', offset: 24, w: 32, h: 80, sillY: 0 }
-        ]
-      };
-      if (TV.Projects && TV.Projects.createGeneratedRoomProject) {
-        TV.Projects.createGeneratedRoomProject({
-          name: projectName || ('Custom Room (' + Math.round(fw / 12) + "'×" + Math.round(fd / 12) + "')"),
-          roomSpec: fallbackSpec,
-          actions: [],
-          summary: 'Created local starter room shell (sign in on live cloud app for AI photo/PDF analysis).'
-        });
-      }
-      addLog('Created starter 3D room shell (' + Math.round(fw) + '"×' + Math.round(fd) + '"×' + Math.round(fh) + '").', true);
+      var localPlan = buildLocalExtractedRoom(projectName, dims, promptText, pageList);
+      presentForReview(localPlan);
       return { ok: true, localFallback: true };
-    }).catch(function(err) {
-      addLog('Room generation failed: ' + (err && err.message ? err.message : 'network error'), true);
-      return { ok: false, error: err && err.message };
+    }).catch(function() {
+      var localPlan = buildLocalExtractedRoom(projectName, dims, promptText, pageList);
+      presentForReview(localPlan);
+      return { ok: true, localFallback: true };
     });
   }
 
@@ -1107,10 +1294,12 @@
       if (TV.showToast) TV.showToast('Drop room photo(s) or a PDF — or describe the room — then click Generate Room.');
       return;
     }
-    setBusy(true, 'Building 3D room...');
+    setBusy(true, 'Extracting room plan...');
     generateRoomFromFiles({
       prompt: promptText,
-      files: attachments.map(function(a) { return a.dataUrl; })
+      pages: attachments.map(function(a) {
+        return { name: a.name, tag: a.tag || 'Inspo Photo', pageNum: a.pageNum || null, imageDataUrl: a.dataUrl, extractedText: a.extractedText || '' };
+      })
     }).finally(function() {
       setBusy(false);
     });

@@ -987,12 +987,20 @@ function parseDataUrlParts(dataUrl) {
 
 function buildRoomGenSystemPrompt(catalogSummary) {
   return [
-    'You are Timms Vision AI, an expert residential architect and 3D room reconstruction assistant.',
-    'Analyze the user\'s uploaded room photo(s), PDF floorplan/spec sheet, optional dimensions, and description to reconstruct the room (including L-shaped rooms, walk-in closets, half-walls, or open-concept kitchen/living spaces) as an interactive 3D custom room + matching starter furniture.',
+    'You are Timms Vision AI, a licensed-grade residential architect and 3D floorplan reconstruction specialist.',
+    'Analyze the user\'s selected PDF page(s) (each tagged as Floorplan, Elevation, Spec/Fixture Sheet, or Inspo Photo), room photo(s), optional user dimensions, and extracted PDF text to produce an accurate 3D architectural model.',
+    'STRICT ACCURACY RULES:',
+    '1. Read EXPLICIT printed dimensions first (convert ft-in like 8\'-6" to 102 inches, 5\'-0" to 60 inches). NEVER invent extra rooms, extra walls, or phantom fixtures from contract/boilerplate/text pages.',
+    '2. Identify exact footprint (Rectangle or L-Shape), ceiling height, and interior partitions/alcoves (tub alcoves, shower nib walls, linen closets, toilet cubbies, kitchen half-walls).',
+    '3. Identify exact wall-by-wall openings: back (-Z), front (+Z), left (-X), right (+X), cut-x, cut-z with width, height, sillY, offset from wall center, and door swing ("in"|"out") + hinge ("left"|"right").',
+    '4. Map bathroom & kitchen fixtures directly to BUILT-IN CATALOG IDs (alcove-tub, soaking-tub, walkin-shower, vanity-single, vanity-double, toilet, vanity-mirror, linen-tower, towel-bar, kitchen-base-run, kitchen-island, refrigerator, range-oven, kitchen-sink-base, kitchen-upper-cab) using their exact real dimensions from the plan/specs.',
+    '5. Rate your extraction confidence honestly ("high" | "medium" | "low") and list any assumptions or unreadable callouts in "notes".',
     'Respond ONLY with a valid JSON object matching this exact schema:',
     '{',
-    '  "projectName": "Short descriptive room name (e.g. Open-Concept Kitchen & Living, Basement Playroom)",',
-    '  "summary": "2-sentence summary of the detected shape, dimensions, finishes, partitions/closets, windows/doors, and furniture placed",',
+    '  "projectName": "Short descriptive room name (e.g. Primary Bathroom Remodel, Kitchen & Dining)",',
+    '  "confidence": "high" | "medium" | "low",',
+    '  "notes": ["Explicitly list any assumed dimensions, unclear labels, or verified specs"],',
+    '  "summary": "2-sentence summary of detected footprint, dimensions, materials, openings, and fixtures",',
     '  "roomSpec": {',
     '    "w": number_inches_48_to_480,',
     '    "d": number_inches_48_to_480,',
@@ -1004,15 +1012,15 @@ function buildRoomGenSystemPrompt(catalogSummary) {
     '    "trimColor": "#hex",',
     '    "floorType": "hardwood" | "wide-plank" | "herringbone" | "lvp" | "laminate" | "bamboo" | "carpet" | "berber" | "tile" | "large-tile" | "checkerboard" | "stone" | "terrazzo" | "concrete" | "plywood",',
     '    "floorColor": "#hex",',
-    '    "accentWall": null | { "wall": "back" | "front" | "left" | "right", "color": "#hex", "material": "paint|grasscloth|wallpaper-botanical|wallpaper-stripe|wallpaper-geo|shiplap|wood-slat|brick|stone-veneer|..." },',
+    '    "accentWall": null | { "wall": "back" | "front" | "left" | "right", "color": "#hex", "material": "paint|grasscloth|wallpaper-botanical|shiplap|wood-slat|brick|stone-veneer|..." },',
     '    "openings": [',
-    '      { "wall": "back" | "front" | "left" | "right" | "cut-x" | "cut-z", "type": "window" | "door" | "french-door" | "archway", "offset": number_inches_from_wall_center, "w": number_inches, "h": number_inches, "sillY": number_inches_0_for_doors }',
+    '      { "wall": "back" | "front" | "left" | "right" | "cut-x" | "cut-z", "type": "window" | "door" | "french-door" | "archway", "offset": number_inches_from_wall_center, "w": number_inches, "h": number_inches, "sillY": number_inches_0_for_doors, "swing": "in" | "out", "hinge": "left" | "right" }',
     '    ],',
     '    "partitions": [',
-    '      { "label": "Closet Wall | Kitchen Divider | Half-Wall", "axis": "x" | "z", "pos": number_inches_from_center, "start": number_inches, "end": number_inches, "h": number_inches_or_42_for_half_wall, "thick": 4.5, "opening": null | { "type": "door" | "archway" | "pass-through", "offset": number_inches, "w": number_inches, "h": number_inches, "sillY": number_inches } }',
+    '      { "label": "Tub Alcove | Linen Closet | Shower Wall | Half-Wall", "axis": "x" | "z", "pos": number_inches_from_center, "start": number_inches, "end": number_inches, "h": number_inches_or_42_for_half_wall, "thick": 4.5, "opening": null | { "type": "door" | "archway" | "pass-through", "offset": number_inches, "w": number_inches, "h": number_inches, "sillY": number_inches } }',
     '    ],',
     '    "zones": [',
-    '      { "label": "Kitchen | Living | Closet", "x": number_inches, "z": number_inches }',
+    '      { "label": "Bath | Shower | Vanity | Kitchen | Living", "x": number_inches, "z": number_inches }',
     '    ]',
     '  },',
     '  "actions": [',
@@ -1020,11 +1028,8 @@ function buildRoomGenSystemPrompt(catalogSummary) {
     '  ]',
     '}',
     'COORDINATE RULES (inches, origin at center of room):',
-    '- Back wall is z = -d/2 (rotY=0 faces into room); Front wall is z = +d/2 (rotY=180); Left wall is x = -w/2 (rotY=90); Right wall is x = +w/2 (rotY=-90).',
-    '- Use shape="l-shape" + cutout when the floorplan or photos show an L-shaped footprint. Use partitions[] for interior closets, dividing walls with doors/archways, or 42" kitchen half-walls/pass-throughs. Use zones[] to label connected areas (e.g., Kitchen, Living, Closet).',
-    '- If the user supplied explicit dimensions (W, D, H), use those EXACT dimensions! Otherwise estimate realistic residential room dimensions from the photos or PDF.',
-    '- Include visible windows, doors, French doors, or archways in roomSpec.openings on the appropriate walls.',
-    '- Place 3 to 10 key furniture/decor pieces visible in the photos/PDF (or requested by the user) inside the room bounds without blocking doors or sitting inside an L-cutout.',
+    '- Back wall (North) is z = -d/2 (rotY=0 faces into room); Front wall (South) is z = +d/2 (rotY=180); Left wall (West) is x = -w/2 (rotY=90); Right wall (East) is x = +w/2 (rotY=-90).',
+    '- If user supplied explicit dimensions (W, D, H), use those EXACT dimensions! Keep every fixture strictly inside [-w/2, +w/2] and [-d/2, +d/2] and outside any L-cutout.',
     'BUILT-IN CATALOG: ' + JSON.stringify(catalogSummary || [])
   ].join('\n');
 }
@@ -1076,7 +1081,8 @@ async function handleAIStudio(req, env) {
 
   try {
     if (mode === 'generate_room') {
-      const designModel = String(body.model || 'gemini-3.5-flash-lite');
+      // High-accuracy Pro vision model with graceful fallback chain
+      const proCandidates = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
       const userParts = [];
       const textLines = [];
       if (body.projectName) textLines.push('REQUESTED ROOM NAME: ' + String(body.projectName).slice(0, 60));
@@ -1087,19 +1093,53 @@ async function handleAIStudio(req, env) {
         if (Number(body.dims.h) > 0) dParts.push('Ceiling Height = ' + Number(body.dims.h) + ' inches');
         if (dParts.length) textLines.push('EXACT USER-SUPPLIED DIMENSIONS (MUST USE): ' + dParts.join(', '));
       }
-      if (body.prompt) textLines.push('USER NOTES / STYLE DETAILS: ' + String(body.prompt).slice(0, 1000));
-      if (!textLines.length) textLines.push('Analyze the attached room photo(s) and/or PDF floorplan and reconstruct the complete 3D room, finishes, windows/doors, and furniture layout.');
+      if (body.prompt) textLines.push('USER NOTES / STYLE DETAILS: ' + String(body.prompt).slice(0, 1200));
+
+      const taggedPages = Array.isArray(body.pages) ? body.pages.slice(0, 6) : [];
+      if (taggedPages.length) {
+        textLines.push('ATTACHED TAGGED PAGES / PHOTOS (' + taggedPages.length + '):');
+        taggedPages.forEach((pg, idx) => {
+          const lbl = String(pg.label || pg.name || ('Image ' + (idx + 1))).slice(0, 80);
+          const tg = String(pg.tag || 'Photo').slice(0, 32);
+          let line = `- Attachment ${idx + 1}: [${tg}] ${lbl}`;
+          if (pg.extractedText) line += '\n  Extracted PDF text: ' + String(pg.extractedText).slice(0, 1800);
+          textLines.push(line);
+        });
+      }
+      if (!textLines.length) textLines.push('Analyze the attached room photo(s) and/or PDF floorplan and reconstruct the complete 3D room, finishes, windows/doors, and fixtures.');
       userParts.push({ text: textLines.join('\n\n') });
-      for (const fileData of images) {
-        const parsed = parseDataUrlParts(fileData);
-        if (parsed) userParts.push({ inlineData: parsed });
+
+      if (taggedPages.length) {
+        for (const pg of taggedPages) {
+          const parsed = parseDataUrlParts(pg.imageDataUrl || pg.dataUrl);
+          if (parsed) userParts.push({ inlineData: parsed });
+        }
+      } else {
+        for (const fileData of images) {
+          const parsed = parseDataUrlParts(fileData);
+          if (parsed) userParts.push({ inlineData: parsed });
+        }
       }
 
-      const data = await callGeminiDirect(activeKey, designModel, {
-        systemInstruction: { parts: [{ text: buildRoomGenSystemPrompt(body.catalogSummary) }] },
-        contents: [{ role: 'user', parts: userParts }],
-        generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
-      });
+      let data = null;
+      let modelUsed = proCandidates[0];
+      let lastErr = null;
+      for (const candidateModel of proCandidates) {
+        try {
+          modelUsed = candidateModel;
+          data = await callGeminiDirect(activeKey, candidateModel, {
+            systemInstruction: { parts: [{ text: buildRoomGenSystemPrompt(body.catalogSummary) }] },
+            contents: [{ role: 'user', parts: userParts }],
+            generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+          });
+          if (data && data.candidates && data.candidates.length) break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!data) {
+        return respond(502, { ok: false, error: 'AI extraction failed: ' + (lastErr && lastErr.message ? lastErr.message : 'model error') });
+      }
       const rawText = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
       let parsedJson;
       try { parsedJson = JSON.parse(rawText); } catch {
@@ -1107,7 +1147,7 @@ async function handleAIStudio(req, env) {
         parsedJson = m ? JSON.parse(m[0]) : null;
       }
       if (!parsedJson || !parsedJson.roomSpec) {
-        return respond(502, { ok: false, error: 'AI could not extract room structure. Try adding dimensions or a clearer photo/PDF.' });
+        return respond(502, { ok: false, error: 'AI could not extract room structure. Try selecting the floorplan page or adding dimensions.' });
       }
       const rs = parsedJson.roomSpec;
       const userDims = body.dims || {};
@@ -1135,7 +1175,9 @@ async function handleAIStudio(req, env) {
             offset: Number(o.offset) || 0,
             w: Math.max(18, Math.min(144, Number(o.w) || 36)),
             h: Math.max(24, Math.min(finalH - 6, Number(o.h) || (o.type === 'window' ? 48 : 80))),
-            sillY: o.type === 'window' ? Math.max(12, Math.min(finalH - 30, Number(o.sillY !== undefined ? o.sillY : 32))) : 0
+            sillY: o.type === 'window' ? Math.max(12, Math.min(finalH - 30, Number(o.sillY !== undefined ? o.sillY : 32))) : 0,
+            swing: o.swing === 'out' ? 'out' : 'in',
+            hinge: o.hinge === 'right' ? 'right' : 'left'
           }))
         : [];
       const cleanPartitions = Array.isArray(rs.partitions)
@@ -1192,11 +1234,21 @@ async function handleAIStudio(req, env) {
         zones: cleanZones
       };
 
+      const conf = ['high', 'medium', 'low'].includes(String(parsedJson.confidence || '').toLowerCase())
+        ? String(parsedJson.confidence).toLowerCase()
+        : 'medium';
+      const notes = Array.isArray(parsedJson.notes)
+        ? parsedJson.notes.slice(0, 8).map((n) => String(n).slice(0, 220))
+        : [];
+
       return respond(200, {
         ok: true,
         provider: 'google-gemini-direct',
+        modelUsed,
+        confidence: conf,
+        notes,
         projectName: String(body.projectName || parsedJson.projectName || 'AI Generated Room').trim().slice(0, 48),
-        summary: String(parsedJson.summary || 'Generated custom 3D room from your upload.').slice(0, 400),
+        summary: String(parsedJson.summary || 'Extracted 3D room plan from your upload.').slice(0, 400),
         roomSpec: cleanSpec,
         actions: Array.isArray(parsedJson.actions) ? parsedJson.actions : []
       });
@@ -1377,6 +1429,62 @@ function getMeta(html, prop) {
   return m ? m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim() : '';
 }
 
+function extractJsonLdProduct(html) {
+  const scripts = html.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
+  function findProduct(node) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) { const f = findProduct(item); if (f) return f; }
+      return null;
+    }
+    const t = node['@type'];
+    if (t === 'Product' || (Array.isArray(t) && t.includes('Product'))) return node;
+    if (node['@graph']) return findProduct(node['@graph']);
+    return null;
+  }
+  function parseDimVal(v) {
+    if (v == null) return null;
+    if (typeof v === 'number') return v;
+    if (typeof v === 'object') return parseDimVal(v.value ?? v.minValue ?? v.name);
+    const m = String(v).match(/(\d+(?:\.\d+)?)/);
+    return m ? parseFloat(m[1]) : null;
+  }
+  for (const tag of scripts.slice(0, 12)) {
+    const inner = tag.replace(/^<script[^>]*>/i, '').replace(/<\/script>$/i, '').trim();
+    try {
+      const json = JSON.parse(inner);
+      const prod = findProduct(json);
+      if (!prod) continue;
+      let img = '';
+      if (typeof prod.image === 'string') img = prod.image;
+      else if (Array.isArray(prod.image) && prod.image.length) img = typeof prod.image[0] === 'string' ? prod.image[0] : (prod.image[0]?.url || '');
+      else if (prod.image && prod.image.url) img = prod.image.url;
+
+      const offers = Array.isArray(prod.offers) ? prod.offers[0] : prod.offers;
+      const price = offers ? (offers.price ?? offers.lowPrice ?? '') : '';
+      let w = parseDimVal(prod.width), d = parseDimVal(prod.depth), h = parseDimVal(prod.height);
+      if (Array.isArray(prod.additionalProperty)) {
+        for (const prop of prod.additionalProperty) {
+          const pn = String(prop?.name || '').toLowerCase();
+          if (!w && /width/.test(pn)) w = parseDimVal(prop.value);
+          if (!d && /depth|length/.test(pn)) d = parseDimVal(prop.value);
+          if (!h && /height/.test(pn)) h = parseDimVal(prop.value);
+        }
+      }
+      return {
+        name: String(prod.name || '').trim(),
+        description: String(prod.description || '').trim(),
+        image: img,
+        price: price ? ('$' + String(price).replace(/^\$/, '')) : '',
+        dimensions: (w || d || h) ? { w, d, h } : null
+      };
+    } catch {}
+  }
+  return null;
+}
+
+const BLOCKED_LINK_MSG = 'This retailer blocks automated links — drop a screenshot or paste the specs text below';
+
 async function handleFetchProduct(req, env) {
   if (req.method === 'OPTIONS') return respond(200, { ok: true });
   if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
@@ -1396,35 +1504,53 @@ async function handleFetchProduct(req, env) {
       redirect: 'follow',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
-        'Accept': 'text/html,*/*;q=0.8'
+        'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9'
       }
     });
     if (!res.ok) {
       return respond(200, {
         ok: true, blocked: true, status: res.status, url: rawUrl, retailer: hostname,
-        title: fallbackTitle, description: '', image: '', dimensions: extractDimensionsInches(fallbackTitle),
-        note: `${hostname || 'Retailer'} blocked automated scraping (HTTP ${res.status}). Drop a screenshot for exact visual matching!`
+        title: fallbackTitle, description: '', image: '', price: '', dimensions: extractDimensionsInches(fallbackTitle),
+        note: BLOCKED_LINK_MSG, message: BLOCKED_LINK_MSG
       });
     }
-    const html = (await res.text()).slice(0, 350000);
+    const html = (await res.text()).slice(0, 450000);
     const lower = html.toLowerCase();
-    const looksBlocked = lower.includes('captcha') || lower.includes('perimeterx') || lower.includes('access denied') || lower.includes('robot check') || lower.includes('verify you are human');
+    const ld = extractJsonLdProduct(html);
     const ogTitle = getMeta(html, 'og:title') || getMeta(html, 'twitter:title');
     const titleTag = (html.match(/<title[^>]*>([^<]+)<\/title>/i) || [])[1] || '';
-    const title = (ogTitle || titleTag || fallbackTitle).replace(/\s*[|\-–]\s*(Wayfair|Amazon|IKEA|Target|Pottery Barn).*$/i, '').trim() || fallbackTitle;
-    const description = getMeta(html, 'og:description') || getMeta(html, 'description') || '';
-    const image = getMeta(html, 'og:image') || getMeta(html, 'twitter:image') || '';
-    const dimensions = extractDimensionsInches(title + ' ' + description + ' ' + html.slice(0, 60000));
+    const looksBlocked =
+      lower.includes('captcha') || lower.includes('perimeterx') || lower.includes('access denied') ||
+      lower.includes('robot check') || lower.includes('verify you are human') || lower.includes('pardon our interruption') ||
+      lower.includes('akamai') || lower.includes('datadome') || lower.includes('cf-browser-verification') ||
+      /access denied|robot|just a moment|attention required/i.test(titleTag);
+
+    if (looksBlocked && !ld && !ogTitle) {
+      return respond(200, {
+        ok: true, blocked: true, url: rawUrl, retailer: hostname,
+        title: fallbackTitle, description: '', image: '', price: '', dimensions: extractDimensionsInches(fallbackTitle),
+        note: BLOCKED_LINK_MSG, message: BLOCKED_LINK_MSG
+      });
+    }
+
+    const title = ((ld && ld.name) || ogTitle || titleTag || fallbackTitle)
+      .replace(/\s*[|\-–]\s*(Wayfair|Amazon|IKEA|Target|Pottery Barn|The Home Depot|Home Depot|Lowe's|Kohler).*$/i, '')
+      .trim() || fallbackTitle;
+    const description = (ld && ld.description) || getMeta(html, 'og:description') || getMeta(html, 'description') || '';
+    const image = (ld && ld.image) || getMeta(html, 'og:image') || getMeta(html, 'twitter:image') || '';
+    const price = (ld && ld.price) || getMeta(html, 'product:price:amount') || '';
+    const dimensions = (ld && ld.dimensions) || extractDimensionsInches(title + ' ' + description + ' ' + html.slice(0, 80000));
     return respond(200, {
-      ok: true, blocked: looksBlocked && !ogTitle, url: rawUrl, retailer: hostname,
-      title, description: description.slice(0, 500), image, dimensions,
-      note: looksBlocked && !ogTitle ? `Anti-bot page detected; inferred "${title}" from URL.` : ''
+      ok: true, blocked: false, url: rawUrl, retailer: hostname,
+      title, description: description.slice(0, 500), image, price, dimensions,
+      note: price ? (`Imported from ${hostname || 'link'} (${price})`) : (`Imported from ${hostname || 'link'}`)
     });
   } catch (err) {
     return respond(200, {
       ok: true, blocked: true, url: rawUrl, retailer: hostname,
-      title: fallbackTitle, description: '', image: '', dimensions: extractDimensionsInches(fallbackTitle),
-      note: `Could not fetch ${hostname || 'URL'} directly (${err && err.message ? err.message : 'network error'}). Inferred "${fallbackTitle}" from URL.`
+      title: fallbackTitle, description: '', image: '', price: '', dimensions: extractDimensionsInches(fallbackTitle),
+      note: BLOCKED_LINK_MSG, message: BLOCKED_LINK_MSG
     });
   }
 }
@@ -1447,9 +1573,9 @@ export default {
 
     // App data & AI endpoints (session-cookie protected)
     if (p === '/api/projects' || p === '/.netlify/functions/projects') return handleProjects(request, env);
-    if (p === '/api/ai-studio' || p === '/.netlify/functions/ai-studio') return handleAIStudio(request, env);
+    if (p === '/api/ai-studio' || p === '/api/ai/generate-room' || p === '/.netlify/functions/ai-studio') return handleAIStudio(request, env);
     if (p === '/api/electrical-ai' || p === '/.netlify/functions/electrical-ai') return handleElectricalAI(request, env);
-    if (p === '/api/fetch-product' || p === '/.netlify/functions/fetch-product') return handleFetchProduct(request, env);
+    if (p === '/api/fetch-product' || p === '/api/fetch-link' || p === '/.netlify/functions/fetch-product') return handleFetchProduct(request, env);
 
     // Static assets (index.html, JS modules, icons, manifest, sw.js)
     const assetRes = await env.ASSETS.fetch(request);
