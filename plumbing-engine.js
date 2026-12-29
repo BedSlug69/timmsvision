@@ -78,14 +78,15 @@
       includeShowerFloor: false,
       voltage: 120,                       // 120 | 240
       controlWall: 'back',
-      controlOffset: 0
+      controlOffset: 0,
+      roomZones: {}                       // Multi-room per-room enable map { [roomId]: bool }
     };
   }
 
   var plumbing = defaultPlumbing();
   var radiant = defaultRadiant();
   var lastClashes = [];
-  var lastRadiantCalc = { segments: [], controlPos: null, netSqFt: 0, linearFt: 0, watts: 0, btuHr: 0, loops: 0, exclusions: [] };
+  var lastRadiantCalc = { segments: [], controlPos: null, controlPositions: [], zones: [], netSqFt: 0, linearFt: 0, watts: 0, btuHr: 0, loops: 0, exclusions: [] };
   var lastPlumbPaths = { hot: [], cold: [], dwv: [], drains: [], stackPos: null };
 
   // ---- Three.js Scene Root (Hidden cleanly during v25 RenderEngine capture & in My Porch) ----
@@ -120,10 +121,26 @@
   function getStackInfo() {
     var rs = (TV.getRoomSpec && TV.getRoomSpec()) || null;
     var CS = TV.ConstructionStack;
+    var MR = TV.MultiRoom;
+    var isMulti = !!(MR && rs && MR.isMultiRoom(rs));
+    var rooms = isMulti ? MR.normalizeRooms(rs) : null;
     var metrics = (CS && CS.getStackMetrics) ? CS.getStackMetrics(rs) : { joistH: 9.25, joistW: 1.5, subfloorT: 0.75, underTopY: 0, finishTopY: 0.75, stack: { joistDir: 'ew', joistSpacing: 16 } };
-    var cut = room.getCutoutRect ? room.getCutoutRect() : null;
-    var jLines = (CS && CS.computeJoistLines) ? CS.computeJoistLines(room.W, room.D, cut, metrics.stack) : [];
-    return { rs: rs, metrics: metrics, cut: cut, jLines: jLines };
+    var cut = (!isMulti && room.getCutoutRect) ? room.getCutoutRect() : null;
+    var jLines = (isMulti && CS && CS.computeSuiteJoistLines)
+      ? CS.computeSuiteJoistLines(rooms, metrics.stack)
+      : ((CS && CS.computeJoistLines) ? CS.computeJoistLines(room.W, room.D, cut, metrics.stack) : []);
+    var bounds = isMulti
+      ? MR.getSuiteBounds(rooms)
+      : { xMin: -(room.W || 144) / 2, xMax: (room.W || 144) / 2, zMin: -(room.D || 120) / 2, zMax: (room.D || 120) / 2 };
+    return { rs: rs, metrics: metrics, cut: cut, jLines: jLines, isMulti: isMulti, rooms: rooms, bounds: bounds };
+  }
+
+  function isRoomRadiantEnabled(r) {
+    if (!r) return true;
+    if (radiant.roomZones && radiant.roomZones[r.id] !== undefined) return !!radiant.roomZones[r.id];
+    var ft = String(r.floorType || '');
+    var nm = String(r.name || '');
+    return (['tile', 'large-tile', 'stone', 'checkerboard', 'terrazzo'].indexOf(ft) >= 0) || /bath|water\s*closet|shower|powder|laundry/i.test(nm);
   }
 
   // Transform item-local (lx, lz) into world (x, z) matching Three.js rotation.y = rotY
@@ -137,38 +154,39 @@
   }
 
   function clampStackToRoom() {
-    var hw = (room.W || 144) / 2, hd = (room.D || 120) / 2;
-    var cut = room.getCutoutRect ? room.getCutoutRect() : null;
+    var info = getStackInfo();
+    var sb = info.bounds;
+    var cut = info.cut;
     var st = plumbing.stack;
-    if (!st) st = plumbing.stack = { x: -hw + 12, z: -hd - 2.2, size: 3, wall: 'back' };
+    if (!st) st = plumbing.stack = { x: sb.xMin + 12, z: sb.zMin - 2.2, size: 3, wall: 'back' };
     if (st.wall === 'back') {
-      st.x = Math.max(-hw + 8, Math.min(hw - 8, Number(st.x) || 0));
+      st.x = Math.max(sb.xMin + 8, Math.min(sb.xMax - 8, Number(st.x) || 0));
       if (cut && (cut.corner === 'back-right') && st.x > cut.xMin - 6) st.x = cut.xMin - 8;
       if (cut && (cut.corner === 'back-left') && st.x < cut.xMax + 6) st.x = cut.xMax + 8;
-      st.z = -hd - 2.2;
+      st.z = sb.zMin - 2.2;
     } else if (st.wall === 'front') {
-      st.x = Math.max(-hw + 8, Math.min(hw - 8, Number(st.x) || 0));
+      st.x = Math.max(sb.xMin + 8, Math.min(sb.xMax - 8, Number(st.x) || 0));
       if (cut && (cut.corner === 'front-right') && st.x > cut.xMin - 6) st.x = cut.xMin - 8;
       if (cut && (cut.corner === 'front-left') && st.x < cut.xMax + 6) st.x = cut.xMax + 8;
-      st.z = hd + 2.2;
+      st.z = sb.zMax + 2.2;
     } else if (st.wall === 'left') {
-      st.z = Math.max(-hd + 8, Math.min(hd - 8, Number(st.z) || 0));
+      st.z = Math.max(sb.zMin + 8, Math.min(sb.zMax - 8, Number(st.z) || 0));
       if (cut && (cut.corner === 'back-left') && st.z < cut.zMax + 6) st.z = cut.zMax + 8;
       if (cut && (cut.corner === 'front-left') && st.z > cut.zMin - 6) st.z = cut.zMin - 8;
-      st.x = -hw - 2.2;
+      st.x = sb.xMin - 2.2;
     } else if (st.wall === 'right') {
-      st.z = Math.max(-hd + 8, Math.min(hd - 8, Number(st.z) || 0));
+      st.z = Math.max(sb.zMin + 8, Math.min(sb.zMax - 8, Number(st.z) || 0));
       if (cut && (cut.corner === 'back-right') && st.z < cut.zMax + 6) st.z = cut.zMax + 8;
       if (cut && (cut.corner === 'front-right') && st.z > cut.zMin - 6) st.z = cut.zMin - 8;
-      st.x = hw + 2.2;
+      st.x = sb.xMax + 2.2;
     } else {
-      st.x = Math.max(-hw + 4, Math.min(hw - 4, Number(st.x) || 0));
-      st.z = Math.max(-hd + 4, Math.min(hd - 4, Number(st.z) || 0));
+      st.x = Math.max(sb.xMin + 4, Math.min(sb.xMax - 4, Number(st.x) || 0));
+      st.z = Math.max(sb.zMin + 4, Math.min(sb.zMax - 4, Number(st.z) || 0));
     }
   }
 
-  // ---- 1. Auto-Stub Placed Fixtures (Code-Typical Rough-In Coordinates) ----
-  function computeStubForFixture(item, finFloorY, prevStub) {
+  // ---- 1. Auto-Stub Placed Fixtures (Code-Typical Rough-In Coordinates Across Whole Suite) ----
+  function computeStubForFixture(item, finFloorY, prevStub, hostRoom) {
     var cid = String(item.catalogId || '');
     if (!PLUMB_FIXTURE_IDS[cid]) return null;
     var ox = prevStub ? (Number(prevStub.offsetX) || 0) : 0;
@@ -180,6 +198,8 @@
       id: (prevStub && prevStub.id) || ('stub-' + item.id),
       fixtureId: item.id,
       fixtureType: cid,
+      roomId: hostRoom ? hostRoom.id : (item.roomId || 'room-1'),
+      roomName: hostRoom ? hostRoom.name : '',
       label: item.name || cid,
       offsetX: ox,
       offsetZ: oz,
@@ -274,25 +294,39 @@
     return rec;
   }
 
+  function resolveItemHostRoom(item, info) {
+    if (!info.isMulti || !info.rooms || !TV.MultiRoom) return null;
+    return TV.MultiRoom.findRoomAt(info.rooms, Number(item.x) || 0, Number(item.z) || 0) || info.rooms[0];
+  }
+
+  function getItemFloorY(hostRoom, info) {
+    if (hostRoom && TV.ConstructionStack && TV.ConstructionStack.getRoomStackMetrics) {
+      return TV.ConstructionStack.getRoomStackMetrics(hostRoom, info.rs).finishTopY || 0;
+    }
+    return info.metrics.finishTopY || 0;
+  }
+
   function autoStubPlacedFixtures(silent) {
     if (!room.isCustomRoom) return 0;
     var info = getStackInfo();
-    var finFloorY = info.metrics.finishTopY || 0;
     var items = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
     var prevMap = {};
     (plumbing.stubs || []).forEach(function(st) { if (st && st.fixtureId) prevMap[st.fixtureId] = st; });
 
     var nextStubs = [];
     items.forEach(function(it) {
-      var s = computeStubForFixture(it, finFloorY, prevMap[it.id]);
+      var hr = resolveItemHostRoom(it, info);
+      var fy = getItemFloorY(hr, info);
+      var s = computeStubForFixture(it, fy, prevMap[it.id], hr);
       if (s) nextStubs.push(s);
     });
     plumbing.stubs = nextStubs;
     rebuildAll();
     notifyChanged();
     if (!silent && TV.showToast) {
+      var roomTag = info.isMulti ? (' across ' + info.rooms.length + ' rooms') : '';
       TV.showToast(nextStubs.length
-        ? ('Generated plumbing rough-in stubs for ' + nextStubs.length + ' fixture' + (nextStubs.length === 1 ? '' : 's'))
+        ? ('Generated plumbing rough-in stubs for ' + nextStubs.length + ' fixture' + (nextStubs.length === 1 ? '' : 's') + roomTag)
         : 'Place a Toilet, Vanity, Shower, Tub, or Sink first to auto-stub');
     }
     return nextStubs.length;
@@ -301,7 +335,6 @@
   function syncExistingStubsWithMovedFixtures() {
     if (!room.isCustomRoom || !plumbing.stubs || !plumbing.stubs.length) return;
     var info = getStackInfo();
-    var finFloorY = info.metrics.finishTopY || 0;
     var items = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
     var itemById = {};
     items.forEach(function(it) { itemById[it.id] = it; });
@@ -310,13 +343,15 @@
     plumbing.stubs.forEach(function(st) {
       var it = itemById[st.fixtureId];
       if (!it) return; // Fixture deleted
-      var recomputed = computeStubForFixture(it, finFloorY, st);
+      var hr = resolveItemHostRoom(it, info);
+      var fy = getItemFloorY(hr, info);
+      var recomputed = computeStubForFixture(it, fy, st, hr);
       if (recomputed) updated.push(recomputed);
     });
     plumbing.stubs = updated;
   }
 
-  // ---- 2. Live Floor Joist Clash Detection (Synced with v27 construction-stack.js) ----
+  // ---- 2. Live Floor Joist Clash Detection (Whole-Suite Continuous Joists!) ----
   function evaluateJoistClashes() {
     var clashes = [];
     if (!room.isCustomRoom) { lastClashes = []; return clashes; }
@@ -330,9 +365,12 @@
       if (!st || !st.hasFloorPenetration) return;
       var pipeRad = PIPE_RADIUS[st.drainSize] || 1.0;
       var clearance = st.drainSize === '3' ? 0.75 : 0.50;
+      var rmPrefix = (info.isMulti && st.roomName) ? (st.roomName + ' — ') : '';
       penetrations.push({
         id: st.id,
-        label: st.label + ' drain (' + st.drainSize + '")',
+        roomId: st.roomId || 'room-1',
+        roomName: st.roomName || '',
+        label: rmPrefix + st.label + ' drain (' + st.drainSize + '")',
         x: st.drainX,
         z: st.drainZ,
         threshold: joistHalfW + pipeRad + clearance
@@ -344,6 +382,8 @@
       var sRad = plumbing.stack.size === 4 ? 2.25 : 1.75;
       penetrations.push({
         id: 'main-stack',
+        roomId: '',
+        roomName: '',
         label: 'Main ' + plumbing.stack.size + '" Soil Stack',
         x: plumbing.stack.x,
         z: plumbing.stack.z,
@@ -357,11 +397,9 @@
         var jl = jLines[i];
         var dist, withinSpan;
         if (jl.axis === 'z') {
-          // N-S joist at X = jl.x1, spanning [z1, z2]
           dist = Math.abs(pen.x - jl.x1);
           withinSpan = pen.z >= Math.min(jl.z1, jl.z2) - 2 && pen.z <= Math.max(jl.z1, jl.z2) + 2;
         } else {
-          // E-W joist at Z = jl.z1, spanning [x1, x2]
           dist = Math.abs(pen.z - jl.z1);
           withinSpan = pen.x >= Math.min(jl.x1, jl.x2) - 2 && pen.x <= Math.max(jl.x1, jl.x2) + 2;
         }
@@ -374,14 +412,17 @@
       if (bestHit) {
         var needed = Math.ceil((pen.threshold - bestHit.dist + 0.5) * 2) / 2;
         var axisWord = jDir === 'ns' ? 'left/right' : 'forward/back';
+        var jWord = info.isMulti ? 'Suite Joist #' : 'Joist #';
         clashes.push({
           id: pen.id,
+          roomId: pen.roomId,
+          roomName: pen.roomName,
           label: pen.label,
           joistNumber: bestHit.idx,
           x: pen.x,
           z: pen.z,
           shiftIn: needed,
-          message: '⚠️ ' + pen.label + ' clashes with Joist #' + bestHit.idx + ' — shift ' + needed + '" ' + axisWord + ' or flip joist direction'
+          message: '⚠️ ' + pen.label + ' clashes with ' + jWord + bestHit.idx + ' — shift ' + needed + '" ' + axisWord + ' or flip joist direction'
         });
       }
     });
@@ -650,147 +691,57 @@
     return segs.filter(function(s) { return (s[1] - s[0]) >= 6.0; });
   }
 
-  function computeRadiantControlPos(finFloorY) {
-    var hw = (room.W || 144) / 2, hd = (room.D || 120) / 2;
-    var cut = room.getCutoutRect ? room.getCutoutRect() : null;
+  function computeRadiantControlPosForRoom(r, finFloorY) {
+    var x0 = r.x - r.w / 2, x1 = r.x + r.w / 2;
+    var z0 = r.z - r.d / 2, z1 = r.z + r.d / 2;
+    var cut = (TV.MultiRoom && TV.MultiRoom.getRoomCutoutRect) ? TV.MultiRoom.getRoomCutoutRect(r) : (room.getCutoutRect ? room.getCutoutRect() : null);
     var off = Number(radiant.controlOffset) || 0;
     var w = radiant.controlWall || 'back';
     var cy = radiant.system === 'electric' ? (finFloorY + 52) : (finFloorY + 20);
-    var x = 0, z = -hd + 0.5, rotY = 0;
+    var x = r.x, z = z0 + 0.6, rotY = 0;
     if (w === 'back') {
-      var xMax = (cut && cut.corner === 'back-right') ? cut.xMin - 8 : hw - 8;
-      var xMin = (cut && cut.corner === 'back-left') ? cut.xMax + 8 : -hw + 8;
+      var xMax = (cut && cut.corner === 'back-right') ? cut.xMin - 8 : x1 - 8;
+      var xMin = (cut && cut.corner === 'back-left') ? cut.xMax + 8 : x0 + 8;
       x = Math.max(xMin, Math.min(xMax, (xMin + xMax) / 2 + off));
-      z = -hd + 0.6; rotY = 0;
+      z = z0 + 0.6; rotY = 0;
     } else if (w === 'front') {
-      var fxMax = (cut && cut.corner === 'front-right') ? cut.xMin - 8 : hw - 8;
-      var fxMin = (cut && cut.corner === 'front-left') ? cut.xMax + 8 : -hw + 8;
+      var fxMax = (cut && cut.corner === 'front-right') ? cut.xMin - 8 : x1 - 8;
+      var fxMin = (cut && cut.corner === 'front-left') ? cut.xMax + 8 : x0 + 8;
       x = Math.max(fxMin, Math.min(fxMax, (fxMin + fxMax) / 2 + off));
-      z = hd - 0.6; rotY = Math.PI;
+      z = z1 - 0.6; rotY = Math.PI;
     } else if (w === 'left') {
-      var lzMin = (cut && cut.corner === 'back-left') ? cut.zMax + 8 : -hd + 8;
-      var lzMax = (cut && cut.corner === 'front-left') ? cut.zMin - 8 : hd - 8;
+      var lzMin = (cut && cut.corner === 'back-left') ? cut.zMax + 8 : z0 + 8;
+      var lzMax = (cut && cut.corner === 'front-left') ? cut.zMin - 8 : z1 - 8;
       z = Math.max(lzMin, Math.min(lzMax, (lzMin + lzMax) / 2 + off));
-      x = -hw + 0.6; rotY = Math.PI / 2;
+      x = x0 + 0.6; rotY = Math.PI / 2;
     } else {
-      var rzMin = (cut && cut.corner === 'back-right') ? cut.zMax + 8 : -hd + 8;
-      var rzMax = (cut && cut.corner === 'front-right') ? cut.zMin - 8 : hd - 8;
+      var rzMin = (cut && cut.corner === 'back-right') ? cut.zMax + 8 : z0 + 8;
+      var rzMax = (cut && cut.corner === 'front-right') ? cut.zMin - 8 : z1 - 8;
       z = Math.max(rzMin, Math.min(rzMax, (rzMin + rzMax) / 2 + off));
-      x = hw - 0.6; rotY = -Math.PI / 2;
+      x = x1 - 0.6; rotY = -Math.PI / 2;
     }
     return { x: x, y: cy, z: z, rotY: rotY };
   }
 
   function buildRadiant3D() {
     clearGroup(gRadiant);
-    lastRadiantCalc = { segments: [], controlPos: null, netSqFt: 0, linearFt: 0, watts: 0, btuHr: 0, loops: 0, exclusions: [] };
+    lastRadiantCalc = { segments: [], controlPos: null, controlPositions: [], zones: [], netSqFt: 0, linearFt: 0, watts: 0, btuHr: 0, loops: 0, exclusions: [] };
 
     if (!room.isCustomRoom || !radiant.enabled) return;
 
     var info = getStackInfo();
-    var m = info.metrics;
-    var cut = info.cut;
-    var jDir = (m.stack && m.stack.joistDir) || 'ew';
-    var hw = (room.W || 144) / 2, hd = (room.D || 120) / 2;
+    var mSuite = info.metrics;
+    var jDir = (mSuite.stack && mSuite.stack.joistDir) || 'ew';
     var sp = Math.max(3, Math.min(8, Number(radiant.spacing) || 4));
     var sb = Math.max(3, Math.min(6, Number(radiant.setback) || 4));
     var isHydronicUnder = (radiant.system === 'hydronic' && radiant.hydronicPlacement === 'under-subfloor');
-    var loopY = isHydronicUnder ? (-m.subfloorT - 0.55) : (m.underTopY + 0.14);
     var tubeR = radiant.system === 'electric' ? 0.16 : 0.30;
+    var runAlongZ = isHydronicUnder ? (jDir === 'ns') : false;
 
     var exclusions = getRadiantExclusionRects();
-    var ctrl = computeRadiantControlPos(m.finishTopY);
-    lastRadiantCalc.exclusions = exclusions;
-    lastRadiantCalc.controlPos = ctrl;
-
-    // Build scanline passes (if Hydronic Under-Subfloor, align strictly parallel to joist bays!)
-    var runAlongZ = isHydronicUnder ? (jDir === 'ns') : false;
-    var scanCoords = [];
-    if (isHydronicUnder && info.jLines && info.jLines.length) {
-      // Place 2 parallel PEX runs inside each joist bay between adjacent joists/rims
-      var edges = [];
-      if (runAlongZ) {
-        edges.push(-hw + 1.5);
-        info.jLines.forEach(function(jl) { edges.push(jl.x1); });
-        edges.push(hw - 1.5);
-      } else {
-        edges.push(-hd + 1.5);
-        info.jLines.forEach(function(jl) { edges.push(jl.z1); });
-        edges.push(hd - 1.5);
-      }
-      edges.sort(function(a, b) { return a - b; });
-      for (var ei = 0; ei < edges.length - 1; ei++) {
-        var b0 = edges[ei], b1 = edges[ei + 1], bw = b1 - b0;
-        if (bw < 6) continue;
-        var passes = Math.max(2, Math.min(3, Math.floor((bw - 3) / sp)));
-        for (var p = 0; p < passes; p++) {
-          scanCoords.push(b0 + (bw * (p + 1)) / (passes + 1));
-        }
-      }
-    } else {
-      var cMin = (runAlongZ ? -hw : -hd) + sb;
-      var cMax = (runAlongZ ? hw : hd) - sb;
-      for (var sc = cMin; sc <= cMax + 0.01; sc += sp) scanCoords.push(sc);
-    }
-
-    var allSegs = []; // [{ x1, z1, x2, z2, len }]
-    var prevRowSegs = [];
-    var totalLenIn = 0;
-
-    scanCoords.forEach(function(coord, rIdx) {
-      var blocks = [];
-      // L-Cutout block (expanded by setback)
-      if (cut) {
-        if (runAlongZ) {
-          if (coord >= cut.xMin - sb && coord <= cut.xMax + sb) {
-            blocks.push([cut.zMin - sb, cut.zMax + sb]);
-          }
-        } else {
-          if (coord >= cut.zMin - sb && coord <= cut.zMax + sb) {
-            blocks.push([cut.xMin - sb, cut.xMax + sb]);
-          }
-        }
-      }
-      // Fixture auto-exclusions
-      exclusions.forEach(function(ex) {
-        if (runAlongZ) {
-          if (coord >= ex.xMin && coord <= ex.xMax) blocks.push([ex.zMin, ex.zMax]);
-        } else {
-          if (coord >= ex.zMin && coord <= ex.zMax) blocks.push([ex.xMin, ex.xMax]);
-        }
-      });
-
-      var spanMin = (runAlongZ ? -hd : -hw) + sb;
-      var spanMax = (runAlongZ ? hd : hw) - sb;
-      var valid = subtractIntervals(spanMin, spanMax, blocks);
-      var rowSegs = [];
-
-      valid.forEach(function(iv) {
-        var seg = runAlongZ
-          ? { x1: coord, z1: iv[0], x2: coord, z2: iv[1], len: iv[1] - iv[0], coord: coord, a: iv[0], b: iv[1] }
-          : { x1: iv[0], z1: coord, x2: iv[1], z2: coord, len: iv[1] - iv[0], coord: coord, a: iv[0], b: iv[1] };
-        allSegs.push(seg);
-        rowSegs.push(seg);
-        totalLenIn += seg.len;
-      });
-
-      // Serpentine U-turn connectors linking alternating ends to previous row
-      if (prevRowSegs.length && rowSegs.length) {
-        var useEnd = (rIdx % 2 === 1);
-        var sPrev = prevRowSegs[useEnd ? prevRowSegs.length - 1 : 0];
-        var sCur = rowSegs[useEnd ? rowSegs.length - 1 : 0];
-        var gap = Math.abs(sCur.coord - sPrev.coord);
-        if (gap <= sp * 2.2) {
-          var pA = useEnd ? [sPrev.x2, sPrev.z2] : [sPrev.x1, sPrev.z1];
-          var pB = useEnd ? [sCur.x2, sCur.z2] : [sCur.x1, sCur.z1];
-          if (Math.hypot(pB[0] - pA[0], pB[1] - pA[1]) <= Math.max(sp * 2.5, 18)) {
-            allSegs.push({ x1: pA[0], z1: pA[1], x2: pB[0], z2: pB[1], len: Math.hypot(pB[0] - pA[0], pB[1] - pA[1]), isTurn: true });
-            totalLenIn += Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
-          }
-        }
-      }
-      prevRowSegs = rowSegs;
-    });
+    var targetRooms = info.isMulti
+      ? info.rooms.filter(function(r) { return isRoomRadiantEnabled(r); })
+      : [{ id: 'room-1', name: 'Main Room', x: 0, z: 0, w: room.W || 144, d: room.D || 120, shape: (info.rs && info.rs.shape) || 'rectangle', cutout: info.rs && info.rs.cutout }];
 
     var matTube = new THREE.MeshStandardMaterial({
       color: radiant.system === 'electric' ? 0xf97316 : 0xe11d48,
@@ -800,79 +751,191 @@
     });
     var matAlum = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.72, roughness: 0.30 });
 
-    // Render heated runs (plus aluminum heat-transfer plates when Hydronic Under-Subfloor!)
-    allSegs.forEach(function(seg) {
-      addPipeSegment(gRadiant, [seg.x1, loopY, seg.z1], [seg.x2, loopY, seg.z2], tubeR, matTube);
-      if (isHydronicUnder && !seg.isTurn && seg.len > 8) {
-        var plateGeo = runAlongZ
-          ? new THREE.BoxGeometry(3.8, 0.08, seg.len - 2)
-          : new THREE.BoxGeometry(seg.len - 2, 0.08, 3.8);
-        var plate = new THREE.Mesh(plateGeo, matAlum);
-        plate.position.set((seg.x1 + seg.x2) / 2, -m.subfloorT - 0.12, (seg.z1 + seg.z2) / 2);
-        gRadiant.add(plate);
-      }
-    });
+    var allSegs = [];
+    var zones = [];
+    var ctrlPositions = [];
+    var sumSqFt = 0, sumLF = 0, sumWatts = 0, sumBtu = 0, sumLoops = 0;
 
-    // Lead-in feeder from nearest loop point up the wall to Thermostat / Manifold
-    if (allSegs.length) {
-      var nearest = allSegs[0];
-      var bestD = 1e9;
-      allSegs.forEach(function(sg) {
-        var d1 = Math.hypot(sg.x1 - ctrl.x, sg.z1 - ctrl.z);
-        if (d1 < bestD) { bestD = d1; nearest = sg; }
+    targetRooms.forEach(function(r) {
+      var rmM = (TV.ConstructionStack && TV.ConstructionStack.getRoomStackMetrics)
+        ? TV.ConstructionStack.getRoomStackMetrics(r, info.rs)
+        : mSuite;
+      var cut = info.isMulti ? (TV.MultiRoom ? TV.MultiRoom.getRoomCutoutRect(r) : null) : info.cut;
+      var rx0 = r.x - r.w / 2, rx1 = r.x + r.w / 2;
+      var rz0 = r.z - r.d / 2, rz1 = r.z + r.d / 2;
+      var loopY = isHydronicUnder ? (-rmM.subfloorT - 0.55) : (rmM.underTopY + 0.14);
+
+      var scanCoords = [];
+      if (isHydronicUnder && info.jLines && info.jLines.length) {
+        var edges = [runAlongZ ? (rx0 + 1.5) : (rz0 + 1.5), runAlongZ ? (rx1 - 1.5) : (rz1 - 1.5)];
+        info.jLines.forEach(function(jl) {
+          var cVal = runAlongZ ? jl.x1 : jl.z1;
+          var minE = runAlongZ ? (rx0 + 2) : (rz0 + 2);
+          var maxE = runAlongZ ? (rx1 - 2) : (rz1 - 2);
+          if (cVal > minE && cVal < maxE) edges.push(cVal);
+        });
+        edges.sort(function(a, b) { return a - b; });
+        for (var ei = 0; ei < edges.length - 1; ei++) {
+          var b0 = edges[ei], b1 = edges[ei + 1], bw = b1 - b0;
+          if (bw < 6) continue;
+          var passes = Math.max(2, Math.min(3, Math.floor((bw - 3) / sp)));
+          for (var p = 0; p < passes; p++) scanCoords.push(b0 + (bw * (p + 1)) / (passes + 1));
+        }
+      } else {
+        var cMin = (runAlongZ ? rx0 : rz0) + sb;
+        var cMax = (runAlongZ ? rx1 : rz1) - sb;
+        for (var sc = cMin; sc <= cMax + 0.01; sc += sp) scanCoords.push(sc);
+      }
+
+      var rmSegs = [];
+      var prevRowSegs = [];
+      var rmLenIn = 0;
+      var rmExclHit = 0;
+      exclusions.forEach(function(ex) {
+        if (ex.xMax > rx0 && ex.xMin < rx1 && ex.zMax > rz0 && ex.zMin < rz1) rmExclHit++;
       });
-      var leadPts = [
-        [nearest.x1, loopY, nearest.z1],
-        [ctrl.x, loopY, ctrl.z],
-        [ctrl.x, ctrl.y, ctrl.z]
-      ];
-      addPolylinePipe(gRadiant, leadPts, tubeR * 1.15, matTube);
-      if (radiant.system === 'hydronic') {
-        var retMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.35 });
-        addPolylinePipe(gRadiant, [
-          [nearest.x2, loopY, nearest.z2],
-          [ctrl.x + 2.5, loopY, ctrl.z],
-          [ctrl.x + 2.5, ctrl.y, ctrl.z]
-        ], tubeR * 1.15, retMat);
+
+      scanCoords.forEach(function(coord, rIdx) {
+        var blocks = [];
+        if (cut) {
+          if (runAlongZ) {
+            if (coord >= cut.xMin - sb && coord <= cut.xMax + sb) blocks.push([cut.zMin - sb, cut.zMax + sb]);
+          } else {
+            if (coord >= cut.zMin - sb && coord <= cut.zMax + sb) blocks.push([cut.xMin - sb, cut.xMax + sb]);
+          }
+        }
+        exclusions.forEach(function(ex) {
+          if (runAlongZ) {
+            if (coord >= ex.xMin && coord <= ex.xMax) blocks.push([ex.zMin, ex.zMax]);
+          } else {
+            if (coord >= ex.zMin && coord <= ex.zMax) blocks.push([ex.xMin, ex.xMax]);
+          }
+        });
+
+        var spanMin = (runAlongZ ? rz0 : rx0) + sb;
+        var spanMax = (runAlongZ ? rz1 : rx1) - sb;
+        var valid = subtractIntervals(spanMin, spanMax, blocks);
+        var rowSegs = [];
+
+        valid.forEach(function(iv) {
+          var seg = runAlongZ
+            ? { x1: coord, z1: iv[0], x2: coord, z2: iv[1], len: iv[1] - iv[0], coord: coord, a: iv[0], b: iv[1], roomId: r.id }
+            : { x1: iv[0], z1: coord, x2: iv[1], z2: coord, len: iv[1] - iv[0], coord: coord, a: iv[0], b: iv[1], roomId: r.id };
+          rmSegs.push(seg);
+          allSegs.push(seg);
+          rowSegs.push(seg);
+          rmLenIn += seg.len;
+        });
+
+        if (prevRowSegs.length && rowSegs.length) {
+          var useEnd = (rIdx % 2 === 1);
+          var sPrev = prevRowSegs[useEnd ? prevRowSegs.length - 1 : 0];
+          var sCur = rowSegs[useEnd ? rowSegs.length - 1 : 0];
+          var gap = Math.abs(sCur.coord - sPrev.coord);
+          if (gap <= sp * 2.2) {
+            var pA = useEnd ? [sPrev.x2, sPrev.z2] : [sPrev.x1, sPrev.z1];
+            var pB = useEnd ? [sCur.x2, sCur.z2] : [sCur.x1, sCur.z1];
+            var tLen = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
+            if (tLen <= Math.max(sp * 2.5, 18)) {
+              var tSeg = { x1: pA[0], z1: pA[1], x2: pB[0], z2: pB[1], len: tLen, isTurn: true, roomId: r.id };
+              rmSegs.push(tSeg);
+              allSegs.push(tSeg);
+              rmLenIn += tLen;
+            }
+          }
+        }
+        prevRowSegs = rowSegs;
+      });
+
+      // Render this zone's heated runs (+ aluminum heat-transfer plates for hydronic under-subfloor)
+      rmSegs.forEach(function(seg) {
+        addPipeSegment(gRadiant, [seg.x1, loopY, seg.z1], [seg.x2, loopY, seg.z2], tubeR, matTube);
+        if (isHydronicUnder && !seg.isTurn && seg.len > 8) {
+          var plateGeo = runAlongZ
+            ? new THREE.BoxGeometry(3.8, 0.08, seg.len - 2)
+            : new THREE.BoxGeometry(seg.len - 2, 0.08, 3.8);
+          var plate = new THREE.Mesh(plateGeo, matAlum);
+          plate.position.set((seg.x1 + seg.x2) / 2, -rmM.subfloorT - 0.12, (seg.z1 + seg.z2) / 2);
+          gRadiant.add(plate);
+        }
+      });
+
+      // Control unit (per-room Thermostat for Electric, shared Manifold on first heated room for Hydronic)
+      var ctrl = computeRadiantControlPosForRoom(r, rmM.finishTopY);
+      if (radiant.system === 'electric' || ctrlPositions.length === 0) {
+        ctrlPositions.push(Object.assign({}, ctrl, { roomId: r.id, roomName: r.name }));
+        var ctrlGrp = new THREE.Group();
+        ctrlGrp.position.set(ctrl.x, ctrl.y, ctrl.z);
+        ctrlGrp.rotation.y = ctrl.rotY;
+        if (radiant.system === 'electric') {
+          var tBody = new THREE.Mesh(new THREE.BoxGeometry(3.6, 5.2, 1.0), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+          var tScr = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 0.2), new THREE.MeshBasicMaterial({ color: 0x0ea5e9 }));
+          tScr.position.set(0, 0.8, 0.5);
+          ctrlGrp.add(tBody, tScr);
+        } else {
+          var mBack = new THREE.Mesh(new THREE.BoxGeometry(14, 12, 1.0), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+          var mSupply = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 11, 12), new THREE.MeshStandardMaterial({ color: 0xd4a94e, metalness: 0.8, roughness: 0.25 }));
+          mSupply.rotation.z = Math.PI / 2; mSupply.position.set(0, 2.8, 1.4);
+          var mReturn = mSupply.clone(); mReturn.position.set(0, -2.2, 1.4);
+          ctrlGrp.add(mBack, mSupply, mReturn);
+        }
+        gRadiant.add(ctrlGrp);
       }
-    }
 
-    // Wall-Mounted Control Unit: Digital GFCI Thermostat (Electric) or Brass Radiant Manifold (Hydronic)
-    var ctrlGrp = new THREE.Group();
-    ctrlGrp.position.set(ctrl.x, ctrl.y, ctrl.z);
-    ctrlGrp.rotation.y = ctrl.rotY;
-    if (radiant.system === 'electric') {
-      var tBody = new THREE.Mesh(new THREE.BoxGeometry(3.6, 5.2, 1.0), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
-      var tScr = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 0.2), new THREE.MeshBasicMaterial({ color: 0x0ea5e9 }));
-      tScr.position.set(0, 0.8, 0.5);
-      ctrlGrp.add(tBody, tScr);
-    } else {
-      var mBack = new THREE.Mesh(new THREE.BoxGeometry(14, 12, 1.0), new THREE.MeshLambertMaterial({ color: 0x334155 }));
-      var mSupply = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 11, 12), new THREE.MeshStandardMaterial({ color: 0xd4a94e, metalness: 0.8, roughness: 0.25 }));
-      mSupply.rotation.z = Math.PI / 2; mSupply.position.set(0, 2.8, 1.4);
-      var mReturn = mSupply.clone(); mReturn.position.set(0, -2.2, 1.4);
-      ctrlGrp.add(mBack, mSupply, mReturn);
-    }
-    gRadiant.add(ctrlGrp);
+      var targetCtrl = radiant.system === 'electric' ? ctrl : ctrlPositions[0];
+      if (rmSegs.length && targetCtrl) {
+        var nearest = rmSegs[0], bestD = 1e9;
+        rmSegs.forEach(function(sg) {
+          var d1 = Math.hypot(sg.x1 - targetCtrl.x, sg.z1 - targetCtrl.z);
+          if (d1 < bestD) { bestD = d1; nearest = sg; }
+        });
+        addPolylinePipe(gRadiant, [
+          [nearest.x1, loopY, nearest.z1],
+          [targetCtrl.x, loopY, targetCtrl.z],
+          [targetCtrl.x, targetCtrl.y, targetCtrl.z]
+        ], tubeR * 1.15, matTube);
+        if (radiant.system === 'hydronic') {
+          var retMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.35 });
+          addPolylinePipe(gRadiant, [
+            [nearest.x2, loopY, nearest.z2],
+            [targetCtrl.x + 2.5, loopY, targetCtrl.z],
+            [targetCtrl.x + 2.5, targetCtrl.y, targetCtrl.z]
+          ], tubeR * 1.15, retMat);
+        }
+      }
 
-    // Engineering Metrics (Net Heated Area, Cable/PEX Linear Ft, Watts / BTU)
-    var effectiveSpacing = isHydronicUnder ? Math.max(6, sp) : sp;
-    var heatedRunIn = 0;
-    allSegs.forEach(function(s) { if (!s.isTurn) heatedRunIn += s.len; });
-    var netSqFt = +((heatedRunIn * effectiveSpacing) / 144).toFixed(1);
-    var linearFt = Math.round((totalLenIn + 48) / 12);
-    var watts = Math.round(netSqFt * 12.5);
-    var btuHr = Math.round(netSqFt * 28);
-    var loops = Math.max(1, Math.ceil(linearFt / 250));
+      var effSp = isHydronicUnder ? Math.max(6, sp) : sp;
+      var heatedRunIn = 0;
+      rmSegs.forEach(function(s) { if (!s.isTurn) heatedRunIn += s.len; });
+      var zSqFt = +((heatedRunIn * effSp) / 144).toFixed(1);
+      var zLF = rmSegs.length ? Math.round((rmLenIn + 48) / 12) : 0;
+      var zWatts = Math.round(zSqFt * 12.5);
+      var zBtu = Math.round(zSqFt * 28);
+      var zLoops = zLF > 0 ? Math.max(1, Math.ceil(zLF / 250)) : 0;
+
+      sumSqFt += zSqFt; sumLF += zLF; sumWatts += zWatts; sumBtu += zBtu; sumLoops += zLoops;
+      zones.push({
+        roomId: r.id,
+        roomName: r.name,
+        netSqFt: zSqFt,
+        linearFt: zLF,
+        watts: zWatts,
+        btuHr: zBtu,
+        loops: zLoops,
+        exclusionsCount: rmExclHit
+      });
+    });
 
     lastRadiantCalc = {
       segments: allSegs,
-      controlPos: ctrl,
-      netSqFt: netSqFt,
-      linearFt: linearFt,
-      watts: watts,
-      btuHr: btuHr,
-      loops: loops,
+      controlPos: ctrlPositions[0] || null,
+      controlPositions: ctrlPositions,
+      zones: zones,
+      netSqFt: +sumSqFt.toFixed(1),
+      linearFt: sumLF,
+      watts: sumWatts,
+      btuHr: sumBtu,
+      loops: sumLoops,
       exclusions: exclusions
     };
   }
@@ -905,16 +968,18 @@
           ? '<div style="padding:5px 8px;border-radius:6px;background:rgba(34,197,94,0.14);border:1px solid rgba(34,197,94,0.35);font-size:10.5px;color:#86efac;margin-bottom:6px;">✅ Zero floor joist clashes detected!</div>'
           : '');
 
+    var infoUI = getStackInfo();
     var stubRowsHtml = plumbing.stubs.length
       ? plumbing.stubs.map(function(st, idx) {
           var tags = [];
           if (st.hotStubs && st.hotStubs.length) tags.push('🔴 Hot');
           if (st.coldStubs && st.coldStubs.length) tags.push('🔵 Cold');
           if (st.drainSize && st.drainSize !== '0') tags.push('⚫ ' + st.drainSize + '" DWV');
+          var rmTag = (infoUI.isMulti && st.roomName) ? ('<span style="color:#7dd3fc;font-weight:600;">' + escHtml(st.roomName) + ' • </span>') : '';
           return (
             '<div class="proj-card" data-stub-idx="' + idx + '" style="margin-bottom:5px;padding:6px;">' +
               '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
-                '<strong style="font-size:11px;">' + escHtml(st.label) + '</strong>' +
+                '<strong style="font-size:11px;">' + rmTag + escHtml(st.label) + '</strong>' +
                 '<span style="font-size:9.5px;color:var(--muted);">' + tags.join(' • ') + '</span>' +
               '</div>' +
               '<div class="dim-grid" style="grid-template-columns:1fr 1fr auto;gap:4px;align-items:end;">' +
@@ -938,12 +1003,33 @@
         }).join('')
       : '';
 
+    var radZonesPickerHtml = (infoUI.isMulti && infoUI.rooms && infoUI.rooms.length >= 2) ? (
+      '<div style="margin:5px 0 6px;padding:6px;border-radius:6px;background:rgba(15,23,42,0.5);border:1px solid var(--panel-border);">' +
+        '<div style="font-size:10px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:4px;">Heated Rooms (Multi-Zone)</div>' +
+        '<div class="cs-layer-grid">' +
+          infoUI.rooms.map(function(rm) {
+            var on = isRoomRadiantEnabled(rm);
+            return '<label><input type="checkbox" class="rd-zone-cb" data-rd-room="' + escHtml(rm.id) + '"' + (on ? ' checked' : '') + ' /> ' + escHtml(rm.name) + '</label>';
+          }).join('') +
+        '</div>' +
+      '</div>'
+    ) : '';
+
+    var perZoneBreakdownHtml = (radiant.enabled && infoUI.isMulti && lastRadiantCalc.zones && lastRadiantCalc.zones.length)
+      ? '<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.2);font-size:10px;color:#cbd5e1;">' +
+          lastRadiantCalc.zones.map(function(z) {
+            return '<div>• <strong>' + escHtml(z.roomName) + ':</strong> ' + z.netSqFt + ' sq ft (~' + z.linearFt + ' LF)</div>';
+          }).join('') +
+        '</div>'
+      : '';
+
     var radStatsHtml = radiant.enabled ? (
       '<div class="cs-stack-readout" style="margin-top:6px;">' +
-        '<div>Net Heated Area: <strong>' + lastRadiantCalc.netSqFt + ' sq ft</strong> • Est. Length: <strong>~' + lastRadiantCalc.linearFt + ' LF</strong></div>' +
+        '<div>' + (infoUI.isMulti ? 'Suite Heated Area' : 'Net Heated Area') + ': <strong>' + lastRadiantCalc.netSqFt + ' sq ft</strong> • Est. Length: <strong>~' + lastRadiantCalc.linearFt + ' LF</strong></div>' +
         (radiant.system === 'electric'
           ? '<div>Load: <strong>' + lastRadiantCalc.watts + ' W</strong> (' + (lastRadiantCalc.watts / radiant.voltage).toFixed(1) + 'A @ ' + radiant.voltage + 'V Dedicated GFCI)</div>'
           : '<div>Output: <strong>~' + lastRadiantCalc.btuHr + ' BTU/hr</strong> • <strong>' + lastRadiantCalc.loops + '</strong> × 1/2" PEX-A loop' + (lastRadiantCalc.loops === 1 ? '' : 's') + '</div>') +
+        perZoneBreakdownHtml +
         '<div style="font-size:9.5px;color:#93c5fd;margin-top:2px;">Auto-excluded ' + lastRadiantCalc.exclusions.length + ' fixture footprint' + (lastRadiantCalc.exclusions.length === 1 ? '' : 's') + '</div>' +
       '</div>'
     ) : '';
@@ -1080,6 +1166,7 @@
           '</select>' +
         '</div>' +
         '<label class="toggle-row" style="font-size:10.5px;padding:3px 0;"><input type="checkbox" id="rd-inc-shower"' + (radiant.includeShowerFloor ? ' checked' : '') + ' /> Include heated walk-in shower floor</label>' +
+        radZonesPickerHtml +
         radStatsHtml +
       '</div>';
 
@@ -1178,6 +1265,15 @@
     document.getElementById('rd-setback').onchange = function() { radiant.setback = Number(this.value) || 4; rebuildAll(); notifyChanged(); };
     document.getElementById('rd-ctrl-wall').onchange = function() { radiant.controlWall = this.value; rebuildAll(); notifyChanged(); };
     document.getElementById('rd-inc-shower').onchange = function() { radiant.includeShowerFloor = this.checked; rebuildAll(); notifyChanged(); };
+    host.querySelectorAll('.rd-zone-cb').forEach(function(cb) {
+      cb.onchange = function() {
+        radiant.roomZones = Object.assign({}, radiant.roomZones || {});
+        radiant.roomZones[cb.getAttribute('data-rd-room')] = cb.checked;
+        if (cb.checked && !radiant.enabled) radiant.enabled = true;
+        rebuildAll();
+        notifyChanged();
+      };
+    });
   }
 
   // ---- 7. Export / Load State (KV Persistence) & Blueprint Data ----
@@ -1195,6 +1291,7 @@
     if (!Array.isArray(plumbing.customRuns)) plumbing.customRuns = [];
 
     radiant = Object.assign(defaultRadiant(), (rState && typeof rState === 'object') ? JSON.parse(JSON.stringify(rState)) : {});
+    if (!radiant.roomZones || typeof radiant.roomZones !== 'object') radiant.roomZones = {};
     syncExistingStubsWithMovedFixtures();
     rebuildAll();
   }
@@ -1206,8 +1303,9 @@
     if (plumbing.stubs.length || plumbing.customRuns.length) {
       specParts.push('PLUMBING: ' + supShort + ' + ' + dwvShort);
     }
-    if (radiant.enabled) {
-      specParts.push('RADIANT: ' + (radiant.system === 'electric' ? 'ELECTRIC' : 'HYDRONIC PEX') + ' ' + lastRadiantCalc.netSqFt + ' SQ FT / ~' + lastRadiantCalc.linearFt + ' LF');
+    if (radiant.enabled && lastRadiantCalc.netSqFt > 0) {
+      var zCnt = (lastRadiantCalc.zones && lastRadiantCalc.zones.length > 1) ? (lastRadiantCalc.zones.length + ' ZONES • ') : '';
+      specParts.push('RADIANT: ' + (radiant.system === 'electric' ? 'ELECTRIC ' : 'HYDRONIC PEX ') + zCnt + lastRadiantCalc.netSqFt + ' SQ FT / ~' + lastRadiantCalc.linearFt + ' LF');
     }
     return {
       plumbing: plumbing,

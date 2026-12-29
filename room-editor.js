@@ -287,6 +287,7 @@
             hinge: 'left'
           });
         }
+        var isWetFloor = ['tile', 'large-tile', 'stone', 'checkerboard', 'terrazzo'].indexOf(state.floorType || '') >= 0;
         nextRooms.push({
           id: newId,
           name: (state.name || 'Adjacent Room').trim().slice(0, 36),
@@ -295,6 +296,9 @@
           shape: 'rectangle', cutout: null,
           wallMaterial: 'paint', wallColor: state.wallColor || '#ece8e0', wallSwatch: null,
           floorType: state.floorType || 'hardwood', floorColor: '', floorSwatch: null,
+          underlayment: isWetFloor ? 'ditra' : 'none',
+          wallSubstrate: isWetFloor ? 'greenboard' : 'drywall-12',
+          wallSubstrateOverrides: {},
           trimColor: host.trimColor || '#ffffff', trimFinishes: host.trimFinishes ? JSON.parse(JSON.stringify(host.trimFinishes)) : null,
           accentWall: null,
           openings: initOpenings,
@@ -540,7 +544,15 @@
 
     var CS = TV.ConstructionStack;
     var csStack = CS ? CS.normalizeStack(spec.constructionStack) : null;
-    var csMetrics = CS ? CS.getStackMetrics(spec) : null;
+    var csRoomMetrics = (CS && CS.getRoomStackMetrics) ? CS.getRoomStackMetrics(spec, getFullSpec() || spec) : (CS ? CS.getStackMetrics(spec) : null);
+    var csMetrics = csRoomMetrics;
+    var activeUnderlayKey = csRoomMetrics ? csRoomMetrics.underlaymentKey : (csStack ? csStack.underlayment : 'none');
+    var activeWallSubKey = csRoomMetrics ? csRoomMetrics.wallSubstrateKey : (csStack ? csStack.wallSubstrate : 'drywall-12');
+    var activeWallSubOvs = (spec.wallSubstrateOverrides && typeof spec.wallSubstrateOverrides === 'object')
+      ? spec.wallSubstrateOverrides
+      : (csStack ? csStack.wallSubstrateOverrides : {});
+    var isMultiNow = !!(TV.MultiRoom && TV.MultiRoom.isMultiRoom(getFullSpec() || spec));
+    var activeRoomTag = isMultiNow ? (' (' + (spec.name || 'Room') + ')') : '';
     syncCustomStageBar(csStack ? csStack.stage : 'finished');
 
     var csWallOptions = [
@@ -558,11 +570,11 @@
     });
 
     var csOverridesHtml = '';
-    if (csStack && csStack.wallSubstrateOverrides) {
-      var ovKeys = Object.keys(csStack.wallSubstrateOverrides);
+    if (csStack && activeWallSubOvs) {
+      var ovKeys = Object.keys(activeWallSubOvs);
       if (ovKeys.length) {
         csOverridesHtml = '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;">' + ovKeys.map(function(wk) {
-          var subCode = csStack.wallSubstrateOverrides[wk];
+          var subCode = activeWallSubOvs[wk];
           var subShort = (CS.SUBSTRATE_SPECS[subCode] && CS.SUBSTRATE_SPECS[subCode].short) || subCode;
           var wLabel = wk;
           for (var wi = 0; wi < csWallOptions.length; wi++) {
@@ -633,14 +645,14 @@
               }).join('') +
             '</select>' +
           '</div>' +
-          '<div class="door-cfg-row"><label>Underlayment</label>' +
+          '<div class="door-cfg-row"><label>Underlayment' + escHtml(activeRoomTag) + '</label>' +
             '<select class="select-input" id="cs-underlay">' +
               Object.keys(CS.UNDERLAY_SPECS).map(function(k) {
-                return '<option value="' + k + '"' + (csStack.underlayment === k ? ' selected' : '') + '>' + escHtml(CS.UNDERLAY_SPECS[k].label) + '</option>';
+                return '<option value="' + k + '"' + (activeUnderlayKey === k ? ' selected' : '') + '>' + escHtml(CS.UNDERLAY_SPECS[k].label) + '</option>';
               }).join('') +
             '</select>' +
           '</div>' +
-          '<div class="cs-stack-readout">Floor Assembly: <strong>' + csMetrics.totalFloorDepth.toFixed(2) + '"</strong> total • Finish Top: <strong>+' + csMetrics.finishTopY.toFixed(2) + '"</strong> above subfloor</div>' +
+          '<div class="cs-stack-readout">Floor Assembly' + escHtml(activeRoomTag) + ': <strong>' + csMetrics.totalFloorDepth.toFixed(2) + '"</strong> total • Finish Top: <strong>+' + csMetrics.finishTopY.toFixed(2) + '"</strong> above subfloor</div>' +
         '</div>' +
         '<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--panel-border);">' +
           '<div style="font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Wall Assembly Stack</div>' +
@@ -659,10 +671,10 @@
               '</select>' +
             '</label>' +
           '</div>' +
-          '<div class="door-cfg-row"><label>Default Backing</label>' +
+          '<div class="door-cfg-row"><label>Backing' + escHtml(activeRoomTag) + '</label>' +
             '<select class="select-input" id="cs-wall-sub">' +
               Object.keys(CS.SUBSTRATE_SPECS).map(function(k) {
-                return '<option value="' + k + '"' + (csStack.wallSubstrate === k ? ' selected' : '') + '>' + escHtml(CS.SUBSTRATE_SPECS[k].label) + '</option>';
+                return '<option value="' + k + '"' + (activeWallSubKey === k ? ' selected' : '') + '>' + escHtml(CS.SUBSTRATE_SPECS[k].label) + '</option>';
               }).join('') +
             '</select>' +
           '</div>' +
@@ -1056,10 +1068,34 @@
       bindStackSelect('cs-joist-oc', 'joistSpacing', Number, false);
       bindStackSelect('cs-joist-dir', 'joistDir', null, false);
       bindStackSelect('cs-subfloor', 'subfloor', null, true);
-      bindStackSelect('cs-underlay', 'underlayment', null, true);
+      var ulEl = document.getElementById('cs-underlay');
+      if (ulEl) {
+        ulEl.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.underlayment = this.value;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          var fullSp = getFullSpec();
+          if (!TV.MultiRoom || !TV.MultiRoom.isMultiRoom(fullSp) || TV.MultiRoom.getActiveRoomId(fullSp) === 'room-1') {
+            s.constructionStack.underlayment = this.value;
+          }
+          commitSpec(s, true);
+        };
+      }
       bindStackSelect('cs-stud-size', 'studSize', null, false);
       bindStackSelect('cs-stud-oc', 'studSpacing', Number, false);
-      bindStackSelect('cs-wall-sub', 'wallSubstrate', null, false);
+      var wsEl = document.getElementById('cs-wall-sub');
+      if (wsEl) {
+        wsEl.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.wallSubstrate = this.value;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          var fullSp = getFullSpec();
+          if (!TV.MultiRoom || !TV.MultiRoom.isMultiRoom(fullSp) || TV.MultiRoom.getActiveRoomId(fullSp) === 'room-1') {
+            s.constructionStack.wallSubstrate = this.value;
+          }
+          commitSpec(s, false);
+        };
+      }
 
       var ovBtn = document.getElementById('cs-ov-apply');
       if (ovBtn) {
@@ -1068,8 +1104,14 @@
           var mVal = document.getElementById('cs-ov-mat').value;
           var s = getSpec(); if (!s) return;
           s.constructionStack = CS.normalizeStack(s.constructionStack);
-          if (!mVal) delete s.constructionStack.wallSubstrateOverrides[wKey];
-          else s.constructionStack.wallSubstrateOverrides[wKey] = mVal;
+          s.wallSubstrateOverrides = Object.assign({}, s.wallSubstrateOverrides || {});
+          if (!mVal) delete s.wallSubstrateOverrides[wKey];
+          else s.wallSubstrateOverrides[wKey] = mVal;
+          var fullSp = getFullSpec();
+          if (!TV.MultiRoom || !TV.MultiRoom.isMultiRoom(fullSp) || TV.MultiRoom.getActiveRoomId(fullSp) === 'room-1') {
+            if (!mVal) delete s.constructionStack.wallSubstrateOverrides[wKey];
+            else s.constructionStack.wallSubstrateOverrides[wKey] = mVal;
+          }
           commitSpec(s, true);
         };
       }
@@ -1078,7 +1120,11 @@
           var wk = db.getAttribute('data-ov-wall');
           var s = getSpec(); if (!s) return;
           s.constructionStack = CS.normalizeStack(s.constructionStack);
-          delete s.constructionStack.wallSubstrateOverrides[wk];
+          if (s.wallSubstrateOverrides) delete s.wallSubstrateOverrides[wk];
+          var fullSp = getFullSpec();
+          if (!TV.MultiRoom || !TV.MultiRoom.isMultiRoom(fullSp) || TV.MultiRoom.getActiveRoomId(fullSp) === 'room-1') {
+            delete s.constructionStack.wallSubstrateOverrides[wk];
+          }
           commitSpec(s, true);
         };
       });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'timms-vision-v32';
+const CACHE_NAME = 'timms-vision-v33';
 const ASSETS = [
   './',
   './index.html',

@@ -130,21 +130,28 @@
     return s;
   }
 
-  function getStackMetrics(roomSpec) {
-    var rs = roomSpec && typeof roomSpec === 'object' ? roomSpec : {};
+  function getRoomStackMetrics(roomObj, suiteSpec) {
+    var rs = suiteSpec && typeof suiteSpec === 'object' ? suiteSpec : (roomObj || {});
+    var r = roomObj && typeof roomObj === 'object' ? roomObj : rs;
     var st = normalizeStack(rs.constructionStack);
     var js = JOIST_SPECS[st.joistSize];
-    var sf = SUBFLOOR_SPECS[st.subfloor];
-    var ul = UNDERLAY_SPECS[st.underlayment];
+    var sfKey = (r.subfloor && SUBFLOOR_SPECS[r.subfloor]) ? r.subfloor : st.subfloor;
+    var ulKey = (r.underlayment !== undefined && r.underlayment !== null && UNDERLAY_SPECS[r.underlayment]) ? r.underlayment : st.underlayment;
+    var sf = SUBFLOOR_SPECS[sfKey];
+    var ul = UNDERLAY_SPECS[ulKey];
     var sd = STUD_SPECS[st.studSize];
-    var sb = SUBSTRATE_SPECS[st.wallSubstrate];
-    var fType = rs.floorType || 'hardwood';
+    var sbKey = (r.wallSubstrate && SUBSTRATE_SPECS[r.wallSubstrate]) ? r.wallSubstrate : st.wallSubstrate;
+    var sb = SUBSTRATE_SPECS[sbKey];
+    var fType = r.floorType || rs.floorType || 'hardwood';
     var finT = (FIN_FLOOR_THICK[fType] !== undefined) ? FIN_FLOOR_THICK[fType] : 0.5;
     var underTopY = ul.t;
     var finishTopY = underTopY + finT;
     var totalFloorDepth = js.h + sf.t + ul.t + finT;
     return {
       stack: st,
+      subfloorKey: sfKey,
+      underlaymentKey: ulKey,
+      wallSubstrateKey: sbKey,
       joistH: js.h,
       joistW: js.w,
       isIJoist: js.ijoist,
@@ -158,6 +165,10 @@
       finishTopY: finishTopY,
       totalFloorDepth: totalFloorDepth
     };
+  }
+
+  function getStackMetrics(roomSpec) {
+    return getRoomStackMetrics(roomSpec, roomSpec);
   }
 
   function getFinishedFloorTopY(roomSpec) {
@@ -434,7 +445,216 @@
     return lines;
   }
 
-  // ---- 1. Build 4-Layer Floor Assembly Stack ----
+  // ---- Continuous Whole-Suite Floor Joists (Union Footprint, Bridged Across Shared Walls, Strictly Clamped) ----
+  function computeSuiteJoistLines(rooms, stack) {
+    var MR = TV.MultiRoom;
+    var list = Array.isArray(rooms) && rooms.length ? rooms : [];
+    if (!list.length) return [];
+    if (list.length === 1 && !list[0].x && !list[0].z) {
+      var cut0 = MR ? MR.getRoomCutoutRect(list[0]) : null;
+      return computeJoistLines(list[0].w, list[0].d, cut0, stack);
+    }
+
+    var st = normalizeStack(stack);
+    var sp = st.joistSpacing;
+    var rim = 1.5;
+    var bridgeTol = (MR ? MR.SHARED_WALL_T : 4.5) + 2.2;
+    var sb = MR ? MR.getSuiteBounds(list) : { xMin: -72, xMax: 72, zMin: -60, zMax: 60 };
+    var lines = [];
+
+    function mergeBridgedIntervals(raw) {
+      if (!raw.length) return [];
+      raw.sort(function(a, b) { return a[0] - b[0]; });
+      var merged = [[raw[0][0], raw[0][1]]];
+      for (var i = 1; i < raw.length; i++) {
+        var last = merged[merged.length - 1];
+        if (raw[i][0] <= last[1] + bridgeTol) {
+          last[1] = Math.max(last[1], raw[i][1]);
+        } else {
+          merged.push([raw[i][0], raw[i][1]]);
+        }
+      }
+      return merged;
+    }
+
+    if (st.joistDir === 'ns') {
+      // Continuous joists running along Z, spaced along global X grid
+      for (var x = sb.xMin + sp; x < sb.xMax - rim - 0.5; x += sp) {
+        var segsZ = [];
+        for (var ri = 0; ri < list.length; ri++) {
+          var r = list[ri];
+          var rx0 = r.x - r.w / 2, rx1 = r.x + r.w / 2;
+          if (x < rx0 + rim || x > rx1 - rim) continue;
+          var z0 = r.z - r.d / 2, z1 = r.z + r.d / 2;
+          var cut = MR ? MR.getRoomCutoutRect(r) : null;
+          if (cut && (x + 0.75) > cut.xMin + 0.1 && (x - 0.75) < cut.xMax - 0.1) {
+            if (cut.corner === 'back-right' || cut.corner === 'back-left') z0 = cut.zMax;
+            else z1 = cut.zMin;
+          }
+          if (z1 - z0 > 4) segsZ.push([z0, z1]);
+        }
+        mergeBridgedIntervals(segsZ).forEach(function(iv) {
+          var a = iv[0] + rim, b = iv[1] - rim;
+          if (b - a > 3) lines.push({ x1: x, z1: a, x2: x, z2: b, len: b - a, axis: 'z' });
+        });
+      }
+    } else {
+      // Continuous joists running along X, spaced along global Z grid
+      for (var z = sb.zMin + sp; z < sb.zMax - rim - 0.5; z += sp) {
+        var segsX = [];
+        for (var rj = 0; rj < list.length; rj++) {
+          var r2 = list[rj];
+          var rz0 = r2.z - r2.d / 2, rz1 = r2.z + r2.d / 2;
+          if (z < rz0 + rim || z > rz1 - rim) continue;
+          var x0 = r2.x - r2.w / 2, x1 = r2.x + r2.w / 2;
+          var cut2 = MR ? MR.getRoomCutoutRect(r2) : null;
+          if (cut2 && (z + 0.75) > cut2.zMin + 0.1 && (z - 0.75) < cut2.zMax - 0.1) {
+            if (cut2.corner === 'back-right' || cut2.corner === 'front-right') x1 = cut2.xMin;
+            else x0 = cut2.xMax;
+          }
+          if (x1 - x0 > 4) segsX.push([x0, x1]);
+        }
+        mergeBridgedIntervals(segsX).forEach(function(iv) {
+          var a = iv[0] + rim, b = iv[1] - rim;
+          if (b - a > 3) lines.push({ x1: a, z1: z, x2: b, z2: z, len: b - a, axis: 'x' });
+        });
+      }
+    }
+    return lines;
+  }
+
+  // Helper: subtract [b0, b1] intervals from [a0, a1]
+  function subtractRangeIntervals(a0, a1, blocks) {
+    var segs = [[a0, a1]];
+    (blocks || []).forEach(function(b) {
+      var next = [];
+      segs.forEach(function(sg) {
+        if (b[1] <= sg[0] + 0.25 || b[0] >= sg[1] - 0.25) {
+          next.push(sg);
+        } else {
+          if (b[0] > sg[0] + 0.5) next.push([sg[0], b[0]]);
+          if (b[1] < sg[1] - 0.5) next.push([b[1], sg[1]]);
+        }
+      });
+      segs = next;
+    });
+    return segs.filter(function(s) { return (s[1] - s[0]) > 1.5; });
+  }
+
+  // ---- 1B. Build Whole-Suite Continuous Joists & Exterior Perimeter Rim Joists ----
+  function buildSuiteJoists(parentRoot, rooms, sharedWalls, suiteSpec) {
+    var m = getStackMetrics(suiteSpec);
+    var st = m.stack;
+    var gJoists = new THREE.Group();
+    gJoists.name = 'cs-joists';
+
+    var matJoist = new THREE.MeshLambertMaterial({ color: 0xd4a96a });
+    var matRim = new THREE.MeshLambertMaterial({ color: 0xc29556 });
+    var matFlange = new THREE.MeshLambertMaterial({ color: 0xdcb474 });
+    var matWeb = new THREE.MeshLambertMaterial({ color: 0xa47c48 });
+
+    var joistTopY = -m.subfloorT;
+    var joistMidY = joistTopY - m.joistH / 2;
+
+    // Exterior perimeter rim joists only (skipping welded shared wall segments to avoid double rims)
+    rooms.forEach(function(r) {
+      (r._walls || []).forEach(function(ws) {
+        var blocks = [];
+        (sharedWalls || []).forEach(function(sw) {
+          if ((sw.roomA.id === r.id && sw.wallA.name === ws.name) || (sw.roomB.id === r.id && sw.wallB.name === ws.name)) {
+            blocks.push([sw.s0, sw.s1]);
+          }
+        });
+        var extSegs = subtractRangeIntervals(ws.s0, ws.s1, blocks);
+        var nx = Math.sin(ws.rotY), nz = Math.cos(ws.rotY);
+        extSegs.forEach(function(sg) {
+          var sLen = sg[1] - sg[0];
+          var midS = (sg[0] + sg[1]) / 2;
+          var rx = ws.axis === 'x' ? midS : ws.coord;
+          var rz = ws.axis === 'x' ? ws.coord : midS;
+          var rimMesh = new THREE.Mesh(new THREE.BoxGeometry(sLen, m.joistH, 1.5), matRim);
+          rimMesh.position.set(rx + nx * 0.75, joistMidY, rz + nz * 0.75);
+          rimMesh.rotation.y = ws.rotY;
+          gJoists.add(rimMesh);
+        });
+      });
+    });
+
+    // Continuous Field Joists clipped strictly to the union suite footprint
+    var jLines = computeSuiteJoistLines(rooms, st);
+    jLines.forEach(function(jl) {
+      var cx = (jl.x1 + jl.x2) / 2;
+      var cz = (jl.z1 + jl.z2) / 2;
+      var isZ = jl.axis === 'z';
+      if (m.isIJoist) {
+        var fH = 1.5, fW = m.joistW;
+        var webH = Math.max(2, m.joistH - fH * 2);
+        var topGeo = isZ ? new THREE.BoxGeometry(fW, fH, jl.len) : new THREE.BoxGeometry(jl.len, fH, fW);
+        var botGeo = topGeo.clone();
+        var webGeo = isZ ? new THREE.BoxGeometry(0.45, webH, jl.len) : new THREE.BoxGeometry(jl.len, webH, 0.45);
+        var topM = new THREE.Mesh(topGeo, matFlange); topM.position.set(cx, joistTopY - fH / 2, cz);
+        var botM = new THREE.Mesh(botGeo, matFlange); botM.position.set(cx, joistTopY - m.joistH + fH / 2, cz);
+        var webM = new THREE.Mesh(webGeo, matWeb);    webM.position.set(cx, joistMidY, cz);
+        gJoists.add(topM, botM, webM);
+      } else {
+        var jGeo = isZ ? new THREE.BoxGeometry(m.joistW, m.joistH, jl.len) : new THREE.BoxGeometry(jl.len, m.joistH, m.joistW);
+        var jMesh = new THREE.Mesh(jGeo, matJoist);
+        jMesh.position.set(cx, joistMidY, cz);
+        gJoists.add(jMesh);
+      }
+    });
+
+    parentRoot.add(gJoists);
+    return jLines;
+  }
+
+  // ---- 1C. Build Per-Room Subfloor + Underlayment + Finished Floor Slabs ----
+  function buildRoomFloorLayers(rGrp, roomObj, suiteSpec, finishedFloorTex) {
+    var m = getRoomStackMetrics(roomObj, suiteSpec);
+    var polyPts = roomObj._poly;
+    var gSubfloor = new THREE.Group(); gSubfloor.name = 'cs-subfloor';
+    var gUnderlay = new THREE.Group(); gUnderlay.name = 'cs-underlayment';
+    var gFinFloor = new THREE.Group(); gFinFloor.name = 'cs-finishedFloor';
+
+    var fShape = new THREE.Shape();
+    fShape.moveTo(polyPts[0][0], polyPts[0][1]);
+    for (var pi = 1; pi < polyPts.length; pi++) fShape.lineTo(polyPts[pi][0], polyPts[pi][1]);
+    fShape.closePath();
+
+    function addSlab(grp, topY, thick, mat, isFloorPick) {
+      if (thick <= 0.001) return null;
+      var mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(fShape, { depth: thick, bevelEnabled: false }), mat);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.y = topY;
+      mesh.receiveShadow = true;
+      if (isFloorPick) { mesh.userData.isRoomFloor = true; mesh.userData.roomId = roomObj.id; }
+      grp.add(mesh);
+      return mesh;
+    }
+
+    addSlab(gSubfloor, 0, m.subfloorT, new THREE.MeshLambertMaterial({ map: getSubfloorTex(m.subfloorKey) }), true);
+
+    if (m.underlayT > 0.001) {
+      var matUnder = new THREE.MeshLambertMaterial({
+        map: getUnderlayTex(m.underlaymentKey),
+        transparent: m.underlaymentKey === 'vapor',
+        opacity: m.underlaymentKey === 'vapor' ? 0.65 : 1.0
+      });
+      matUnder.userData.baseOpacity = m.underlaymentKey === 'vapor' ? 0.65 : 1.0;
+      addSlab(gUnderlay, m.underTopY, m.underlayT, matUnder, false);
+    }
+
+    if (m.finishFloorT > 0.001) {
+      addSlab(gFinFloor, m.finishTopY, m.finishFloorT, new THREE.MeshLambertMaterial({ map: finishedFloorTex }), true);
+    } else {
+      addSlab(gFinFloor, m.underTopY + 0.04, 0.04, new THREE.MeshLambertMaterial({ map: finishedFloorTex }), true);
+    }
+
+    rGrp.add(gSubfloor, gUnderlay, gFinFloor);
+    return m;
+  }
+
+  // ---- 1. Build 4-Layer Floor Assembly Stack (Single-Room Backward Compatible) ----
   function buildFloorAssembly(parentRoot, cw, cd, polyPts, wallSpecs, cutoutRect, roomSpec, finishedFloorTex) {
     var m = getStackMetrics(roomSpec);
     var st = m.stack;
@@ -569,13 +789,22 @@
       addBox(wallLen, 1.46, studD, 0, wallH - 2.25, matPlate);
     }
 
-    // Bottom plate segments (interrupted cleanly at doorway/archway notches)
-    var notches = openings.filter(function(o) { return o.isNotch; }).sort(function(a, b) { return a.x0 - b.x0; });
+    // Bottom plate segments (interrupted cleanly at doorway/archway notches — and full 2x pocket cavity for pocket doors!)
+    var notches = openings.filter(function(o) { return o.isNotch; }).map(function(o) {
+      if (o.type === 'pocket-door') {
+        var owP = o.x1 - o.x0;
+        var slideLeft = (o.x0 - owP) >= (-hl + 3);
+        var pMin = slideLeft ? Math.max(-hl + 3, o.x0 - owP) : o.x0;
+        var pMax = slideLeft ? o.x1 : Math.min(hl - 3, o.x1 + owP);
+        return { x0: pMin, x1: pMax };
+      }
+      return { x0: o.x0, x1: o.x1 };
+    }).sort(function(a, b) { return a.x0 - b.x0; });
     var cursor = -hl;
     notches.forEach(function(n) {
       var segW = n.x0 - cursor;
       if (segW > 0.5) addBox(segW, st, studD, cursor + segW / 2, st / 2, matPlate);
-      cursor = n.x1;
+      cursor = Math.max(cursor, n.x1);
     });
     if (hl - cursor > 0.5) {
       addBox(hl - cursor, st, studD, cursor + (hl - cursor) / 2, st / 2, matPlate);
@@ -585,8 +814,9 @@
     addBox(st, fullStudH, studD, -hl + st / 2, studBotY + fullStudH / 2, matStud);
     addBox(st, fullStudH, studD, hl - st / 2, studBotY + fullStudH / 2, matStud);
 
-    // Openings: King Studs, Jack Studs, Double Headers, Window Sills, Upper & Lower Cripples
+    // Openings: King Studs, Jack Studs, Double Headers, Pocket-Door Split-Jambs & 2x Headers, Window Sills & Cripples
     var blockedZones = [];
+    var matSplitSteel = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.35 });
     openings.forEach(function(op) {
       var ox0 = Math.max(-hl + 3, op.x0);
       var ox1 = Math.min(hl - 3, op.x1);
@@ -597,7 +827,59 @@
       var hdrH = Math.min(5.5, Math.max(1.5, studTopY - hdrBot));
       var hdrTop = hdrBot + hdrH;
 
-      // Double 2x6 Header spanning across opening + both jack studs
+      if (op.type === 'pocket-door') {
+        // Real-world Pocket Door Structural Framing: extended 2x-width header + open sliding pocket cavity + split-jamb studs
+        var slideLeft = (ox0 - ow) >= (-hl + 3);
+        var roMin = slideLeft ? Math.max(-hl + 3, ox0 - ow) : ox0;
+        var roMax = slideLeft ? ox1 : Math.min(hl - 3, ox1 + ow);
+        var totalRoW = roMax - roMin;
+
+        // Extended 2x-width double header spanning clear doorway + pocket cavity
+        addBox(totalRoW + st * 2, hdrH, studD, (roMin + roMax) / 2, hdrBot + hdrH / 2, matHeader);
+        // Aluminum overhead pocket track rail right underneath header
+        var trackMesh = new THREE.Mesh(new THREE.BoxGeometry(totalRoW, 1.0, Math.min(1.8, studD * 0.6)), matSplitSteel);
+        trackMesh.position.set((roMin + roMax) / 2, hdrBot - 0.5, centerZ);
+        targetGroup.add(trackMesh);
+
+        // Far-end & strike-side Jack + King studs
+        var jackH = Math.max(1, hdrBot - studBotY);
+        addBox(st, jackH, studD, roMin - st / 2, studBotY + jackH / 2, matStud);
+        addBox(st, jackH, studD, roMax + st / 2, studBotY + jackH / 2, matStud);
+        if (roMin - st * 1.5 > -hl + st) addBox(st, fullStudH, studD, roMin - st * 1.5, studBotY + fullStudH / 2, matStud);
+        if (roMax + st * 1.5 < hl - st)  addBox(st, fullStudH, studD, roMax + st * 1.5, studBotY + fullStudH / 2, matStud);
+
+        // Split-jamb pocket cage studs (two slim front/back framing uprights leaving a 1.8" hollow center pocket!)
+        var pocketStart = slideLeft ? roMin : ox1;
+        var pocketEnd = slideLeft ? ox0 : roMax;
+        var pocketSpan = pocketEnd - pocketStart;
+        var splitD = Math.max(0.55, (studD - 1.9) / 2);
+        var splitOffZ = (studD - splitD) / 2;
+        if (pocketSpan > 6) {
+          var splitXs = [
+            slideLeft ? (ox0 - 0.75) : (ox1 + 0.75),
+            pocketStart + pocketSpan * 0.5
+          ];
+          splitXs.forEach(function(spx) {
+            var fSplit = new THREE.Mesh(new THREE.BoxGeometry(1.1, jackH, splitD), matSplitSteel);
+            fSplit.position.set(spx, studBotY + jackH / 2, centerZ + splitOffZ);
+            var bSplit = new THREE.Mesh(new THREE.BoxGeometry(1.1, jackH, splitD), matSplitSteel);
+            bSplit.position.set(spx, studBotY + jackH / 2, centerZ - splitOffZ);
+            targetGroup.add(fSplit, bSplit);
+          });
+        }
+
+        // Upper cripples across entire extended 2x header
+        var upCripHP = studTopY - hdrTop;
+        if (upCripHP > 1.0) {
+          for (var uxp = roMin + studSpacing; uxp < roMax - 2; uxp += studSpacing) {
+            addBox(st, upCripHP, studD, uxp, hdrTop + upCripHP / 2, matStud);
+          }
+        }
+        blockedZones.push([roMin - st * 2 - 1.0, roMax + st * 2 + 1.0]);
+        return;
+      }
+
+      // Standard Double 2x6 Header spanning across opening + both jack studs
       addBox(ow + st * 2, hdrH, studD, (ox0 + ox1) / 2, hdrBot + hdrH / 2, matHeader);
 
       // Left & Right Jack (Trimmer) Studs supporting header
@@ -672,6 +954,72 @@
     var frameCenterZ = -0.08 - subT - m.studD / 2;
     buildWallFramingMembers(gFrame, wallLen, wallH, acceptedOpenings, m.studD, st.studSpacing, frameCenterZ);
     wallGroup.add(gFrame);
+  }
+
+  // ---- 3B. Multi-Room Wall Substrate + Exterior-Only Framing (Zero Double Framing on Shared Walls!) ----
+  function addRoomWallSubstrateAndExteriorFraming(wallGroup, roomObj, wallName, wallLen, wallH, wShape, acceptedOpenings, sharedLocalIntervals, suiteSpec) {
+    var m = getRoomStackMetrics(roomObj, suiteSpec);
+    var st = m.stack;
+    var rOvs = (roomObj && roomObj.wallSubstrateOverrides) || (roomObj && roomObj.id === 'room-1' ? st.wallSubstrateOverrides : null) || {};
+    var subKey = rOvs[wallName] || m.wallSubstrateKey || st.wallSubstrate;
+    if (!SUBSTRATE_SPECS[subKey]) subKey = 'drywall-12';
+    var subT = SUBSTRATE_SPECS[subKey].t;
+
+    // Layer 2: Wall Substrate / Wet-Zone Backing on THIS room's interior side
+    var gSub = new THREE.Group();
+    gSub.name = 'cs-wallSubstrate';
+    var subMat = new THREE.MeshLambertMaterial({ map: getSubstrateTex(subKey), side: THREE.FrontSide });
+    var subMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), subMat);
+    subMesh.position.z = -0.08;
+    gSub.add(subMesh);
+    wallGroup.add(gSub);
+
+    // Layer 1: Exterior-Only Wall Framing segments (welded shared intervals are framed ONCE in buildSharedWallFraming!)
+    var hl = wallLen / 2;
+    var extSegs = subtractRangeIntervals(-hl, hl, sharedLocalIntervals || []);
+    if (!extSegs.length) return;
+    var gFrame = new THREE.Group();
+    gFrame.name = 'cs-wallFraming';
+    var frameCenterZ = -0.08 - subT - m.studD / 2;
+    extSegs.forEach(function(sg) {
+      var segLen = sg[1] - sg[0];
+      if (segLen < 4) return;
+      var segMid = (sg[0] + sg[1]) / 2;
+      var segGrp = new THREE.Group();
+      segGrp.position.x = segMid;
+      var localOps = [];
+      (acceptedOpenings || []).forEach(function(op) {
+        if (op.x1 > sg[0] + 1 && op.x0 < sg[1] - 1) {
+          localOps.push({
+            x0: Math.max(sg[0], op.x0) - segMid,
+            x1: Math.min(sg[1], op.x1) - segMid,
+            y0: op.y0, y1: op.y1, isNotch: op.isNotch, type: op.type
+          });
+        }
+      });
+      buildWallFramingMembers(segGrp, segLen, wallH, localOps, m.studD, st.studSpacing, frameCenterZ);
+      gFrame.add(segGrp);
+    });
+    wallGroup.add(gFrame);
+  }
+
+  // ---- 3C. Build Single Deduplicated Stud Wall Inside a Welded Shared Wall Cavity ----
+  function buildSharedWallFraming(parentGroup, sw, sharedOps, suiteSpec) {
+    var m = getStackMetrics(suiteSpec);
+    var st = m.stack;
+    var segLen = sw.s1 - sw.s0;
+    if (segLen < 6) return;
+    var wallH = Math.min(sw.roomA.h || 96, sw.roomB.h || 96);
+    var midS = (sw.s0 + sw.s1) / 2;
+    var midPerp = (sw.coordA + sw.coordB) / 2;
+    var studD = Math.max(2.5, Math.min(m.studD, sw.thickness - 0.85));
+
+    var gFrame = new THREE.Group();
+    gFrame.name = 'cs-wallFraming';
+    gFrame.position.set(sw.axis === 'z' ? midPerp : midS, 0, sw.axis === 'z' ? midS : midPerp);
+    gFrame.rotation.y = sw.axis === 'z' ? (Math.PI / 2) : 0;
+    buildWallFramingMembers(gFrame, segLen, wallH, sharedOps || [], studD, st.studSpacing, 0);
+    parentGroup.add(gFrame);
   }
 
   // ---- 4. Build Interior Partition Framing + 2-Sided Substrate Layers ----
@@ -804,11 +1152,18 @@
     normalizeStack: normalizeStack,
     applyStagePreset: applyStagePreset,
     getStackMetrics: getStackMetrics,
+    getRoomStackMetrics: getRoomStackMetrics,
     getFinishedFloorTopY: getFinishedFloorTopY,
     formatBlueprintSpec: formatBlueprintSpec,
     computeJoistLines: computeJoistLines,
+    computeSuiteJoistLines: computeSuiteJoistLines,
+    subtractRangeIntervals: subtractRangeIntervals,
     buildFloorAssembly: buildFloorAssembly,
+    buildSuiteJoists: buildSuiteJoists,
+    buildRoomFloorLayers: buildRoomFloorLayers,
     addOuterWallLayers: addOuterWallLayers,
+    addRoomWallSubstrateAndExteriorFraming: addRoomWallSubstrateAndExteriorFraming,
+    buildSharedWallFraming: buildSharedWallFraming,
     addPartitionLayers: addPartitionLayers,
     applyLayerState: applyLayerState,
     applyRenderFinishedOverride: applyRenderFinishedOverride,

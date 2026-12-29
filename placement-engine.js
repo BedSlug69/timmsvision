@@ -357,7 +357,7 @@
       y = room.WALL_TOP_Y - item.h;
       w.rotation.set(0, (item.rotY || 0) * Math.PI / 180, 0);
     } else {
-      y = room.floorY(item.x);
+      y = room.floorY(item.x, item.z);
       if (item.isRug) {
         w.rotation.set(0, (item.rotY || 0) * Math.PI / 180, 0);
         // Wrap rug tilt in world Z using quaternion so rotated rugs still match deck slope

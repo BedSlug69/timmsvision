@@ -142,6 +142,9 @@
                 shape: 'rectangle', cutout: null,
                 wallMaterial: 'paint', wallColor: '#f2efe9',
                 floorType: 'large-tile', floorColor: '#dce0e4',
+                underlayment: 'ditra',
+                wallSubstrate: 'greenboard',
+                wallSubstrateOverrides: { right: 'waterproof', back: 'waterproof' },
                 trimColor: '#ffffff',
                 trimFinishes: {
                   trimColor: '#ffffff', trimStyle: 'painted',
@@ -161,6 +164,9 @@
                 shape: 'rectangle', cutout: null,
                 wallMaterial: 'paint', wallColor: '#ece8e0',
                 floorType: 'hardwood', floorColor: '#9a683a',
+                underlayment: 'none',
+                wallSubstrate: 'drywall-12',
+                wallSubstrateOverrides: {},
                 trimColor: '#ffffff',
                 trimFinishes: {
                   trimColor: '#ffffff', trimStyle: 'painted',
@@ -770,6 +776,7 @@
   }
 
   bindWorkspaceBar();
+  setTimeout(applyWorkspaceModeUI, 0);
   if (TV.onRoomChange) {
     TV.onRoomChange(function() {
       setTimeout(applyWorkspaceModeUI, 0);

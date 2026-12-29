@@ -3117,7 +3117,7 @@
         var accepted = [];
         (opsByWall[ws.name] || []).forEach(function(rec) {
           var L = rec.lay;
-          var r = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: L.sy + L.oh, isNotch: L.sy <= 0.01 };
+          var r = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: L.sy + L.oh, isNotch: L.sy <= 0.01, type: rec.op.type };
           var clash = accepted.some(function(a) {
             return r.x0 < a.x1 + 1 && r.x1 > a.x0 - 1 && r.y0 < a.y1 + 1 && r.y1 > a.y0 - 1;
           });
@@ -3707,9 +3707,14 @@
         slopeAngle: slopeAngle,
         isCustomRoom: false,
         deckY: deckY,
-        floorY: function(x) {
+        floorY: function(x, z) {
           if (activeRoom.type === 'custom') {
             var CS = window.TimmsVision && window.TimmsVision.ConstructionStack;
+            var MRf = window.TimmsVision && window.TimmsVision.MultiRoom;
+            if (CS && MRf && activeRoom.roomSpec && MRf.isMultiRoom(activeRoom.roomSpec) && z !== undefined) {
+              var hostR = MRf.findRoomAt(MRf.normalizeRooms(activeRoom.roomSpec), Number(x) || 0, Number(z) || 0);
+              if (hostR && CS.getRoomStackMetrics) return CS.getRoomStackMetrics(hostR, activeRoom.roomSpec).finishTopY;
+            }
             return (CS && CS.getFinishedFloorTopY) ? CS.getFinishedFloorTopY(activeRoom.roomSpec) : 0;
           }
           return deckY(x) + (groups.plywood.visible ? 0.75 : 0);

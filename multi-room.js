@@ -387,7 +387,8 @@
       return (worldVal - ws.pos[2]) * (tz >= 0 ? 1 : -1);
     }
 
-    // Pass 1: Register native openings and detect shared-wall mirrors
+    // Pass 1: Register native openings, detect shared-wall mirrors & collect deduplicated shared-wall openings
+    var sharedOpsByWallId = {};
     rooms.forEach(function(r) {
       (r.openings || []).forEach(function(op, idx) {
         var key = r.id + ':' + op.wall;
@@ -416,6 +417,25 @@
           op: op, idx: idx, roomId: r.id, lay: lay, isMirror: false, sharedRec: hitShared, otherRoom: otherRoom
         });
 
+        // Register once for the single deduplicated welded shared-wall stud framing
+        if (hitShared && isOpeningPassThrough(op.type)) {
+          var midS = (hitShared.s0 + hitShared.s1) / 2;
+          // Three.js rotY = PI/2 maps local +X -> world -Z, rotY = 0 maps local +X -> world +X
+          var locCtr = hitShared.axis === 'z' ? -(worldCtr - midS) : (worldCtr - midS);
+          var sList = (sharedOpsByWallId[hitShared.id] = sharedOpsByWallId[hitShared.id] || []);
+          var dup = sList.some(function(ex) { return Math.abs((ex.x0 + ex.x1) / 2 - locCtr) < 4; });
+          if (!dup) {
+            sList.push({
+              x0: locCtr - lay.ow / 2,
+              x1: locCtr + lay.ow / 2,
+              y0: lay.sy,
+              y1: lay.sy + lay.oh,
+              isNotch: lay.sy <= 0.01,
+              type: op.type
+            });
+          }
+        }
+
         // Mirror pass-through cutout onto the adjacent room's touching wall!
         if (hitShared && otherRoom && otherWall && isOpeningPassThrough(op.type)) {
           var oKey = otherRoom.id + ':' + otherWall.name;
@@ -427,6 +447,11 @@
         }
       });
     });
+
+    // Pass 1.5: Continuous Whole-Suite Floor Joists & Exterior Perimeter Rim Joists (strictly clamped to suite footprint)
+    if (CS && CS.buildSuiteJoists) {
+      CS.buildSuiteJoists(parentGroup, rooms, sharedWalls, roomSpec);
+    }
 
     var mWinGlass = new THREE.MeshLambertMaterial({ color: 0xbfe6ff, emissive: 0x7dd3fc, emissiveIntensity: 0.2, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
     var mPick = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
@@ -457,12 +482,11 @@
 
       var floorTex = (r.floorSwatch && r.floorSwatch.img) ? h.getSwatchTex(r.floorSwatch, 'inch') : h.getFloorTex(floorType, floorCol);
 
-      // Floor Assembly: Root room (rIdx === 0) gets full v27 Construction Stack; adjacent rooms get matching-elevation floor slabs!
+      // Per-Room Floor Assembly Layers: Subfloor + Per-Room Underlayment (e.g. Ditra vs None) + Finished Floor!
       var finFloorY = 0;
-      if (rIdx === 0 && CS && CS.buildFloorAssembly) {
-        var rootSpecForCS = Object.assign({}, roomSpec, { floorType: floorType });
-        var rootMetrics = CS.buildFloorAssembly(rGrp, r.w, r.d, r._poly, r._walls, getRoomCutoutRect(r), rootSpecForCS, floorTex);
-        finFloorY = rootMetrics ? rootMetrics.finishTopY : 0;
+      if (CS && CS.buildRoomFloorLayers) {
+        var rmMetrics = CS.buildRoomFloorLayers(rGrp, r, roomSpec, floorTex);
+        finFloorY = rmMetrics ? rmMetrics.finishTopY : 0;
       } else {
         var rootFinY = (CS && CS.getFinishedFloorTopY) ? CS.getFinishedFloorTopY(roomSpec) : 0.75;
         finFloorY = rootFinY;
@@ -470,14 +494,6 @@
         fShape.moveTo(r._poly[0][0], r._poly[0][1]);
         for (var pi = 1; pi < r._poly.length; pi++) fShape.lineTo(r._poly[pi][0], r._poly[pi][1]);
         fShape.closePath();
-        // Subfloor base + finished floor surface at matching elevation
-        var subSlab = new THREE.Mesh(
-          new THREE.ExtrudeGeometry(fShape, { depth: 0.75, bevelEnabled: false }),
-          new THREE.MeshLambertMaterial({ color: 0xc29c6a })
-        );
-        subSlab.rotation.x = Math.PI / 2;
-        subSlab.position.y = 0;
-        subSlab.name = 'cs-subfloor';
         var finSlab = new THREE.Mesh(
           new THREE.ExtrudeGeometry(fShape, { depth: Math.max(0.25, finFloorY), bevelEnabled: false }),
           new THREE.MeshLambertMaterial({ map: floorTex })
@@ -488,7 +504,7 @@
         finSlab.userData.isRoomFloor = true;
         finSlab.userData.roomId = r.id;
         finSlab.name = 'cs-finishedFloor';
-        rGrp.add(subSlab, finSlab);
+        rGrp.add(finSlab);
       }
 
       // Tag all floor meshes in rGrp with roomId for 3D click-to-select-room
@@ -519,7 +535,7 @@
         var accepted = [];
         recs.forEach(function(rec) {
           var L = rec.lay;
-          var rect = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: L.sy + L.oh, isNotch: L.sy <= 0.01 };
+          var rect = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: L.sy + L.oh, isNotch: L.sy <= 0.01, type: rec.op.type };
           var clash = accepted.some(function(a) {
             return rect.x0 < a.x1 + 0.5 && rect.x1 > a.x0 - 0.5 && rect.y0 < a.y1 + 0.5 && rect.y1 > a.y0 - 0.5;
           });
@@ -548,9 +564,17 @@
           wShape.holes.push(hp);
         });
 
-        // Root room gets full v27 wall framing + substrate layers
-        if (rIdx === 0 && CS && CS.addOuterWallLayers) {
-          CS.addOuterWallLayers(wg, ws.name, ws.len, r.h, wShape, accepted, roomSpec);
+        // Layer 1 & 2 for EVERY room: interior substrate on THIS room's side + exterior-only stud framing (shared intervals framed ONCE in Pass 3!)
+        if (CS && CS.addRoomWallSubstrateAndExteriorFraming) {
+          var shLocals = [];
+          sharedWalls.forEach(function(sw) {
+            if ((sw.roomA.id === r.id && sw.wallA.name === ws.name) || (sw.roomB.id === r.id && sw.wallB.name === ws.name)) {
+              var la = worldAlongToWallLocal(ws, sw.s0);
+              var lb = worldAlongToWallLocal(ws, sw.s1);
+              shLocals.push([Math.min(la, lb), Math.max(la, lb)]);
+            }
+          });
+          CS.addRoomWallSubstrateAndExteriorFraming(wg, r, ws.name, ws.len, r.h, wShape, accepted, shLocals, roomSpec);
         }
 
         // Layer 3: Wall Finish Surface + Baseboard + Crown
@@ -719,20 +743,45 @@
       parentGroup.add(rGrp);
     });
 
-    // Pass 3: Welded Shared-Wall Top Caps (solidifies the 4.5" wall top between adjacent rooms cleanly)
+    // Pass 3: Single Deduplicated Welded Shared-Wall Stud Framing + Subfloor Bridge + Finish Top Cap
     var mWallCap = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    var suiteM = CS ? CS.getStackMetrics(roomSpec) : { subfloorT: 0.75 };
+    var gBridgeSub = new THREE.Group();
+    gBridgeSub.name = 'cs-subfloor';
+    var gWallCapFin = new THREE.Group();
+    gWallCapFin.name = 'cs-wallFinish';
+    var mBridgeSub = new THREE.MeshLambertMaterial({ color: 0xc29c6a });
+
     sharedWalls.forEach(function(sw) {
       var capH = Math.min(sw.roomA.h, sw.roomB.h);
       var len = sw.s1 - sw.s0;
       var midS = (sw.s0 + sw.s1) / 2;
       var midPerp = (sw.coordA + sw.coordB) / 2;
+
+      // Single deduplicated stud wall framed ONCE inside the 4.5" welded shared wall cavity!
+      if (CS && CS.buildSharedWallFraming) {
+        CS.buildSharedWallFraming(parentGroup, sw, sharedOpsByWallId[sw.id] || [], roomSpec);
+      }
+
+      // Seamless subfloor bridge directly under the 4.5" shared wall
+      var subGeo = sw.axis === 'z'
+        ? new THREE.BoxGeometry(sw.thickness + 0.2, suiteM.subfloorT, len)
+        : new THREE.BoxGeometry(len, suiteM.subfloorT, sw.thickness + 0.2);
+      var subBridge = new THREE.Mesh(subGeo, mBridgeSub);
+      subBridge.position.set(sw.axis === 'z' ? midPerp : midS, -suiteM.subfloorT / 2, sw.axis === 'z' ? midS : midPerp);
+      gBridgeSub.add(subBridge);
+
+      // Clean finished wall top cap (hidden in Rough Framing so the double top plate shines!)
       var capGeo = sw.axis === 'z'
         ? new THREE.BoxGeometry(sw.thickness, 1.0, len)
         : new THREE.BoxGeometry(len, 1.0, sw.thickness);
       var capMesh = new THREE.Mesh(capGeo, mWallCap);
       capMesh.position.set(sw.axis === 'z' ? midPerp : midS, capH - 0.5, sw.axis === 'z' ? midS : midPerp);
-      parentGroup.add(capMesh);
+      gWallCapFin.add(capMesh);
     });
+    if (sharedWalls.length) {
+      parentGroup.add(gBridgeSub, gWallCapFin);
+    }
 
     // Apply v27 Build Layers / X-Ray state cleanly across the suite
     if (CS && CS.applyLayerState) {

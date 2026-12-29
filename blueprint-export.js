@@ -132,11 +132,13 @@
       ctx.fill();
     }
 
-    // Optional Structural Floor Joist Layout Overlay (Custom / L-Shape rooms)
+    // Optional Structural Floor Joist Layout Overlay (Single-Room OR Continuous Multi-Room Suite!)
     var joistSpecNote = '';
     if (showJoists && isCustom && TV.ConstructionStack && TV.ConstructionStack.computeJoistLines) {
       var csStack = TV.ConstructionStack.normalizeStack(spec && spec.constructionStack);
-      var jLines = TV.ConstructionStack.computeJoistLines(rw, rd, cut, csStack);
+      var jLines = (isMulti && TV.ConstructionStack.computeSuiteJoistLines)
+        ? TV.ConstructionStack.computeSuiteJoistLines(mrRooms, csStack)
+        : TV.ConstructionStack.computeJoistLines(rw, rd, cut, csStack);
       joistSpecNote = TV.ConstructionStack.formatBlueprintSpec(spec);
       ctx.save();
       ctx.strokeStyle = dark ? 'rgba(251,191,36,0.55)' : 'rgba(180,83,9,0.50)';
@@ -149,14 +151,16 @@
         ctx.stroke();
       });
       ctx.setLineDash([]);
-      // Joist span direction double-arrow across center of valid floor region
+      // Joist span direction double-arrow across center of valid floor region (Room #1 in multi-room)
       var ax0, ay0, ax1, ay1;
-      var safeCx = 0, safeCz = 0;
-      if (cut) {
+      var safeCx = isMulti ? mrRooms[0].x : 0;
+      var safeCz = isMulti ? mrRooms[0].z : 0;
+      if (!isMulti && cut) {
         safeCx = (cut.corner === 'back-right' || cut.corner === 'front-right') ? -hw * 0.4 : hw * 0.4;
         safeCz = (cut.corner === 'back-right' || cut.corner === 'back-left') ? hd * 0.4 : -hd * 0.4;
       }
-      var halfSpanPx = Math.min(110, Math.min(rw, rd) * scale * 0.24);
+      var refSpan = isMulti ? Math.min(mrRooms[0].w, mrRooms[0].d) : Math.min(rw, rd);
+      var halfSpanPx = Math.min(110, refSpan * scale * 0.28);
       if (csStack.joistDir === 'ns') {
         ax0 = toX(safeCx); ay0 = toY(safeCz) - halfSpanPx;
         ax1 = toX(safeCx); ay1 = toY(safeCz) + halfSpanPx;
@@ -211,8 +215,10 @@
         ctx.lineTo(toX(sg.x2), toY(sg.z2));
         ctx.stroke();
       });
-      if (plumbData.radiantCalc.controlPos) {
-        var cp = plumbData.radiantCalc.controlPos;
+      var ctrlList = (plumbData.radiantCalc.controlPositions && plumbData.radiantCalc.controlPositions.length)
+        ? plumbData.radiantCalc.controlPositions
+        : (plumbData.radiantCalc.controlPos ? [plumbData.radiantCalc.controlPos] : []);
+      ctrlList.forEach(function(cp) {
         var cpx = toX(cp.x), cpy = toY(cp.z);
         ctx.fillStyle = radCol;
         ctx.fillRect(cpx - 9, cpy - 7, 18, 14);
@@ -220,7 +226,7 @@
         ctx.font = '700 8px "Segoe UI", sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(plumbData.radiant.system === 'electric' ? 'TH' : 'MF', cpx, cpy);
-      }
+      });
       ctx.restore();
     }
 
@@ -465,31 +471,44 @@
       drawOpeningSymbol(hw, 35, hw, 67, 'window', -1, 0);
     }
 
-    // Draw Interior Partitions (Closets, Archway Walls, Half-Walls)
-    if (isCustom && spec && Array.isArray(spec.partitions)) {
+    // Draw Interior Partitions (Single-Room or Across All Connected Rooms!)
+    var allPartitionsToDraw = [];
+    if (isMulti) {
+      mrRooms.forEach(function(rm) {
+        (rm.partitions || []).forEach(function(pt) {
+          allPartitionsToDraw.push({ pt: pt, ox: rm.x || 0, oz: rm.z || 0, h: rm.h || rh });
+        });
+      });
+    } else if (isCustom && spec && Array.isArray(spec.partitions)) {
       spec.partitions.forEach(function(pt) {
-        var axis = pt.axis === 'z' ? 'z' : 'x';
-        var s0 = Number(pt.start) || 0, s1 = Number(pt.end) || 0, pos = Number(pt.pos) || 0;
-        if (s1 < s0) { var t = s0; s0 = s1; s1 = t; }
-        var isHalf = (Number(pt.h) || rh) < rh - 2;
-        ctx.strokeStyle = pal.partWall;
-        ctx.lineWidth = Math.max(4, (Number(pt.thick) || 4.5) * scale);
-        if (isHalf) ctx.setLineDash([8, 4]);
-        ctx.beginPath();
-        if (axis === 'x') { ctx.moveTo(toX(s0), toY(pos)); ctx.lineTo(toX(s1), toY(pos)); }
-        else { ctx.moveTo(toX(pos), toY(s0)); ctx.lineTo(toX(pos), toY(s1)); }
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        if (pt.opening && pt.opening.type && pt.opening.type !== 'none') {
-          var mid = (s0 + s1) / 2 + (Number(pt.opening.offset) || 0);
-          var ow = Number(pt.opening.w) || 30;
-          var oType = pt.opening.type === 'pass-through' ? 'window' : pt.opening.type;
-          if (axis === 'x') drawOpeningSymbol(mid - ow / 2, pos, mid + ow / 2, pos, oType, 0, 1);
-          else drawOpeningSymbol(pos, mid - ow / 2, pos, mid + ow / 2, oType, 1, 0);
-        }
+        allPartitionsToDraw.push({ pt: pt, ox: 0, oz: 0, h: rh });
       });
     }
+    allPartitionsToDraw.forEach(function(rec) {
+      var pt = rec.pt;
+      var axis = pt.axis === 'z' ? 'z' : 'x';
+      var s0 = (Number(pt.start) || 0) + (axis === 'x' ? rec.ox : rec.oz);
+      var s1 = (Number(pt.end) || 0) + (axis === 'x' ? rec.ox : rec.oz);
+      var pos = (Number(pt.pos) || 0) + (axis === 'x' ? rec.oz : rec.ox);
+      if (s1 < s0) { var t = s0; s0 = s1; s1 = t; }
+      var isHalf = (Number(pt.h) || rec.h) < rec.h - 2;
+      ctx.strokeStyle = pal.partWall;
+      ctx.lineWidth = Math.max(4, (Number(pt.thick) || 4.5) * scale);
+      if (isHalf) ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      if (axis === 'x') { ctx.moveTo(toX(s0), toY(pos)); ctx.lineTo(toX(s1), toY(pos)); }
+      else { ctx.moveTo(toX(pos), toY(s0)); ctx.lineTo(toX(pos), toY(s1)); }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (pt.opening && pt.opening.type && pt.opening.type !== 'none') {
+        var mid = (s0 + s1) / 2 + (Number(pt.opening.offset) || 0);
+        var ow = Number(pt.opening.w) || 30;
+        var oType = pt.opening.type === 'pass-through' ? 'window' : pt.opening.type;
+        if (axis === 'x') drawOpeningSymbol(mid - ow / 2, pos, mid + ow / 2, pos, oType, 0, 1);
+        else drawOpeningSymbol(pos, mid - ow / 2, pos, mid + ow / 2, oType, 1, 0);
+      }
+    });
 
     // Optional Plumbing Rough-In Overlay (Hot Red Dashed, Cold Blue Dashed, DWV Dark Gray Solid + Clashes)
     if (showPlumb && plumbData && plumbData.paths) {
