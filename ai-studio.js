@@ -510,27 +510,151 @@
           return;
         }
         var ratio = att.w && att.h ? att.w / att.h : 1;
-        var defaultH = 36;
-        var defaultW = Math.max(12, Math.min(84, Math.round(defaultH * ratio)));
+        var defaultH = 34;
+        var defaultW = Math.max(18, Math.min(96, Math.round(defaultH * ratio)));
         var cleanName = String(file.name || 'Custom Item').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
         cleanName = cleanName ? cleanName.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); }) : 'Photo Item';
+        var defaultD = /sofa|couch|sectional|bed/.test(cleanName.toLowerCase()) ? 38 : /chair|recliner/.test(cleanName.toLowerCase()) ? 32 : 24;
+        if (/sofa|couch|sectional/.test(cleanName.toLowerCase()) && defaultW < 66) defaultW = 84;
+        var rawImg = att.rawBadge ? '' : att.dataUrl;
         pendingImport = {
           name: cleanName,
           url: '',
-          imageDataUrl: att.rawBadge ? '' : att.dataUrl,
+          imageDataUrl: rawImg,
           w: defaultW,
-          d: 14,
+          d: defaultD,
           h: defaultH,
           mount: 'floor',
-          isRug: false,
+          isRug: /rug|carpet/i.test(cleanName),
           catalogId: null,
-          colors: { primary: '#d4c8b8', accent: '#64748b', wood: '#9e7448' },
-          note: 'Photo ready! Place as a 3D item below, OR click "🏠 Generate New 3D Room from Photos / PDF" to build a full 3D room.'
+          analyzing: !!rawImg,
+          analysisSource: 'local',
+          aiAnalysis: Catalog.inferLocalAnalysis ? Catalog.inferLocalAnalysis(cleanName, { w: defaultW, d: defaultD, h: defaultH }, null) : null,
+          colors: { primary: '#d4c8b8', accent: '#64748b', wood: '#6b4428' },
+          note: ''
         };
+        if (pendingImport.aiAnalysis) {
+          pendingImport.colors = {
+            primary: pendingImport.aiAnalysis.colors.primaryHex,
+            accent: pendingImport.aiAnalysis.colors.accentHex,
+            wood: pendingImport.aiAnalysis.colors.legHex
+          };
+        }
         renderImportCard();
-        addLog('Attached "' + att.name + '" — ready to generate a 3D room or place as a custom item.');
+        if (rawImg) {
+          compressAndAnalyzeImport(pendingImport, rawImg);
+        }
+        addLog('Attached "' + att.name + '" — analyzing silhouette for parametric 3D mesh.');
       });
     });
+  }
+
+  function compressPhotoDataUrl512(dataUrl, cb) {
+    var img = new Image();
+    img.onload = function() {
+      var maxSide = 512;
+      var w = img.naturalWidth || 512, h = img.naturalHeight || 512;
+      var scale = Math.min(1, maxSide / Math.max(w, h));
+      var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+      var cv = document.createElement('canvas');
+      cv.width = cw; cv.height = ch;
+      var ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.drawImage(img, 0, 0, cw, ch);
+      var outUrl = dataUrl;
+      try { outUrl = cv.toDataURL('image/jpeg', 0.75); } catch (e) {}
+
+      // Sample dominant non-white / non-black furniture color on a tiny 32x32 grid for instant offline accuracy
+      var sc = document.createElement('canvas'); sc.width = 32; sc.height = 32;
+      var sctx = sc.getContext('2d');
+      sctx.drawImage(img, 0, 0, 32, 32);
+      var sampleHex = null;
+      try {
+        var px = sctx.getImageData(6, 6, 20, 20).data;
+        var rSum = 0, gSum = 0, bSum = 0, cnt = 0;
+        for (var i = 0; i < px.length; i += 4) {
+          var r = px[i], g = px[i + 1], b = px[i + 2];
+          var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (luma < 240 && luma > 18) { rSum += r; gSum += g; bSum += b; cnt++; }
+        }
+        if (cnt > 12) {
+          var hex2 = function(n) { return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0'); };
+          sampleHex = '#' + hex2(rSum / cnt) + hex2(gSum / cnt) + hex2(bSum / cnt);
+        }
+      } catch (e) {}
+      cb(outUrl, sampleHex);
+    };
+    img.onerror = function() { cb(dataUrl, null); };
+    img.src = dataUrl;
+  }
+
+  function compressAndAnalyzeImport(pObj, rawDataUrl) {
+    compressPhotoDataUrl512(rawDataUrl, function(compressedUrl, sampleHex) {
+      if (pendingImport !== pObj) return;
+      pObj.imageDataUrl = compressedUrl;
+      if (sampleHex && Catalog.inferLocalAnalysis) {
+        var loc = Catalog.inferLocalAnalysis(pObj.name, { w: pObj.w, d: pObj.d, h: pObj.h }, sampleHex);
+        pObj.aiAnalysis = loc;
+        pObj.colors = { primary: loc.colors.primaryHex, accent: loc.colors.accentHex, wood: loc.colors.legHex };
+        renderImportCard();
+      }
+      fetch('/api/ai/analyze-furniture', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: functionHeaders(),
+        body: JSON.stringify({
+          image: compressedUrl,
+          name: pObj.name,
+          dims: { w: pObj.w, d: pObj.d, h: pObj.h },
+          apiKey: settings.apiKey || ''
+        })
+      }).then(function(r) {
+        return r.ok ? r.json() : null;
+      }).then(function(data) {
+        if (pendingImport !== pObj) return;
+        if (data && data.ok && data.analysis && Catalog.normalizeAnalysis) {
+          var norm = Catalog.normalizeAnalysis(data.analysis, { w: pObj.w, d: pObj.d, h: pObj.h }, pObj.name);
+          pObj.aiAnalysis = norm;
+          pObj.analysisSource = 'gemini';
+          if (norm.suggestedName && (!pObj.name || /^photo|image|img|screenshot|download|couch|sofa/i.test(pObj.name))) {
+            pObj.name = norm.suggestedName;
+          }
+          pObj.colors = {
+            primary: norm.colors.primaryHex,
+            accent: norm.colors.accentHex,
+            wood: norm.colors.legHex
+          };
+          pObj.isRug = norm.category === 'rug';
+          addLog('AI detected: ' + norm.shortDescription);
+        }
+      }).catch(function() {
+        // Clean local parametric fallback already active — never falls back to a flat box!
+      }).finally(function() {
+        if (pendingImport === pObj) {
+          pObj.analyzing = false;
+          renderImportCard();
+        }
+      });
+    });
+  }
+
+  function formatAnalysisSummaryBadge(an) {
+    if (!an) return '';
+    var catObj = (Catalog.PARAMETRIC_CATEGORIES || []).filter(function(c) { return c.id === an.category; })[0];
+    var catLbl = catObj ? catObj.label : an.category;
+    var parts = [];
+    if (['sofa', 'sectional_left', 'sectional_right', 'loveseat'].indexOf(an.category) >= 0) {
+      parts.push((an.style.seatCount || 3) + '-Seat ' + (an.style.armStyle || 'track').replace(/^\w/, function(c) { return c.toUpperCase(); }) + '-Arm ' + catLbl);
+    } else {
+      parts.push(catLbl);
+    }
+    if (an.material) parts.push(an.material.charAt(0).toUpperCase() + an.material.slice(1));
+    if (an.style && an.style.legStyle) {
+      var legObj = (Catalog.PARAMETRIC_OPTIONS.legStyle || []).filter(function(l) { return l[0] === an.style.legStyle; })[0];
+      if (legObj) parts.push(legObj[1]);
+    }
+    return parts.join(' • ');
   }
 
   function renderImportCard() {
@@ -541,9 +665,15 @@
       return;
     }
     var p = pendingImport;
+    if (!p.aiAnalysis && Catalog.inferLocalAnalysis) {
+      p.aiAnalysis = Catalog.inferLocalAnalysis(p.name, { w: p.w, d: p.d, h: p.h }, p.colors && p.colors.primary);
+    }
+    var an = p.aiAnalysis ? Catalog.normalizeAnalysis(p.aiAnalysis, { w: p.w, d: p.d, h: p.h }, p.name) : null;
+    p.aiAnalysis = an;
+
     var blockedBanner = p.blocked
       ? '<div class="warn-pill" id="imp-blocked-banner" style="margin:4px 0 6px;">🔒 This retailer blocks automated links — drop a screenshot or paste the specs text below</div>' +
-        '<textarea class="ai-textarea" id="imp-specs" style="min-height:48px;margin-bottom:5px;" placeholder="Paste specs text here (e.g. 60 in. W x 30 in. D x 20 in. H Kohler Alcove Tub)..."></textarea>' +
+        '<textarea class="ai-textarea" id="imp-specs" style="min-height:48px;margin-bottom:5px;" placeholder="Paste specs text here (e.g. 88 in. W x 38 in. D x 34 in. H Boucle Sofa)..."></textarea>' +
         '<div class="mini-row" style="margin-bottom:6px;">' +
           '<button class="mini-btn" id="imp-parse-specs">Extract Specs</button>' +
           '<button class="mini-btn" id="imp-shot-btn">📷 Upload Screenshot</button>' +
@@ -551,13 +681,49 @@
         '</div>'
       : '';
 
+    var optSel = function(id, label, val, pairs) {
+      return '<label style="font-size:10px;color:var(--muted);">' + label +
+        '<select class="select-input" id="' + id + '" style="margin-top:2px;font-size:10px;padding:2px 4px;">' +
+          pairs.map(function(pr) {
+            return '<option value="' + escHtml(pr[0]) + '"' + (String(val) === String(pr[0]) ? ' selected' : '') + '>' + escHtml(pr[1]) + '</option>';
+          }).join('') +
+        '</select>' +
+      '</label>';
+    };
+
+    var parametricHtml = '';
+    if (an && Catalog.PARAMETRIC_CATEGORIES) {
+      var catPairs = Catalog.PARAMETRIC_CATEGORIES.map(function(c) { return [c.id, c.label]; });
+      var isSeating = ['sofa', 'sectional_left', 'sectional_right', 'loveseat', 'armchair'].indexOf(an.category) >= 0;
+      var hasSeats = ['sofa', 'sectional_left', 'sectional_right', 'loveseat'].indexOf(an.category) >= 0;
+      parametricHtml =
+        '<div id="imp-analysis-badge" style="margin:5px 0 6px;padding:5px 7px;border-radius:6px;background:rgba(14,165,233,0.14);border:1px solid rgba(56,189,248,0.35);font-size:10.5px;color:#bae6fd;line-height:1.35;">' +
+          (p.analyzing
+            ? '🔍 <strong>Analyzing photo with Gemini Vision...</strong>'
+            : ('✨ <strong>Detected:</strong> ' + escHtml(formatAnalysisSummaryBadge(an)))) +
+        '</div>' +
+        '<div class="door-cfg-row" style="margin-bottom:4px;"><label>3D Silhouette</label>' +
+          '<select class="select-input" id="imp-cat" style="font-size:10.5px;padding:3px 5px;">' +
+            catPairs.map(function(pr) {
+              return '<option value="' + escHtml(pr[0]) + '"' + (an.category === pr[0] ? ' selected' : '') + '>' + escHtml(pr[1]) + '</option>';
+            }).join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="dim-grid" style="grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">' +
+          (hasSeats ? optSel('imp-seats', 'Seats', an.style.seatCount, Catalog.PARAMETRIC_OPTIONS.seatCount) : '') +
+          (isSeating ? optSel('imp-arm', 'Arm Style', an.style.armStyle, Catalog.PARAMETRIC_OPTIONS.armStyle) : '') +
+          optSel('imp-leg', 'Legs / Base', an.style.legStyle, Catalog.PARAMETRIC_OPTIONS.legStyle) +
+          optSel('imp-mat', 'Material', an.material, Catalog.PARAMETRIC_OPTIONS.material) +
+        '</div>';
+    }
+
     host.innerHTML =
-      '<div class="ai-card">' +
+      '<div class="ai-card" id="imp-card">' +
         '<button class="close-ins" id="imp-close" style="float:right;background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;">×</button>' +
-        '<h4>Imported Product / Photo' + (p.price ? (' <span style="color:#86efac;font-weight:600;">' + escHtml(p.price) + '</span>') : '') + '</h4>' +
+        '<h4>📷 Photo → Parametric 3D Item' + (p.price ? (' <span style="color:#86efac;font-weight:600;">' + escHtml(p.price) + '</span>') : '') + '</h4>' +
         (p.imageDataUrl ? '<img src="' + p.imageDataUrl + '" alt="Imported preview" />' : '') +
         blockedBanner +
-        (!p.blocked && p.note ? '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">' + escHtml(p.note) + '</div>' : '') +
+        parametricHtml +
         '<input type="text" class="text-input" id="imp-name" value="' + escHtml(p.name) + '" placeholder="Item name..." />' +
         '<div class="dim-grid" style="margin-top:6px;">' +
           '<div class="dim-field">W"<input type="number" id="imp-w" min="2" max="160" step="0.5" value="' + p.w + '" /></div>' +
@@ -565,12 +731,32 @@
           '<div class="dim-field">H"<input type="number" id="imp-h" min="0.25" max="90" step="0.5" value="' + p.h + '" /></div>' +
         '</div>' +
         '<div class="mini-row">' +
-          '<button class="mini-btn primary" id="imp-place">Place in Room</button>' +
+          '<button class="mini-btn primary" id="imp-place">Place 3D Mesh</button>' +
           '<button class="mini-btn" id="imp-save">Save Custom</button>' +
         '</div>' +
       '</div>';
 
     document.getElementById('imp-close').onclick = function() { pendingImport = null; renderImportCard(); };
+
+    // Bind inline parametric silhouette overrides BEFORE placing
+    var cSel = document.getElementById('imp-cat');
+    if (cSel && p.aiAnalysis) {
+      cSel.onchange = function() {
+        p.aiAnalysis.category = this.value;
+        p.aiAnalysis.style.chaiseSide = this.value === 'sectional_left' ? 'left' : this.value === 'sectional_right' ? 'right' : 'none';
+        p.isRug = this.value === 'rug';
+        renderImportCard();
+      };
+    }
+    var stSel = document.getElementById('imp-seats');
+    if (stSel && p.aiAnalysis) stSel.onchange = function() { p.aiAnalysis.style.seatCount = Number(this.value) || 3; renderImportCard(); };
+    var armSel = document.getElementById('imp-arm');
+    if (armSel && p.aiAnalysis) armSel.onchange = function() { p.aiAnalysis.style.armStyle = this.value; renderImportCard(); };
+    var legSel = document.getElementById('imp-leg');
+    if (legSel && p.aiAnalysis) legSel.onchange = function() { p.aiAnalysis.style.legStyle = this.value; renderImportCard(); };
+    var matSel = document.getElementById('imp-mat');
+    if (matSel && p.aiAnalysis) matSel.onchange = function() { p.aiAnalysis.material = this.value; renderImportCard(); };
+
     var parseBtn = document.getElementById('imp-parse-specs');
     if (parseBtn) {
       parseBtn.onclick = function() {
@@ -582,8 +768,10 @@
           if (dm.d) { p.d = dm.d; document.getElementById('imp-d').value = dm.d; }
           if (dm.h) { p.h = dm.h; document.getElementById('imp-h').value = dm.h; }
         }
-        var mc = matchCatalogId(sp);
-        if (mc) p.catalogId = mc;
+        if (Catalog.inferLocalAnalysis) {
+          p.aiAnalysis = Catalog.inferLocalAnalysis(sp, { w: p.w, d: p.d, h: p.h }, p.colors && p.colors.primary);
+          renderImportCard();
+        }
         if (TV.showToast) TV.showToast(dm ? ('Extracted ' + p.w + '"×' + p.d + '"×' + p.h + '" from specs!') : 'Parsed specs — adjust W×D×H if needed');
       };
     }
@@ -597,8 +785,10 @@
         if (!f) return;
         downscaleImageFile(f, function(att) {
           p.imageDataUrl = att.dataUrl;
+          p.analyzing = true;
           renderImportCard();
-          if (TV.showToast) TV.showToast('Attached screenshot to imported item!');
+          compressAndAnalyzeImport(p, att.dataUrl);
+          if (TV.showToast) TV.showToast('Analyzing screenshot for 3D mesh...');
         });
       };
     }
@@ -609,15 +799,12 @@
       var d = Math.max(0.25, parseFloat(document.getElementById('imp-d').value) || p.d);
       var h = Math.max(0.25, parseFloat(document.getElementById('imp-h').value) || p.h);
       p.name = name; p.w = w; p.d = d; p.h = h;
-      if (p.catalogId && !p.imageDataUrl) {
-        var base = Catalog.getDef(p.catalogId);
-        if (base) {
-          return {
-            useCatalog: true,
-            opts: { catalogId: base.id, name: name, w: w, d: d, h: h, colors: p.colors }
-          };
-        }
-      }
+      var normAn = Catalog.normalizeAnalysis ? Catalog.normalizeAnalysis(p.aiAnalysis, { w: w, d: d, h: h }, name) : p.aiAnalysis;
+      var itemCols = Object.assign({
+        primary: (normAn && normAn.colors && normAn.colors.primaryHex) || '#d4c8b8',
+        accent: (normAn && normAn.colors && normAn.colors.accentHex) || '#8c7a66',
+        wood: (normAn && normAn.colors && normAn.colors.legHex) || '#6b4428'
+      }, p.colors || {});
       return {
         useCatalog: false,
         def: {
@@ -627,12 +814,11 @@
           isCustom: true,
           w: w, d: d, h: h,
           mount: p.mount || 'floor',
-          isRug: !!p.isRug,
-          colors: p.colors || { primary: '#d4c8b8', accent: '#64748b', wood: '#9e7448' },
-          blueprint: {
-            parts: [],
-            photoDataUrl: p.imageDataUrl || null
-          },
+          isRug: !!(p.isRug || (normAn && normAn.category === 'rug')),
+          colors: itemCols,
+          aiAnalysis: normAn,
+          referencePhoto: p.imageDataUrl || '',
+          blueprint: null,
           sourceUrl: p.url || ''
         }
       };
@@ -640,24 +826,24 @@
 
     document.getElementById('imp-place').onclick = function() {
       var data = readFormDef();
-      var added = data.useCatalog ? Planner.addItem(data.opts) : Planner.addItem({ customDef: data.def });
+      var added = Planner.addItem({
+        customDef: data.def,
+        aiAnalysis: data.def.aiAnalysis,
+        referencePhoto: data.def.referencePhoto,
+        colors: data.def.colors
+      });
       if (added) {
-        addLog('Placed "' + added.name + '" (' + added.w + '"×' + added.d + '"×' + added.h + '").');
-        if (TV.showToast) TV.showToast('Placed ' + added.name);
+        addLog('Placed 3D "' + added.name + '" (' + added.w + '"×' + added.d + '"×' + added.h + '").');
+        if (TV.showToast) TV.showToast('Placed sculpted 3D ' + added.name);
       }
     };
 
     document.getElementById('imp-save').onclick = function() {
       var data = readFormDef();
-      var saveDef = data.useCatalog ? Object.assign({}, Catalog.getDef(data.opts.catalogId), {
-        id: 'custom-' + Date.now(), name: data.opts.name, cat: 'custom', isCustom: true,
-        w: data.opts.w, d: data.opts.d, h: data.opts.h, colors: data.opts.colors,
-        blueprint: { parts: [{ shape: 'box', w: data.opts.w, h: data.opts.h, d: data.opts.d, x: 0, y: data.opts.h / 2, z: 0, color: (data.opts.colors && data.opts.colors.primary) || '#c49a6c', material: 'wood' }] }
-      }) : data.def;
-      var saved = Catalog.addCustomItem(saveDef);
+      var saved = Catalog.addCustomItem(data.def);
       if (saved) {
         Planner.refreshCatalog();
-        addLog('Saved "' + saved.name + '" to Furnish → Custom.');
+        addLog('Saved 3D "' + saved.name + '" to Furnish → Custom.');
         if (TV.showToast) TV.showToast('Saved to My Custom Items');
       }
     };
@@ -1077,6 +1263,17 @@
     var fidLabel = (meta.fidelityMode || renderFidelityMode) === 'styled' ? '✨ Styled Polish' : '🔒 Strict Geometry Lock';
     var moodLabel = meta.moodLabel || ((TV.Moods && TV.Moods.getMood) ? TV.Moods.getMood() : 'studio');
     var modelLabel = meta.modelUsed || '';
+    var refList = Array.isArray(meta.referenceItems) ? meta.referenceItems : [];
+    var refBadgeHtml = refList.length
+      ? '<div id="render-ref-badge" style="margin:6px 0;padding:6px 8px;border-radius:7px;background:rgba(14,165,233,0.14);border:1px solid rgba(56,189,248,0.35);display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:#bae6fd;">' +
+          '<span>📎 <strong>' + refList.length + ' custom item reference photo' + (refList.length === 1 ? '' : 's') + ' attached</strong></span>' +
+          refList.map(function(ri) {
+            return '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:999px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.3);font-size:10px;color:#e2e8f0;">' +
+              '<img src="' + ri.photoDataUrl + '" alt="" style="width:18px;height:18px;object-fit:cover;border-radius:3px;" />#' + ri.index + ' ' + escHtml(ri.name) +
+            '</span>';
+          }).join('') +
+        '</div>'
+      : '';
 
     modal.innerHTML =
       '<div class="modal-card wide" style="width:min(860px,95vw);max-height:93vh;overflow:auto;">' +
@@ -1108,9 +1305,14 @@
             '<span>Mood: <strong style="color:var(--text);">' + escHtml(moodLabel) + '</strong></span>' +
             (modelLabel ? '<span>Model: <strong style="color:#7dd3fc;">' + escHtml(modelLabel) + '</strong></span>' : '') +
             (meta.createdAt ? '<span>Saved: <strong style="color:var(--text);">' + escHtml(new Date(meta.createdAt).toLocaleString()) + '</strong></span>' : '') +
-          '</div>'
+          '</div>' +
+          refBadgeHtml +
+          (meta.structuralLock
+            ? '<details id="render-lock-details" style="margin-top:6px;font-size:10.5px;color:var(--muted);"><summary style="cursor:pointer;color:#7dd3fc;">🔒 Structural Lock &amp; Reference Directives</summary><pre id="render-lock-pre" style="white-space:pre-wrap;margin:5px 0 0;padding:6px;border-radius:6px;background:rgba(15,23,42,0.75);border:1px solid var(--panel-border);font-size:10px;color:#e2e8f0;max-height:160px;overflow:auto;">' + escHtml(meta.structuralLock) + '</pre></details>'
+            : '')
         ) : (
           '<div class="compare-box" style="margin-bottom:10px;"><span>Clean 3D Reference Frame (Overlays Hidden)</span><img src="' + beforeUrl + '" style="max-height:320px;margin:0 auto;display:block;border-radius:8px;" alt="3D Snapshot" /></div>' +
+          refBadgeHtml +
           '<div class="warn-pill" style="font-size:11.5px;">' + escHtml(message) + '</div>' +
           '<div class="mini-row" style="margin-top:8px;flex-wrap:wrap;">' +
             '<button class="mini-btn primary" id="render-open-settings">Open AI Settings</button>' +
@@ -1415,7 +1617,10 @@
 
     var moodName = (lockObj.structured && lockObj.structured.mood) || 'studio';
     var moodLabel = (lockObj.structured && lockObj.structured.moodLabel) || moodName;
-    var imgs = [snapshot].concat(attachments.map(function(a) { return a.dataUrl; }));
+    var refItems = Array.isArray(lockObj.referenceItems) ? lockObj.referenceItems.slice(0, 3) : [];
+    var imgs = [snapshot]
+      .concat(refItems.map(function(ri) { return ri.photoDataUrl; }))
+      .concat(attachments.map(function(a) { return a.dataUrl; }));
 
     if (settings.apiKey) {
       setBusy(true, 'Rendering...');
@@ -1423,13 +1628,13 @@
         lockObj.manifestText + (stylePrompt ? ('\nStyle notes: ' + stylePrompt) : '');
       callGeminiDirectRender(directPrompt, imgs)
         .then(function(res) {
-          var metaObj = { fidelityMode: renderFidelityMode, mood: moodName, moodLabel: moodLabel, modelUsed: settings.renderModel, prompt: stylePrompt, createdAt: new Date().toISOString() };
+          var metaObj = { fidelityMode: renderFidelityMode, mood: moodName, moodLabel: moodLabel, modelUsed: settings.renderModel, prompt: stylePrompt, createdAt: new Date().toISOString(), structuralLock: lockObj.manifestText, referenceItems: refItems };
           showRenderModal(snapshot, res.imageDataUrl, '', metaObj);
           if (TV.RenderHistory && TV.RenderHistory.saveRender) {
             TV.RenderHistory.saveRender(Object.assign({ beforeUrl: snapshot, afterUrl: res.imageDataUrl }, metaObj));
           }
         })
-        .catch(function(err) { showRenderModal(snapshot, '', err.message, { fidelityMode: renderFidelityMode, moodLabel: moodLabel }); })
+        .catch(function(err) { showRenderModal(snapshot, '', err.message, { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText, referenceItems: refItems }); })
         .finally(function() { setBusy(false); });
       return;
     }
@@ -1446,6 +1651,7 @@
         mood: moodName,
         structuralLock: lockObj.manifestText,
         viewportImage: snapshot,
+        referenceItems: refItems,
         images: attachments.map(function(a) { return a.dataUrl; }),
         apiKey: settings.apiKey || '',
         renderModel: settings.renderModel
@@ -1472,7 +1678,9 @@
           moodLabel: moodLabel,
           modelUsed: data.modelUsed || 'gemini-image',
           prompt: stylePrompt,
-          createdAt: new Date().toISOString()
+          createdAt: new Date().toISOString(),
+          structuralLock: lockObj.manifestText,
+          referenceItems: refItems
         };
         showRenderModal(snapshot, renderImg, '', metaObj);
         if (TV.RenderHistory && TV.RenderHistory.saveRender) {
@@ -1483,14 +1691,14 @@
         serverNeedsPasscode = true;
         setUnlockBoxVisible(true, (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.');
         updateStatusBadge();
-        showRenderModal(snapshot, '', (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
+        showRenderModal(snapshot, '', (data && data.message) || 'Sign in to unlock shared Gemini Concept Renders.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText, referenceItems: refItems });
       } else if (data && data.noKey) {
-        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key or sign in on the cloud app.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
+        showRenderModal(snapshot, '', 'Concept Render requires a Gemini API key. Click "Open AI Settings" to add your personal Gemini key or sign in on the cloud app.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText, referenceItems: refItems });
       } else {
-        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
+        showRenderModal(snapshot, '', (data && data.error) || 'Concept Render is unavailable right now.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText, referenceItems: refItems });
       }
     }).catch(function() {
-      showRenderModal(snapshot, '', 'Concept Render requires cloud sign-in or a Gemini API key in Settings. Your clean offscreen 3D frame is shown above.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText });
+      showRenderModal(snapshot, '', 'Concept Render requires cloud sign-in or a Gemini API key in Settings. Your clean offscreen 3D frame is shown above.', { fidelityMode: renderFidelityMode, moodLabel: moodLabel, structuralLock: lockObj.manifestText, referenceItems: refItems });
     }).finally(function() {
       setBusy(false);
     });

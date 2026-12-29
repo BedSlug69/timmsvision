@@ -352,20 +352,29 @@
       }
     }
 
-    // Visible Furniture & Fixtures sorted left-to-right in screen space
+    // Visible Furniture & Fixtures sorted left-to-right in screen space (+ up to 3 Custom Reference Photos!)
     var items = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
+    var referenceItems = [];
     items.forEach(function(it) {
       var cy = it.mount === 'wall' ? ((it.wallY || 54) + it.h / 2) : (it.mount === 'ceiling' ? (room.WALL_TOP_Y - it.h / 2) : (it.h / 2));
       var pr = projectPt(it.x || 0, cy, it.z || 0);
       if (pr.visible) {
         var finDesc = (TV.Finishes && TV.Finishes.describeItemForRender) ? TV.Finishes.describeItemForRender(it) : '';
+        var refPhoto = it.referencePhoto || (it.customDef && (it.customDef.referencePhoto || (it.customDef.blueprint && it.customDef.blueprint.photoDataUrl))) || '';
+        var an = it.aiAnalysis || (it.customDef && it.customDef.aiAnalysis) || null;
+        var shortDesc = (an && an.shortDescription) ? an.shortDescription : '';
+        var screenPos = screenZoneLabel(pr.x);
+        var dims = Math.round(it.w) + '"×' + Math.round(it.d) + '"×' + Math.round(it.h) + '"';
         visibleItems.push({
+          id: it.id,
           name: it.name || it.catalogId || 'Item',
-          dims: Math.round(it.w) + '"×' + Math.round(it.d) + '"×' + Math.round(it.h) + '"',
+          dims: dims,
           avgX: pr.x,
-          screenPos: screenZoneLabel(pr.x),
+          screenPos: screenPos,
           hasCustomPhoto: !!(it.colors && it.colors.swatch && it.colors.swatch.img),
-          finDesc: finDesc
+          finDesc: finDesc,
+          refPhoto: refPhoto,
+          shortDesc: shortDesc
         });
       }
     });
@@ -373,6 +382,23 @@
     visibleWalls.sort(function(a, b) { return a.avgX - b.avgX; });
     visibleOpenings.sort(function(a, b) { return a.avgX - b.avgX; });
     visibleItems.sort(function(a, b) { return a.avgX - b.avgX; });
+
+    // Collect up to 3 visible custom items with attached real-world reference photos (left-to-right order)
+    visibleItems.forEach(function(it) {
+      if (it.refPhoto && referenceItems.length < 3) {
+        var refIdx = referenceItems.length + 1;
+        it.refIndex = refIdx;
+        referenceItems.push({
+          index: refIdx,
+          id: it.id,
+          name: it.name,
+          dims: it.dims,
+          screenPos: it.screenPos,
+          shortDescription: it.shortDesc || it.name,
+          photoDataUrl: it.refPhoto
+        });
+      }
+    });
 
     var lines = [
       'ROOM GEOMETRY: ' + roomHeader,
@@ -392,20 +418,30 @@
       visibleItems.forEach(function(it) {
         var extra = [];
         if (it.finDesc) extra.push(it.finDesc);
+        if (it.shortDesc) extra.push(it.shortDesc);
+        if (it.refIndex) extra.push('matches Reference Photo #' + it.refIndex);
         if (it.hasCustomPhoto) extra.push('preserve exact rug/photo pattern');
         lines.push('- [' + it.screenPos + '] ' + it.name + ' (' + it.dims + (extra.length ? ('; ' + extra.join('; ')) : '') + ')');
+      });
+    }
+    if (referenceItems.length) {
+      lines.push('CUSTOM ITEM REFERENCE PHOTO DIRECTIVES:');
+      referenceItems.forEach(function(ri) {
+        lines.push('- CUSTOM ITEM REFERENCE #' + ri.index + ': Render the 3D ' + ri.name + ' at [' + ri.screenPos + '] (' + ri.dims + ') as the EXACT piece shown in Reference Photo #' + ri.index + ' (' + ri.shortDescription + '), strictly matching its exact 3D footprint, orientation, and scale in the scene.');
       });
     }
 
     lastManifest = {
       manifestText: lines.join('\n'),
+      referenceItems: referenceItems,
       structured: {
         roomType: room.isCustomRoom ? 'custom' : 'porch',
         mood: mood,
         moodLabel: moodLabels[mood] || moodLabels.studio,
         visibleWalls: visibleWalls,
         visibleOpenings: visibleOpenings,
-        visibleItems: visibleItems
+        visibleItems: visibleItems,
+        referenceItems: referenceItems
       }
     };
     return lastManifest;

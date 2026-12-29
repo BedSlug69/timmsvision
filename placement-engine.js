@@ -396,7 +396,7 @@
     }
     var def = getDefForItem(item);
     if (!def) return;
-    var inner = Catalog.buildMesh(def, item.w, item.d, item.h, item.colors, item.finishes);
+    var inner = Catalog.buildMesh(def, item.w, item.d, item.h, item.colors, item.finishes, item);
     inner.traverse(function(obj) {
       if (obj.isMesh) {
         obj.userData.furnId = item.id;
@@ -782,7 +782,9 @@
       x: tx, z: tz,
       rotY: Number(opts.rotY) || 0,
       colors: colors,
-      finishes: opts.finishes ? JSON.parse(JSON.stringify(opts.finishes)) : undefined
+      finishes: opts.finishes ? JSON.parse(JSON.stringify(opts.finishes)) : undefined,
+      aiAnalysis: opts.aiAnalysis ? JSON.parse(JSON.stringify(opts.aiAnalysis)) : (def.aiAnalysis ? JSON.parse(JSON.stringify(def.aiAnalysis)) : undefined),
+      referencePhoto: opts.referencePhoto || def.referencePhoto || (def.blueprint && def.blueprint.photoDataUrl) || undefined
     };
 
     if (opts.noClamp) {
@@ -1168,6 +1170,60 @@
     }
 
     var perPartHtml = buildPerPartFinishesHtml();
+    var itemRefPhoto = item.referencePhoto || (item.customDef && (item.customDef.referencePhoto || (item.customDef.blueprint && item.customDef.blueprint.photoDataUrl))) || '';
+    var itemAn = item.aiAnalysis || (item.customDef && item.customDef.aiAnalysis) || null;
+    var isLegacyBox = !itemAn && !!(item.customDef && (item.customDef.isCustom || item.customDef.blueprint));
+
+    var custom3DCardHtml = '';
+    if (itemRefPhoto || itemAn || isLegacyBox) {
+      var optSel = function(id, label, val, pairs) {
+        return '<label style="font-size:10px;">' + label +
+          '<select class="select-input" id="' + id + '" style="margin-top:2px;font-size:10px;padding:2px 4px;">' +
+            pairs.map(function(pr) {
+              return '<option value="' + escHtml(pr[0]) + '"' + (String(val) === String(pr[0]) ? ' selected' : '') + '>' + escHtml(pr[1]) + '</option>';
+            }).join('') +
+          '</select>' +
+        '</label>';
+      };
+      var styleControlsHtml = '';
+      if (isLegacyBox) {
+        styleControlsHtml =
+          '<div style="font-size:10px;color:#fde68a;margin-bottom:5px;">Legacy photo-box item — upgrade to a true sculpted 3D mesh:</div>' +
+          '<button class="mini-btn primary" id="insp-convert-3d" style="width:100%;font-size:11px;padding:5px 8px;">✨ Convert Box to 3D Mesh</button>';
+      } else if (itemAn && Catalog.PARAMETRIC_CATEGORIES) {
+        var anNorm = Catalog.normalizeAnalysis(itemAn, item, item.name);
+        var catPairs = Catalog.PARAMETRIC_CATEGORIES.map(function(c) { return [c.id, c.label]; });
+        var isSeating = ['sofa', 'sectional_left', 'sectional_right', 'loveseat', 'armchair'].indexOf(anNorm.category) >= 0;
+        var hasSeats = ['sofa', 'sectional_left', 'sectional_right', 'loveseat'].indexOf(anNorm.category) >= 0;
+        styleControlsHtml =
+          (anNorm.shortDescription ? '<div style="font-size:10px;color:#cbd5e1;margin-bottom:5px;line-height:1.3;">' + escHtml(anNorm.shortDescription) + '</div>' : '') +
+          '<div class="door-cfg-row" style="margin-bottom:4px;"><label>Silhouette</label>' +
+            '<select class="select-input" id="insp-p3d-cat" style="font-size:10.5px;padding:2px 4px;">' +
+              catPairs.map(function(pr) {
+                return '<option value="' + escHtml(pr[0]) + '"' + (anNorm.category === pr[0] ? ' selected' : '') + '>' + escHtml(pr[1]) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="dim-grid" style="grid-template-columns:1fr 1fr;gap:4px;margin-bottom:4px;">' +
+            (hasSeats ? optSel('insp-p3d-seats', 'Seats', anNorm.style.seatCount, Catalog.PARAMETRIC_OPTIONS.seatCount) : '') +
+            (isSeating ? optSel('insp-p3d-arm', 'Arm Style', anNorm.style.armStyle, Catalog.PARAMETRIC_OPTIONS.armStyle) : '') +
+            optSel('insp-p3d-leg', 'Legs / Base', anNorm.style.legStyle, Catalog.PARAMETRIC_OPTIONS.legStyle) +
+            optSel('insp-p3d-mat', 'Material', anNorm.material, Catalog.PARAMETRIC_OPTIONS.material) +
+          '</div>';
+      }
+      custom3DCardHtml =
+        '<div class="fin-section" id="insp-custom-3d-sec" style="margin:6px 0;">' +
+          '<div class="fin-section-title">📷 Photo Reference &amp; 3D Mesh</div>' +
+          (itemRefPhoto
+            ? '<div style="display:flex;gap:7px;align-items:center;margin-bottom:5px;">' +
+                '<img id="insp-ref-thumb" src="' + itemRefPhoto + '" alt="Reference photo" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--panel-border);flex-shrink:0;" />' +
+                '<div style="font-size:10px;color:#86efac;line-height:1.3;">Reference photo attached — auto-injected into ✨ Concept Render</div>' +
+              '</div>'
+            : '') +
+          styleControlsHtml +
+        '</div>';
+    }
+
     var genericColorRow = !hasSpecializedSlots ? (
       '<div class="insp-colors">' +
         '<label>Main<input type="color" id="insp-c1" value="' + (item.colors.primary || '#d6cfc2') + '" /></label>' +
@@ -1205,6 +1261,7 @@
         '<div class="dim-field">H"<input type="number" id="insp-h" min="0.25" max="90" step="0.5" value="' + Number(item.h).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
       '</div>' +
       rugRow +
+      custom3DCardHtml +
       perPartHtml +
       genericColorRow +
       '<div class="mini-row">' +
@@ -1434,6 +1491,56 @@
     var frameSel = document.getElementById('insp-fin-frame');
     if (frameSel) frameSel.onchange = function() { setItemFinish({ frameFinish: this.value }, false, false); };
 
+    // ---- Bind v35 Custom Photo 3D Parametric Tweaker & Legacy Box Upgrade ----
+    var conv3dBtn = document.getElementById('insp-convert-3d');
+    if (conv3dBtn && Catalog.inferLocalAnalysis) {
+      conv3dBtn.onclick = function() {
+        pushUndo();
+        var inferred = Catalog.inferLocalAnalysis(item.name, { w: item.w, d: item.d, h: item.h }, item.colors && item.colors.primary);
+        item.aiAnalysis = inferred;
+        if (item.customDef) item.customDef.aiAnalysis = inferred;
+        if (!item.referencePhoto && item.customDef && item.customDef.blueprint && item.customDef.blueprint.photoDataUrl) {
+          item.referencePhoto = item.customDef.blueprint.photoDataUrl;
+        }
+        item.colors = Object.assign({}, item.colors || {}, {
+          primary: inferred.colors.primaryHex,
+          accent: inferred.colors.accentHex,
+          wood: inferred.colors.legHex
+        });
+        rebuildItemMesh(item);
+        updateSelectionHelper();
+        renderInspector();
+        notifyChanged();
+        if (TV.showToast) TV.showToast('Upgraded "' + item.name + '" to sculpted 3D mesh!');
+      };
+    }
+
+    function updateParametricAnalysis(patchFn) {
+      if (!Catalog.normalizeAnalysis) return;
+      pushUndo();
+      var base = Catalog.normalizeAnalysis(item.aiAnalysis || (item.customDef && item.customDef.aiAnalysis) || {}, item, item.name);
+      patchFn(base);
+      if (base.category === 'sectional_left') base.style.chaiseSide = 'left';
+      else if (base.category === 'sectional_right') base.style.chaiseSide = 'right';
+      else base.style.chaiseSide = 'none';
+      item.aiAnalysis = base;
+      if (item.customDef) item.customDef.aiAnalysis = base;
+      rebuildItemMesh(item);
+      updateSelectionHelper();
+      renderInspector();
+      notifyChanged();
+    }
+    var p3Cat = document.getElementById('insp-p3d-cat');
+    if (p3Cat) p3Cat.onchange = function() { var v = this.value; updateParametricAnalysis(function(a) { a.category = v; }); };
+    var p3Seats = document.getElementById('insp-p3d-seats');
+    if (p3Seats) p3Seats.onchange = function() { var v = Number(this.value) || 3; updateParametricAnalysis(function(a) { a.style.seatCount = v; }); };
+    var p3Arm = document.getElementById('insp-p3d-arm');
+    if (p3Arm) p3Arm.onchange = function() { var v = this.value; updateParametricAnalysis(function(a) { a.style.armStyle = v; }); };
+    var p3Leg = document.getElementById('insp-p3d-leg');
+    if (p3Leg) p3Leg.onchange = function() { var v = this.value; updateParametricAnalysis(function(a) { a.style.legStyle = v; }); };
+    var p3Mat = document.getElementById('insp-p3d-mat');
+    if (p3Mat) p3Mat.onchange = function() { var v = this.value; updateParametricAnalysis(function(a) { a.material = v; }); };
+
     ['insp-c1', 'insp-c2', 'insp-c3'].forEach(function(cid, idx) {
       var inp = document.getElementById(cid);
       if (!inp) return;
@@ -1581,7 +1688,10 @@
 
     root.innerHTML =
       '<div class="section">' +
-        '<div class="section-title">3D Catalog (Exact Inches)</div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
+          '<div class="section-title" style="margin:0;">3D Catalog (Exact Inches)</div>' +
+          '<button class="mini-btn primary" id="furnish-photo-btn" style="flex:0 0 auto;padding:3px 7px;font-size:10px;">📷 Photo → 3D</button>' +
+        '</div>' +
         '<input type="text" class="search-input" id="furnish-search" placeholder="Search sofa, kitchen, cabinet, rug..." />' +
         '<div class="cat-pills" id="furnish-cats">' + pillsHtml + '</div>' +
         '<div class="catalog-grid" id="furnish-grid"></div>' +
@@ -1630,6 +1740,14 @@
         '</div>' +
       '</div>';
 
+    var phBtn = document.getElementById('furnish-photo-btn');
+    if (phBtn) {
+      phBtn.addEventListener('click', function() {
+        if (TV.switchTab) TV.switchTab('ai');
+        var fi = document.getElementById('ai-file-input');
+        if (fi) fi.click();
+      });
+    }
     document.getElementById('furnish-search').addEventListener('input', function() {
       searchTerm = this.value;
       renderCatalogGrid();

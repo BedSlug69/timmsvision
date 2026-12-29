@@ -1599,7 +1599,508 @@
   var itemMap = {};
   ITEMS.forEach(function(it) { itemMap[it.id] = it; });
 
-  // ---- Safe Procedural Blueprint Builder (for AI-synthesized & photo-imported items) ----
+  // ---- v35 Parametric 3D Furniture PBR Material & Procedural Silhouette Engine ----
+  var PARAMETRIC_CATEGORIES = [
+    { id: 'sofa',             label: 'Sofa' },
+    { id: 'sectional_left',   label: 'L-Sectional (Left Chaise)' },
+    { id: 'sectional_right',  label: 'L-Sectional (Right Chaise)' },
+    { id: 'loveseat',         label: 'Loveseat' },
+    { id: 'armchair',         label: 'Armchair' },
+    { id: 'ottoman',          label: 'Ottoman' },
+    { id: 'bed',              label: 'Bed' },
+    { id: 'coffee_table',     label: 'Coffee Table' },
+    { id: 'dining_table',     label: 'Dining Table' },
+    { id: 'console_credenza', label: 'Console / Credenza' },
+    { id: 'dresser',          label: 'Dresser' },
+    { id: 'bookcase',         label: 'Bookcase' },
+    { id: 'vanity',           label: 'Vanity' },
+    { id: 'cabinet',          label: 'Cabinet' },
+    { id: 'tub',              label: 'Bathtub' },
+    { id: 'lamp_floor',       label: 'Floor Lamp' },
+    { id: 'rug',              label: 'Area Rug' },
+    { id: 'generic_box',      label: 'Architectural Block' }
+  ];
+
+  var PARAMETRIC_OPTIONS = {
+    armStyle:  [['track', 'Track Arm'], ['rolled', 'Rolled Arm'], ['sloped', 'Sloped Arm'], ['armless', 'Armless']],
+    backStyle: [['standard', 'Standard Back'], ['low', 'Low Profile'], ['high', 'High Back'], ['tufted', 'Tufted Back']],
+    legStyle:  [['tapered_wood', 'Tapered Wood'], ['metal_slim', 'Slim Metal'], ['block_wood', 'Block Wood'], ['skirted', 'Skirted Base'], ['plinth', 'Plinth Base']],
+    shape:     [['rectangular', 'Rectangular'], ['round', 'Round'], ['oval', 'Oval']],
+    material:  [['boucle', 'Bouclé'], ['fabric', 'Woven Fabric'], ['linen', 'Linen'], ['velvet', 'Velvet'], ['leather', 'Leather'], ['wood', 'Wood'], ['metal', 'Metal'], ['marble', 'Marble'], ['glass', 'Glass']],
+    seatCount: [[1, '1 Seat'], [2, '2 Seats'], [3, '3 Seats'], [4, '4 Seats']]
+  };
+
+  function getBoucleTexture() {
+    if (texCache.boucle) return texCache.boucle;
+    var c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#f6f5f2'; ctx.fillRect(0, 0, 128, 128);
+    for (var i = 0; i < 900; i++) {
+      var x = (i * 47) % 128, y = (i * 83) % 128;
+      ctx.fillStyle = (i % 3 === 0) ? 'rgba(0,0,0,0.08)' : (i % 3 === 1) ? 'rgba(255,255,255,0.45)' : 'rgba(90,75,60,0.06)';
+      ctx.beginPath(); ctx.arc(x, y, 1.2 + (i % 2) * 0.7, 0, Math.PI * 2); ctx.fill();
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(4, 4);
+    texCache.boucle = tex;
+    return tex;
+  }
+
+  function getLeatherTexture() {
+    if (texCache.leather) return texCache.leather;
+    var c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#f4f2ef'; ctx.fillRect(0, 0, 128, 128);
+    for (var i = 0; i < 450; i++) {
+      ctx.fillStyle = (i % 2 === 0) ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.14)';
+      ctx.fillRect((i * 29) % 128, (i * 61) % 128, 3, 2);
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(3, 3);
+    texCache.leather = tex;
+    return tex;
+  }
+
+  function getMarbleTexture() {
+    if (texCache.pmarble) return texCache.pmarble;
+    var c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(100,116,139,0.22)'; ctx.lineWidth = 2;
+    for (var v = 0; v < 7; v++) {
+      ctx.beginPath();
+      ctx.moveTo(0, (v * 39) % 256);
+      ctx.bezierCurveTo(85, ((v * 53) + 40) % 256, 170, ((v * 29) + 12) % 256, 256, ((v * 47) + 60) % 256);
+      ctx.stroke();
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    texCache.pmarble = tex;
+    return tex;
+  }
+
+  function makeParametricMat(hex, matType, finOverrideFeel) {
+    var mType = finOverrideFeel || matType || 'fabric';
+    var col = new THREE.Color(hex || '#d6cfc2');
+    if (mType === 'boucle')  return new THREE.MeshStandardMaterial({ color: col, map: getBoucleTexture(), roughness: 0.94, metalness: 0.0 });
+    if (mType === 'linen')   return new THREE.MeshStandardMaterial({ color: col, map: getFabricTexture(), roughness: 0.89, metalness: 0.0 });
+    if (mType === 'velvet')  return new THREE.MeshStandardMaterial({ color: col, roughness: 0.72, metalness: 0.05 });
+    if (mType === 'fabric')  return new THREE.MeshStandardMaterial({ color: col, map: getFabricTexture(), roughness: 0.85, metalness: 0.0 });
+    if (mType === 'leather') return new THREE.MeshStandardMaterial({ color: col, map: getLeatherTexture(), roughness: 0.38, metalness: 0.06 });
+    if (mType === 'wood')    return new THREE.MeshStandardMaterial({ color: col, map: getWoodTexture(), roughness: 0.56, metalness: 0.04 });
+    if (mType === 'metal')   return new THREE.MeshStandardMaterial({ color: col, roughness: 0.28, metalness: 0.78 });
+    if (mType === 'marble')  return new THREE.MeshStandardMaterial({ color: col, map: getMarbleTexture(), roughness: 0.22, metalness: 0.05 });
+    if (mType === 'glass')   return new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.34, roughness: 0.12, metalness: 0.15, side: THREE.DoubleSide });
+    if (mType === 'painted') return new THREE.MeshStandardMaterial({ color: col, roughness: 0.48, metalness: 0.02 });
+    return new THREE.MeshStandardMaterial({ color: col, map: getFabricTexture(), roughness: 0.82, metalness: 0.0 });
+  }
+
+  function normalizeAnalysis(raw, dims, fallbackName) {
+    var r = raw && typeof raw === 'object' ? raw : {};
+    var st = r.style && typeof r.style === 'object' ? r.style : {};
+    var cl = r.colors && typeof r.colors === 'object' ? r.colors : {};
+    var okCat = PARAMETRIC_CATEGORIES.some(function(c) { return c.id === r.category; }) ? r.category : 'sofa';
+    var w = Number(dims && dims.w) || 72;
+    var defaultSeats = okCat === 'loveseat' ? 2 : okCat === 'armchair' ? 1 : (w >= 96 ? 4 : w >= 70 ? 3 : 2);
+    var seatCount = [1, 2, 3, 4].indexOf(Number(st.seatCount)) >= 0 ? Number(st.seatCount) : defaultSeats;
+    var armStyle = ['track', 'rolled', 'sloped', 'armless'].indexOf(st.armStyle) >= 0 ? st.armStyle : 'track';
+    var backStyle = ['low', 'standard', 'high', 'tufted'].indexOf(st.backStyle) >= 0 ? st.backStyle : 'standard';
+    var legStyle = ['tapered_wood', 'metal_slim', 'block_wood', 'skirted', 'plinth'].indexOf(st.legStyle) >= 0 ? st.legStyle : 'tapered_wood';
+    var shape = ['rectangular', 'round', 'oval'].indexOf(st.shape) >= 0 ? st.shape : 'rectangular';
+    var chaiseSide = okCat === 'sectional_left' ? 'left' : okCat === 'sectional_right' ? 'right'
+      : (['none', 'left', 'right'].indexOf(st.chaiseSide) >= 0 ? st.chaiseSide : 'none');
+    var hexOk = function(v, fb) { return /^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v) : fb; };
+    var mat = ['fabric', 'boucle', 'linen', 'velvet', 'leather', 'wood', 'metal', 'marble', 'glass'].indexOf(r.material) >= 0 ? r.material : 'fabric';
+    var catLabel = (PARAMETRIC_CATEGORIES.filter(function(c) { return c.id === okCat; })[0] || { label: 'Furniture' }).label;
+    return {
+      category: okCat,
+      style: { seatCount: seatCount, armStyle: armStyle, backStyle: backStyle, legStyle: legStyle, shape: shape, chaiseSide: chaiseSide },
+      colors: {
+        primaryHex: hexOk(cl.primaryHex, '#d6cfc2'),
+        secondaryHex: hexOk(cl.secondaryHex, '#c2b9aa'),
+        legHex: hexOk(cl.legHex, '#6b4428'),
+        accentHex: hexOk(cl.accentHex, '#8c7a66')
+      },
+      material: mat,
+      shortDescription: String(r.shortDescription || '').trim() || (mat.charAt(0).toUpperCase() + mat.slice(1) + ' ' + catLabel.toLowerCase()),
+      suggestedName: String(r.suggestedName || fallbackName || catLabel).trim()
+    };
+  }
+
+  function inferLocalAnalysis(name, dims, sampleHex) {
+    var lower = String(name || '').toLowerCase();
+    var w = Number(dims && dims.w) || 60, d = Number(dims && dims.d) || 32, h = Number(dims && dims.h) || 32;
+    var cat = 'sofa';
+    var mat = 'fabric';
+    var legStyle = 'tapered_wood';
+    var armStyle = 'track';
+    var shape = /round|circle/.test(lower) ? 'round' : /oval/.test(lower) ? 'oval' : 'rectangular';
+
+    if (/sectional|chaise/.test(lower)) cat = /left/.test(lower) ? 'sectional_left' : 'sectional_right';
+    else if (/loveseat/.test(lower)) cat = 'loveseat';
+    else if (/sofa|couch|settee|futon/.test(lower)) cat = (w < 66 ? 'loveseat' : 'sofa');
+    else if (/armchair|chair|recliner|glider|accent/.test(lower)) cat = 'armchair';
+    else if (/ottoman|pouf|footstool/.test(lower)) cat = 'ottoman';
+    else if (/bed|mattress/.test(lower)) cat = 'bed';
+    else if (/coffee\s*table/.test(lower)) { cat = 'coffee_table'; mat = 'wood'; }
+    else if (/dining|table|desk/.test(lower)) { cat = 'dining_table'; mat = 'wood'; }
+    else if (/credenza|console|sideboard|media|tv\s*stand/.test(lower)) { cat = 'console_credenza'; mat = 'wood'; legStyle = 'tapered_wood'; }
+    else if (/dresser|chest/.test(lower)) { cat = 'dresser'; mat = 'wood'; legStyle = 'plinth'; }
+    else if (/bookcase|bookshelf|shelf/.test(lower)) { cat = 'bookcase'; mat = 'wood'; legStyle = 'plinth'; }
+    else if (/vanity/.test(lower)) { cat = 'vanity'; mat = 'wood'; legStyle = 'plinth'; }
+    else if (/cabinet|pantry|wardrobe|armoire/.test(lower)) { cat = 'cabinet'; mat = 'wood'; legStyle = 'plinth'; }
+    else if (/tub|bathtub/.test(lower)) { cat = 'tub'; mat = 'marble'; legStyle = 'plinth'; }
+    else if (/lamp/.test(lower)) { cat = 'lamp_floor'; mat = 'metal'; legStyle = 'metal_slim'; }
+    else if (/rug|carpet/.test(lower)) { cat = 'rug'; mat = 'fabric'; }
+    else if (w >= 64 && d >= 30 && h >= 26 && h <= 42) cat = 'sofa';
+    else if (h <= 22 && w >= 30 && d >= 20) { cat = 'coffee_table'; mat = 'wood'; }
+    else if (h >= 48) { cat = 'cabinet'; mat = 'wood'; legStyle = 'plinth'; }
+    else if (w <= 42 && d >= 26 && h >= 26) cat = 'armchair';
+
+    if (/boucl/.test(lower)) mat = 'boucle';
+    else if (/linen/.test(lower)) mat = 'linen';
+    else if (/velvet/.test(lower)) mat = 'velvet';
+    else if (/leather|cognac|saddle/.test(lower)) mat = 'leather';
+    else if (/oak|walnut|wood|teak|mahogany/.test(lower)) mat = 'wood';
+    else if (/marble|stone|quartz/.test(lower)) mat = 'marble';
+    else if (/glass/.test(lower)) mat = 'glass';
+    if (/rolled/.test(lower)) armStyle = 'rolled';
+    else if (/sloped/.test(lower)) armStyle = 'sloped';
+    else if (/armless/.test(lower)) armStyle = 'armless';
+    if (/skirt/.test(lower)) legStyle = 'skirted';
+    else if (/metal|brass|chrome|iron/.test(lower)) legStyle = 'metal_slim';
+
+    var prim = /^#[0-9a-fA-F]{6}$/.test(String(sampleHex || '')) ? sampleHex : (mat === 'wood' ? '#9e7448' : mat === 'leather' ? '#8c532c' : '#d6cfc2');
+    var seats = cat === 'loveseat' ? 2 : cat === 'armchair' ? 1 : (w >= 96 ? 4 : w >= 68 ? 3 : 2);
+    var catLbl = (PARAMETRIC_CATEGORIES.filter(function(c) { return c.id === cat; })[0] || { label: 'Furniture' }).label;
+    return normalizeAnalysis({
+      category: cat,
+      style: { seatCount: seats, armStyle: armStyle, backStyle: /tuft/.test(lower) ? 'tufted' : 'standard', legStyle: legStyle, shape: shape, chaiseSide: cat === 'sectional_left' ? 'left' : cat === 'sectional_right' ? 'right' : 'none' },
+      colors: { primaryHex: prim, secondaryHex: prim, legHex: legStyle === 'metal_slim' ? '#27272a' : '#6b4428', accentHex: '#a39585' },
+      material: mat,
+      shortDescription: (mat.charAt(0).toUpperCase() + mat.slice(1)) + ' ' + (cat === 'sofa' || cat.indexOf('sectional') === 0 ? (seats + '-seat ' + armStyle + '-arm ') : '') + catLbl.toLowerCase(),
+      suggestedName: name || catLbl
+    }, dims, name);
+  }
+
+  function addLegsOrBase(g, w, d, legH, legStyle, mLeg, mUph, xOffset) {
+    var ox = xOffset || 0;
+    if (legStyle === 'skirted') {
+      box(g, w - 0.5, legH - 0.35, d - 0.5, ox, 0.35 + (legH - 0.35) / 2, 0, mUph);
+      return;
+    }
+    if (legStyle === 'plinth') {
+      box(g, w - 2.6, legH, d - 2.6, ox, legH / 2, 0, mLeg);
+      return;
+    }
+    var ix = Math.max(2.5, w / 2 - 3.2);
+    var iz = Math.max(2.5, d / 2 - 3.2);
+    var corners = [[-ix, -iz], [ix, -iz], [-ix, iz], [ix, iz]];
+    if (w >= 72) corners.push([0, -iz], [0, iz]);
+    corners.forEach(function(pt) {
+      if (legStyle === 'metal_slim') {
+        cyl(g, 0.45, 0.35, legH, 10, ox + pt[0], legH / 2, pt[1], mLeg);
+      } else if (legStyle === 'block_wood') {
+        box(g, 2.6, legH, 2.6, ox + pt[0], legH / 2, pt[1], mLeg);
+      } else {
+        // tapered_wood with subtle mid-century splay
+        var tiltX = pt[0] < 0 ? 0.08 : pt[0] > 0 ? -0.08 : 0;
+        var tiltZ = pt[1] < 0 ? -0.08 : 0.08;
+        cyl(g, 1.15, 0.65, legH, 12, ox + pt[0], legH / 2, pt[1], mLeg, tiltZ, 0, tiltX);
+      }
+    });
+    if (legStyle === 'metal_slim') {
+      box(g, w - 5, 0.5, 0.5, ox, 1.4, -iz, mLeg);
+      box(g, w - 5, 0.5, 0.5, ox, 1.4, iz, mLeg);
+    }
+  }
+
+  function addBeveledCushion(g, cw, ch, cd, cx, cy, cz, mat) {
+    var r = Math.min(ch * 0.42, 2.2);
+    box(g, Math.max(2, cw - 0.8), ch, Math.max(2, cd - r), cx, cy, cz - r * 0.25, mat);
+    // Soft rounded front bullnose edge so cushions read plush instead of sharp cubes
+    cyl(g, r, r, Math.max(2, cw - 1.0), 12, cx, cy, cz + cd / 2 - r, mat, 0, 0, Math.PI / 2);
+  }
+
+  function buildParametricMesh(rawAnalysis, w, d, h, colors, finishes) {
+    var an = normalizeAnalysis(rawAnalysis, { w: w, d: d, h: h });
+    var st = an.style;
+    var cat = an.category;
+    var primHex = (colors && colors.primary) || an.colors.primaryHex || '#d6cfc2';
+    var accHex = (colors && colors.accent) || an.colors.accentHex || '#94a3b8';
+    var legHex = (colors && colors.wood) || an.colors.legHex || '#6b4428';
+    var fin = F();
+    var feelOverride = (finishes && finishes.primaryFeel) ? finishes.primaryFeel : null;
+    var mPrim = makeParametricMat(primHex, an.material, feelOverride);
+    var mSec = makeParametricMat(primHex, an.material, feelOverride);
+    var mAcc = makeParametricMat(accHex, 'fabric', null);
+    var mLeg = (fin && finishes && finishes.frameFinish)
+      ? fin.makeFrameFinishMat(finishes.frameFinish, legHex)
+      : makeParametricMat(legHex, st.legStyle === 'metal_slim' ? 'metal' : 'wood', null);
+    var mMetal = makeParametricMat('#cbd5e1', 'metal', null);
+
+    var g = new THREE.Group();
+
+    // ---- SOFA / LOVESEAT / L-SECTIONAL / ARMCHAIR ----
+    if (cat === 'sofa' || cat === 'loveseat' || cat === 'sectional_left' || cat === 'sectional_right' || cat === 'armchair') {
+      var isSec = (cat === 'sectional_left' || cat === 'sectional_right' || st.chaiseSide === 'left' || st.chaiseSide === 'right');
+      var chaiseSide = cat === 'sectional_left' ? 'left' : cat === 'sectional_right' ? 'right' : st.chaiseSide;
+      var mainD = isSec ? Math.min(d * 0.62, 39) : d;
+      var backZ = -d / 2;
+      var mainCtrZ = backZ + mainD / 2;
+
+      var legH = st.legStyle === 'skirted' ? 4.5 : st.legStyle === 'plinth' ? 3.5 : Math.min(6.5, h * 0.19);
+      var deckH = Math.max(4.5, Math.min(7.0, h * 0.18));
+      var cushH = Math.max(4.5, Math.min(6.8, h * 0.19));
+      var seatTopY = legH + deckH + cushH;
+      var armW = st.armStyle === 'armless' ? 0 : (cat === 'armchair' ? Math.min(5.5, w * 0.16) : Math.min(7.0, w * 0.085));
+      var armH = Math.max(seatTopY + 3.5, Math.min(h * 0.78, seatTopY + 8.5));
+      var backT = Math.min(7.5, mainD * 0.21);
+      var backH = st.backStyle === 'low' ? h * 0.86 : st.backStyle === 'high' ? h : h * 0.96;
+
+      // Base legs under main sofa body
+      var mainLegGrp = new THREE.Group();
+      mainLegGrp.position.z = mainCtrZ;
+      addLegsOrBase(mainLegGrp, w, mainD, legH, st.legStyle, mLeg, mPrim, 0);
+      g.add(mainLegGrp);
+
+      // Main upholstered seat deck
+      box(g, w - armW * 1.4, deckH, mainD - 1.0, 0, legH + deckH / 2, mainCtrZ, mPrim);
+      // Solid structural back frame
+      box(g, w, backH - legH - 2, backT, 0, legH + (backH - legH - 2) / 2, backZ + backT / 2, mPrim);
+
+      // Arms matching armStyle
+      if (armW > 0.5) {
+        [-1, 1].forEach(function(side) {
+          var ax = side * (w / 2 - armW / 2);
+          var armBodyH = armH - legH;
+          if (st.armStyle === 'rolled') {
+            box(g, armW * 0.86, armBodyH - armW * 0.45, mainD - 0.6, ax, legH + (armBodyH - armW * 0.45) / 2, mainCtrZ, mPrim);
+            cyl(g, armW * 0.55, armW * 0.55, mainD - 0.4, 14, ax, armH - armW * 0.35, mainCtrZ, mPrim, Math.PI / 2);
+          } else if (st.armStyle === 'sloped') {
+            box(g, armW, armBodyH * 0.88, mainD - 0.8, ax, legH + armBodyH * 0.44, mainCtrZ, mPrim, -0.10);
+          } else {
+            // Crisp track arm
+            box(g, armW, armBodyH, mainD - 0.4, ax, legH + armBodyH / 2, mainCtrZ, mPrim);
+          }
+        });
+      }
+
+      // Individual Seat Cushions & Back Cushions matching seatCount
+      var innerW = Math.max(12, w - armW * 2 - 0.8);
+      var seats = cat === 'armchair' ? 1 : (cat === 'loveseat' ? Math.min(2, st.seatCount) : Math.max(2, st.seatCount));
+      var cw = (innerW - (seats - 1) * 0.6) / seats;
+      var seatD = mainD - backT - 0.8;
+      var seatZ = backZ + backT + seatD / 2;
+
+      for (var si = 0; si < seats; si++) {
+        var cx = -innerW / 2 + cw * (si + 0.5) + si * 0.6;
+        var isChaiseSeat = isSec && ((chaiseSide === 'left' && si === 0) || (chaiseSide === 'right' && si === seats - 1));
+        if (isChaiseSeat) {
+          // Extended L-chaise base + legs + full-depth chaise cushion reaching +d/2!
+          var chExtD = d - mainD;
+          var chCtrZ = backZ + mainD + chExtD / 2;
+          var chW = Math.max(cw, Math.min(36, w * 0.36));
+          var chX = chaiseSide === 'left' ? (-w / 2 + armW * 0.5 + chW / 2) : (w / 2 - armW * 0.5 - chW / 2);
+          var chLegGrp = new THREE.Group();
+          chLegGrp.position.set(chX, 0, chCtrZ);
+          addLegsOrBase(chLegGrp, chW, chExtD, legH, st.legStyle, mLeg, mPrim, 0);
+          g.add(chLegGrp);
+          box(g, chW, deckH, chExtD + 1.0, chX, legH + deckH / 2, chCtrZ - 0.5, mPrim);
+          addBeveledCushion(g, chW - 0.4, cushH, d - backT - 1.0, chX, legH + deckH + cushH / 2, backZ + backT + (d - backT - 1.0) / 2, mSec);
+        } else {
+          addBeveledCushion(g, cw, cushH, seatD, cx, legH + deckH + cushH / 2, seatZ, mSec);
+        }
+
+        // Backrest cushion (slightly reclined)
+        var bcH = Math.max(10, backH - seatTopY + 2.0);
+        var bcD = Math.min(7.5, seatD * 0.28);
+        var bcY = seatTopY + bcH / 2 - 1.0;
+        var bcZ = backZ + backT + bcD / 2 - 0.4;
+        box(g, cw - 0.6, bcH, bcD, cx, bcY, bcZ, mSec, -0.14);
+
+        if (st.backStyle === 'tufted') {
+          var mBtn = makeParametricMat(accHex, 'fabric', null);
+          [-cw * 0.22, cw * 0.22].forEach(function(bx) {
+            sph(g, 0.55, cx + bx, bcY + bcH * 0.10, bcZ + bcD / 2 - 0.1, mBtn);
+            sph(g, 0.55, cx + bx, bcY - bcH * 0.18, bcZ + bcD / 2 + 0.1, mBtn);
+          });
+        }
+      }
+
+      // Tailored accent throw pillows at corners
+      if (seats >= 2) {
+        [-1, 1].forEach(function(side) {
+          var px = side * (innerW / 2 - 5.2);
+          box(g, 11.5, 11.5, 3.8, px, seatTopY + 5.5, backZ + backT + 5.2, mAcc, -0.18, side * -0.32, side * 0.08);
+        });
+      }
+      return g;
+    }
+
+    // ---- OTTOMAN ----
+    if (cat === 'ottoman') {
+      var oLegH = st.legStyle === 'skirted' ? h * 0.45 : Math.min(5.5, h * 0.30);
+      var oTopH = h - oLegH;
+      if (st.shape === 'round' || st.shape === 'oval') {
+        var r = Math.min(w, d) / 2;
+        var oGrp = new THREE.Group();
+        var topC = cyl(oGrp, r, r * 0.96, oTopH, 28, 0, oLegH + oTopH / 2, 0, mPrim);
+        if (st.legStyle === 'skirted') {
+          cyl(oGrp, r * 0.98, r * 0.99, oLegH - 0.3, 28, 0, 0.3 + (oLegH - 0.3) / 2, 0, mPrim);
+        } else {
+          for (var li = 0; li < 4; li++) {
+            var a = li * Math.PI / 2 + Math.PI / 4;
+            cyl(oGrp, 0.9, 0.55, oLegH, 10, Math.cos(a) * r * 0.65, oLegH / 2, Math.sin(a) * r * 0.65, mLeg);
+          }
+        }
+        if (st.shape === 'oval') oGrp.scale.set(w / (r * 2), 1, d / (r * 2));
+        g.add(oGrp);
+      } else {
+        addLegsOrBase(g, w, d, oLegH, st.legStyle, mLeg, mPrim, 0);
+        addBeveledCushion(g, w, oTopH, d, 0, oLegH + oTopH / 2, 0, mPrim);
+      }
+      return g;
+    }
+
+    // ---- COFFEE TABLE / DINING TABLE ----
+    if (cat === 'coffee_table' || cat === 'dining_table') {
+      var topT = Math.max(1.2, Math.min(2.4, h * 0.09));
+      var apronH = Math.min(2.6, h * 0.12);
+      var tLegH = Math.max(4, h - topT);
+      if (st.shape === 'round' || st.shape === 'oval') {
+        var tr = Math.min(w, d) / 2;
+        var tGrp = new THREE.Group();
+        cyl(tGrp, tr, tr * 0.98, topT, 32, 0, h - topT / 2, 0, mPrim);
+        if (st.legStyle === 'plinth') {
+          cyl(tGrp, tr * 0.32, tr * 0.42, tLegH, 24, 0, tLegH / 2, 0, mLeg);
+        } else {
+          for (var ti = 0; ti < 4; ti++) {
+            var ta = ti * Math.PI / 2 + Math.PI / 4;
+            cyl(tGrp, st.legStyle === 'metal_slim' ? 0.5 : 1.2, st.legStyle === 'metal_slim' ? 0.4 : 0.7, tLegH, 12, Math.cos(ta) * tr * 0.62, tLegH / 2, Math.sin(ta) * tr * 0.62, mLeg);
+          }
+        }
+        if (st.shape === 'oval') tGrp.scale.set(w / (tr * 2), 1, d / (tr * 2));
+        g.add(tGrp);
+      } else {
+        box(g, w, topT, d, 0, h - topT / 2, 0, mPrim);
+        box(g, w - 3.5, apronH, d - 3.5, 0, h - topT - apronH / 2, 0, mLeg);
+        addLegsOrBase(g, w, d, tLegH - apronH * 0.3, st.legStyle === 'skirted' ? 'tapered_wood' : st.legStyle, mLeg, mPrim, 0);
+      }
+      return g;
+    }
+
+    // ---- CASEGOODS: CONSOLE / CREDENZA / DRESSER / BOOKCASE / VANITY / CABINET ----
+    if (cat === 'console_credenza' || cat === 'dresser' || cat === 'bookcase' || cat === 'vanity' || cat === 'cabinet') {
+      var cLegH = st.legStyle === 'plinth' ? 3.5 : (cat === 'bookcase' ? 3.0 : Math.min(6.5, h * 0.18));
+      var bodyH = Math.max(8, h - cLegH - 1.2);
+      var bodyY = cLegH + bodyH / 2;
+      addLegsOrBase(g, w, d, cLegH, st.legStyle === 'skirted' ? 'plinth' : st.legStyle, mLeg, mPrim, 0);
+      // Main cabinet carcass + top slab
+      var mTop = (cat === 'vanity') ? makeParametricMat('#f8fafc', 'marble', null) : mPrim;
+      box(g, w - 0.6, bodyH, d - 1.0, 0, bodyY, -0.3, mPrim);
+      box(g, w, 1.4, d, 0, h - 0.7, 0, mTop);
+
+      if (cat === 'bookcase') {
+        var shelves = Math.max(3, Math.round(bodyH / 13));
+        for (var sh = 0; sh < shelves; sh++) {
+          var sy = cLegH + (bodyH * (sh + 0.5)) / shelves;
+          box(g, w - 2.4, 0.9, d - 1.4, 0, sy, 0.2, mPrim);
+          box(g, w * 0.32, Math.min(9, bodyH / shelves - 2), d * 0.55, -w * 0.20, sy + Math.min(4.5, (bodyH / shelves) * 0.4), 0.3, mAcc);
+        }
+      } else if (cat === 'dresser') {
+        var rows = Math.max(3, Math.min(5, Math.round(bodyH / 8.5)));
+        var cols = w >= 48 ? 2 : 1;
+        var rwD = (w - 2.4 - (cols - 1) * 0.8) / cols;
+        var rhD = (bodyH - 2.0 - (rows - 1) * 0.6) / rows;
+        for (var rIdx = 0; rIdx < rows; rIdx++) {
+          var dy = cLegH + 1.0 + rhD * (rIdx + 0.5) + rIdx * 0.6;
+          for (var cIdx = 0; cIdx < cols; cIdx++) {
+            var dx = -w / 2 + 1.2 + rwD * (cIdx + 0.5) + cIdx * 0.8;
+            box(g, rwD, rhD, 0.7, dx, dy, d / 2 - 0.1, mSec);
+            box(g, Math.min(5.0, rwD * 0.28), 0.55, 1.0, dx, dy, d / 2 + 0.55, mMetal);
+          }
+        }
+      } else {
+        // Credenza / Vanity / Cabinet shaker doors + pulls
+        var dCols = Math.max(2, Math.min(4, Math.round(w / 18)));
+        var dw = (w - 2.4 - (dCols - 1) * 0.6) / dCols;
+        for (var di = 0; di < dCols; di++) {
+          var dcx = -w / 2 + 1.2 + dw * (di + 0.5) + di * 0.6;
+          box(g, dw, bodyH - 2.4, 0.7, dcx, bodyY, d / 2 - 0.1, mSec);
+          box(g, 0.55, 4.8, 1.0, dcx + (di % 2 === 0 ? dw * 0.34 : -dw * 0.34), bodyY + bodyH * 0.22, d / 2 + 0.55, mMetal);
+        }
+        if (cat === 'vanity') {
+          var sinks = w >= 54 ? [-w * 0.25, w * 0.25] : [0];
+          sinks.forEach(function(sx) {
+            box(g, Math.min(18, w * 0.32), 0.6, Math.min(13, d * 0.55), sx, h + 0.2, 1.0, makeParametricMat('#f8fafc', 'marble', null));
+            cyl(g, 0.45, 0.55, 6.5, 10, sx, h + 3.25, -d / 2 + 3.2, mMetal);
+            box(g, 0.75, 0.75, 4.2, sx, h + 6.3, -d / 2 + 5.0, mMetal);
+          });
+        }
+      }
+      return g;
+    }
+
+    // ---- BED ----
+    if (cat === 'bed') {
+      var bLegH = 5.5;
+      var railH = 7.5;
+      var mattH = 11.0;
+      addLegsOrBase(g, w, d, bLegH, st.legStyle === 'skirted' ? 'plinth' : st.legStyle, mLeg, mPrim, 0);
+      // Frame rails
+      box(g, w, railH, d - 3.5, 0, bLegH + railH / 2, 1.5, mPrim);
+      // Headboard (full h)
+      box(g, w + 1.5, h - bLegH, 4.0, 0, bLegH + (h - bLegH) / 2, -d / 2 + 2.0, mPrim);
+      // Mattress + folded duvet + pillows
+      var mSheet = makeParametricMat('#f8fafc', 'linen', null);
+      box(g, w - 3.0, mattH, d - 6.0, 0, bLegH + railH + mattH / 2 - 2.0, 1.5, mSheet);
+      box(g, w - 2.0, mattH * 0.78, (d - 6.0) * 0.68, 0, bLegH + railH + mattH * 0.48 - 1.5, 1.5 + (d - 6.0) * 0.16, mAcc);
+      var pCnt = w >= 66 ? 2 : 1;
+      for (var pi = 0; pi < pCnt; pi++) {
+        var px2 = pCnt === 2 ? (pi === 0 ? -w * 0.23 : w * 0.23) : 0;
+        box(g, w * (pCnt === 2 ? 0.40 : 0.65), 5.5, 15, px2, bLegH + railH + mattH + 0.6, -d / 2 + 12.5, mSheet, -0.22);
+      }
+      return g;
+    }
+
+    // ---- BATHTUB ----
+    if (cat === 'tub') {
+      var mPorc = makeParametricMat(primHex, 'marble', null);
+      box(g, w, h, d, 0, h / 2, 0, mPorc);
+      box(g, w - 5, h * 0.72, d - 5, 0, h * 0.65, 0, makeParametricMat('#e2e8f0', 'marble', null));
+      cyl(g, 0.7, 0.7, h + 10, 12, -w / 2 + 3, (h + 10) / 2, -d / 2 + 3, mMetal);
+      return g;
+    }
+
+    // ---- FLOOR LAMP ----
+    if (cat === 'lamp_floor') {
+      var br = Math.min(w, d) * 0.44;
+      cyl(g, br, br * 1.05, 1.8, 20, 0, 0.9, 0, mLeg);
+      cyl(g, 0.6, 0.7, h - 14, 12, 0, 1.8 + (h - 14) / 2, 0, mLeg);
+      cyl(g, br * 0.85, br * 1.05, 13, 22, 0, h - 6.5, 0, makeParametricMat(primHex, 'linen', null));
+      return g;
+    }
+
+    // ---- AREA RUG ----
+    if (cat === 'rug') {
+      var rugH = Math.max(0.25, Math.min(0.8, h));
+      if (st.shape === 'round' || st.shape === 'oval') {
+        var rr = Math.min(w, d) / 2;
+        var rg = cyl(g, rr, rr, rugH, 32, 0, rugH / 2, 0, mPrim);
+        if (st.shape === 'oval') rg.scale.set(w / (rr * 2), 1, d / (rr * 2));
+      } else {
+        box(g, w, rugH, d, 0, rugH / 2, 0, mPrim);
+      }
+      return g;
+    }
+
+    // ---- ARCHITECTURAL BLOCK (Clean PBR fallback — no stretched white backgrounds!) ----
+    box(g, w, h, d, 0, h / 2, 0, mPrim);
+    return g;
+  }
+
+  // ---- Safe Procedural Blueprint Builder (Legacy Backward Compatibility) ----
   function buildBlueprint(blueprint, w, d, h, colors) {
     var g = new THREE.Group();
     var parts = (blueprint && Array.isArray(blueprint.parts)) ? blueprint.parts : [];
@@ -1725,6 +2226,8 @@
       isRug: !!def.isRug,
       colors: Object.assign({ primary: '#cbd5e1', accent: '#64748b', wood: '#9e7448' }, def.colors || {}),
       blueprint: def.blueprint || null,
+      aiAnalysis: def.aiAnalysis ? JSON.parse(JSON.stringify(def.aiAnalysis)) : null,
+      referencePhoto: def.referencePhoto || (def.blueprint && def.blueprint.photoDataUrl) || '',
       sourceUrl: def.sourceUrl || ''
     };
     list.unshift(item);
@@ -1750,9 +2253,13 @@
     return ITEMS.concat(loadCustomItems());
   }
 
-  function buildMesh(def, w, d, h, colors, finishes) {
+  function buildMesh(def, w, d, h, colors, finishes, item) {
     if (!def) return new THREE.Group();
     var c = Object.assign({}, def.colors || {}, colors || {});
+    var analysis = (item && item.aiAnalysis) || (def && def.aiAnalysis) || null;
+    if (analysis) {
+      return buildParametricMesh(analysis, w, d, h, c, finishes);
+    }
     if (def.isCustom || def.blueprint || typeof def.build !== 'function') {
       return buildBlueprint(def.blueprint || null, w, d, h, c);
     }
@@ -1801,6 +2308,11 @@
       { id: 'custom', label: 'Custom' }
     ],
     ITEMS: ITEMS,
+    PARAMETRIC_CATEGORIES: PARAMETRIC_CATEGORIES,
+    PARAMETRIC_OPTIONS: PARAMETRIC_OPTIONS,
+    normalizeAnalysis: normalizeAnalysis,
+    inferLocalAnalysis: inferLocalAnalysis,
+    buildParametricMesh: buildParametricMesh,
     getDef: getDef,
     getAllItems: getAllItems,
     buildMesh: buildMesh,

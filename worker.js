@@ -1058,6 +1058,124 @@ function buildDesignSystemPrompt(roomContext, catalogSummary) {
   ].join('\n');
 }
 
+const FURNITURE_CATEGORIES = [
+  'sofa', 'sectional_left', 'sectional_right', 'loveseat', 'armchair', 'ottoman',
+  'bed', 'dining_table', 'coffee_table', 'console_credenza', 'dresser', 'bookcase',
+  'vanity', 'cabinet', 'tub', 'lamp_floor', 'rug', 'generic_box'
+];
+const FURNITURE_MATERIALS = ['fabric', 'boucle', 'linen', 'velvet', 'leather', 'wood', 'metal', 'marble', 'glass'];
+
+function sanitizeFurnitureAnalysis(raw, fallbackName) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const st = r.style && typeof r.style === 'object' ? r.style : {};
+  const cl = r.colors && typeof r.colors === 'object' ? r.colors : {};
+  const hexOk = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim() : fb);
+  const cat = FURNITURE_CATEGORIES.includes(String(r.category || '')) ? String(r.category) : 'generic_box';
+  const mat = FURNITURE_MATERIALS.includes(String(r.material || '')) ? String(r.material) : 'fabric';
+  const seatCount = [1, 2, 3, 4].includes(Number(st.seatCount)) ? Number(st.seatCount) : (cat === 'loveseat' ? 2 : cat === 'armchair' ? 1 : 3);
+  const armStyle = ['track', 'rolled', 'sloped', 'armless'].includes(String(st.armStyle || '')) ? String(st.armStyle) : 'track';
+  const backStyle = ['low', 'standard', 'high', 'tufted'].includes(String(st.backStyle || '')) ? String(st.backStyle) : 'standard';
+  const legStyle = ['tapered_wood', 'metal_slim', 'block_wood', 'skirted', 'plinth'].includes(String(st.legStyle || '')) ? String(st.legStyle) : 'tapered_wood';
+  const shape = ['rectangular', 'round', 'oval'].includes(String(st.shape || '')) ? String(st.shape) : 'rectangular';
+  const chaiseSide = cat === 'sectional_left' ? 'left' : cat === 'sectional_right' ? 'right'
+    : (['none', 'left', 'right'].includes(String(st.chaiseSide || '')) ? String(st.chaiseSide) : 'none');
+
+  return {
+    category: cat,
+    style: { seatCount, armStyle, backStyle, legStyle, shape, chaiseSide },
+    colors: {
+      primaryHex: hexOk(cl.primaryHex, '#d6cfc2'),
+      secondaryHex: hexOk(cl.secondaryHex, '#b8afa0'),
+      legHex: hexOk(cl.legHex, '#6b4428'),
+      accentHex: hexOk(cl.accentHex, '#8c7a66')
+    },
+    material: mat,
+    shortDescription: String(r.shortDescription || '').trim().slice(0, 140) || ('Custom ' + mat + ' ' + cat.replace(/_/g, ' ')),
+    suggestedName: String(r.suggestedName || fallbackName || '').trim().slice(0, 48) || 'Custom Furniture'
+  };
+}
+
+// ---- /api/ai/analyze-furniture (Fast Gemini Vision Parametric Furniture Classifier) ----
+async function handleAnalyzeFurniture(req, env) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) {
+    return respond(401, { ok: false, unauthorized: true, message: auth.error || 'Sign in required.' });
+  }
+
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const serverKey = String(env.USER_GEMINI_API_KEY || '').trim();
+  const userKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const activeKey = userKey || serverKey;
+  if (!activeKey) return respond(200, { ok: false, noKey: true, message: 'No Gemini API key configured.' });
+
+  const imgUrl = String(body.image || body.imageDataUrl || '');
+  const imgPart = parseDataUrlParts(imgUrl);
+  if (!imgPart) return respond(400, { ok: false, error: 'Missing valid furniture photo data URL.' });
+
+  const dims = body.dims && typeof body.dims === 'object' ? body.dims : {};
+  const sysText = [
+    'You are a furniture vision classifier for a 3D interior design app. Inspect the product photo and return ONLY valid JSON matching this exact schema:',
+    '{',
+    '  "category": "sofa"|"sectional_left"|"sectional_right"|"loveseat"|"armchair"|"ottoman"|"bed"|"dining_table"|"coffee_table"|"console_credenza"|"dresser"|"bookcase"|"vanity"|"cabinet"|"tub"|"lamp_floor"|"rug"|"generic_box",',
+    '  "style": {',
+    '    "seatCount": 1|2|3|4,',
+    '    "armStyle": "track"|"rolled"|"sloped"|"armless",',
+    '    "backStyle": "low"|"standard"|"high"|"tufted",',
+    '    "legStyle": "tapered_wood"|"metal_slim"|"block_wood"|"skirted"|"plinth",',
+    '    "shape": "rectangular"|"round"|"oval",',
+    '    "chaiseSide": "none"|"left"|"right"',
+    '  },',
+    '  "colors": { "primaryHex": "#rrggbb", "secondaryHex": "#rrggbb", "legHex": "#rrggbb", "accentHex": "#rrggbb" },',
+    '  "material": "fabric"|"boucle"|"linen"|"velvet"|"leather"|"wood"|"metal"|"marble"|"glass",',
+    '  "shortDescription": "Concise 8-15 word description (e.g. Warm oatmeal boucle 3-seat track-arm sofa with walnut tapered legs)",',
+    '  "suggestedName": "Clean 2-4 word product title"',
+    '}',
+    'Rules: Pick the dominant furniture piece (ignore room background/white backdrop). For L-sectionals, chaiseSide "left" means the chaise extends forward on the viewer\'s LEFT when facing the sofa, "right" means viewer\'s RIGHT. Sample accurate hex colors from the furniture itself.'
+  ].join('\n');
+
+  const userLines = ['Classify this furniture item accurately for 3D parametric mesh generation.'];
+  if (body.name) userLines.push('User hint/filename: ' + String(body.name).slice(0, 80));
+  if (Number(dims.w) > 0 || Number(dims.d) > 0 || Number(dims.h) > 0) {
+    userLines.push('Entered dimensions (inches): W=' + (dims.w || '?') + '", D=' + (dims.d || '?') + '", H=' + (dims.h || '?') + '"');
+  }
+  if (body.notes) userLines.push('Notes: ' + String(body.notes).slice(0, 200));
+
+  const candidates = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3.5-flash-lite'];
+  let parsed = null, modelUsed = candidates[0], lastErr = null;
+  for (const m of candidates) {
+    try {
+      modelUsed = m;
+      const data = await callGeminiDirect(activeKey, m, {
+        systemInstruction: { parts: [{ text: sysText }] },
+        contents: [{ role: 'user', parts: [{ text: userLines.join('\n') }, { inlineData: imgPart }] }],
+        generationConfig: { temperature: 0.15, responseMimeType: 'application/json' }
+      });
+      const rawText = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+      try { parsed = JSON.parse(rawText); } catch {
+        const match = rawText.match(/\{[\s\S]*\}/);
+        if (match) parsed = JSON.parse(match[0]);
+      }
+      if (parsed && typeof parsed === 'object') break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (!parsed) {
+    return respond(502, { ok: false, error: 'Furniture vision analysis failed: ' + (lastErr && lastErr.message ? lastErr.message : 'No structured JSON returned') });
+  }
+
+  const analysis = sanitizeFurnitureAnalysis(parsed, body.name);
+  return respond(200, {
+    ok: true,
+    modelUsed,
+    analysis
+  }, auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null);
+}
+
 // ---- /api/ai-studio ----
 async function handleAIStudio(req, env) {
   if (req.method === 'OPTIONS') return respond(200, { ok: true });
@@ -1271,8 +1389,20 @@ async function handleAIStudio(req, env) {
     if (mode === 'render') {
       const fidelityMode = body.fidelityMode === 'styled' ? 'styled' : 'strict';
       const moodName = String(body.mood || 'studio').slice(0, 32);
-      const structuralLock = String(body.structuralLock || '').slice(0, 4500);
+      const structuralLock = String(body.structuralLock || '').slice(0, 5000);
       const userStyle = String(body.prompt || '').trim().slice(0, 600);
+      const refItems = Array.isArray(body.referenceItems) ? body.referenceItems.slice(0, 3).filter((ri) => ri && parseDataUrlParts(ri.photoDataUrl)) : [];
+
+      const refPromptLines = refItems.length ? [
+        'CUSTOM FURNITURE REFERENCE PHOTOS (IMAGES 2–' + (1 + refItems.length) + '):',
+        '- Image 1 is the pixel-locked 3D camera frame. Images 2–' + (1 + refItems.length) + ' are real-world product reference photos for specific custom items already positioned in Image 1.',
+        ...refItems.map((ri, idx) => (
+          '- Reference Photo #' + (idx + 1) + ' (Image ' + (idx + 2) + '): Render the 3D ' + String(ri.name || 'furniture item').slice(0, 48) +
+          ' at [' + String(ri.screenPos || 'center') + '] as the EXACT piece shown in Reference Photo #' + (idx + 1) +
+          (ri.shortDescription ? (' (' + String(ri.shortDescription).slice(0, 140) + ')') : '') +
+          ', strictly matching its exact 3D footprint, orientation, and scale in Image 1 (ignore any white/room background in the reference photo).'
+        ))
+      ] : [];
 
       const lockPromptLines = [
         'TASK: Perform a STRICT PIXEL-LOCKED architectural photograph re-render (material, lighting, and photorealism pass) on the attached 3D scene capture (Image 1).',
@@ -1283,12 +1413,17 @@ async function handleAIStudio(req, env) {
         fidelityMode === 'strict'
           ? 'FIDELITY MODE — STRICT GEOMETRY LOCK: Pure photorealistic relight and material/texture upgrade ONLY. Do NOT add new furniture, new wall art, or extra objects. ONLY upgrade surface realism (wood grain, beadboard grooves, tile grout, paint sheen, fabric weave, hardware metal), natural shadows, ambient occlusion, subtle glass reflections, and realistic exterior daylight/foliage seen THROUGH existing clear glass.'
           : 'FIDELITY MODE — STYLED POLISH: Keep 100% of walls, corners, posts, jut-outs, windows, doors, ceiling, and major furniture/fixtures strictly pixel-locked in place. You may add subtle interior staging polish (throw pillows, realistic indoor greenery, subtle decor accents) without obscuring or altering any architectural opening or wall.',
+        refPromptLines.join('\n'),
         structuralLock ? ('CAMERA-RELATIVE STRUCTURAL MANIFEST (MUST MATCH EXACTLY):\n' + structuralLock) : '',
         userStyle ? ('USER STYLE / FINISH NOTES: ' + userStyle) : 'Keep colors and finishes faithful to Image 1 with natural architectural photography lighting.'
       ].filter(Boolean);
 
       const parts = [{ text: lockPromptLines.join('\n\n') }];
       if (body.viewportImage) { const vp = parseDataUrlParts(body.viewportImage); if (vp) parts.push({ inlineData: vp }); }
+      for (const ri of refItems) {
+        const parsedRef = parseDataUrlParts(ri.photoDataUrl);
+        if (parsedRef) parts.push({ inlineData: parsedRef });
+      }
       for (const img of images) { const parsed = parseDataUrlParts(img); if (parsed) parts.push({ inlineData: parsed }); }
 
       // Highest-fidelity native Gemini image-editing models with graceful automatic fallback
@@ -1742,6 +1877,7 @@ export default {
     const renderMatch = p.match(/^\/api\/projects\/([^/]+)\/renders(?:\/([^/]+))?$/);
     if (renderMatch) return handleProjectRenders(request, env, renderMatch[1], renderMatch[2] || null);
     if (p === '/api/projects' || p === '/.netlify/functions/projects') return handleProjects(request, env);
+    if (p === '/api/ai/analyze-furniture') return handleAnalyzeFurniture(request, env);
     if (p === '/api/ai-studio' || p === '/api/ai/generate-room' || p === '/.netlify/functions/ai-studio') return handleAIStudio(request, env);
     if (p === '/api/electrical-ai' || p === '/.netlify/functions/electrical-ai') return handleElectricalAI(request, env);
     if (p === '/api/fetch-product' || p === '/api/fetch-link' || p === '/.netlify/functions/fetch-product') return handleFetchProduct(request, env);
