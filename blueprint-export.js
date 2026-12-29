@@ -19,6 +19,7 @@
     var showJoists = !!opts.showJoists;
     var showPlumb = !!opts.showPlumbing;
     var showRadiant = !!opts.showRadiant;
+    var showElec = opts.showElectrical !== false;
     var dark = theme === 'blueprint';
     var CW = 1600, CH = 1200;
     var c = document.createElement('canvas');
@@ -572,8 +573,10 @@
       ctx.restore();
     }
 
-    // Draw Electrical Devices & Runs (if any)
-    var elecState = (TV.Electrical && TV.Electrical.exportState) ? TV.Electrical.exportState() : null;
+    // Draw Electrical Devices & Runs (using exact orthogonal routed paths from TV.Electrical.getBlueprintData!)
+    var elecState = (showElec && TV.Electrical)
+      ? (TV.Electrical.getBlueprintData ? TV.Electrical.getBlueprintData() : (TV.Electrical.exportState ? TV.Electrical.exportState() : null))
+      : null;
     if (elecState && Array.isArray(elecState.devices) && elecState.devices.length) {
       if (Array.isArray(elecState.runs)) {
         ctx.strokeStyle = pal.elec;
@@ -595,12 +598,24 @@
         ctx.fillStyle = pal.bg;
         ctx.strokeStyle = pal.elec;
         ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(ex, ey, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(ex, ey, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         ctx.fillStyle = pal.elec;
-        ctx.font = '700 9px "Segoe UI", sans-serif';
+        ctx.font = '700 8px "Segoe UI", sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        var sym = d.type && d.type.indexOf('switch') >= 0 ? 'S' : d.type && d.type.indexOf('fan') >= 0 ? 'F' : d.type && d.type.indexOf('recessed') >= 0 ? 'L' : '⚡';
+        var sym = d.type === 'vanity-gfci' || d.type === 'gfci-20a' ? 'GF'
+          : d.type === 'radiant-thermostat' ? 'TH'
+          : d.type && d.type.indexOf('switch') >= 0 ? 'S'
+          : d.type && d.type.indexOf('fan') >= 0 ? 'F'
+          : d.type === 'wall-sconce' ? 'SC'
+          : d.type && d.type.indexOf('recessed') >= 0 ? 'L' : '⚡';
         ctx.fillText(sym, ex, ey + 0.5);
+      });
+      // Highlight any shared-wall back-to-back box clashes in red
+      (elecState.clashes || []).forEach(function(cl) {
+        var cx3 = toX(cl.x), cy3 = toY(cl.z);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(cx3, cy3, 12, 0, Math.PI * 2); ctx.stroke();
       });
     }
 
@@ -778,47 +793,98 @@
     return c;
   }
 
-  function openBlueprintModal() {
+  function openBlueprintModal(initialView) {
     var modal = document.getElementById('profile-modal');
     if (!modal) return;
     var currentTheme = 'light';
     var showMeas = true;
     var isCustom = !!(TV.room && TV.room.isCustomRoom);
+    var activeView = (isCustom && initialView === 'elevations' && TV.Elevations) ? 'elevations' : 'floorplan';
     var initSpec = (isCustom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
     var initStack = (isCustom && TV.ConstructionStack) ? TV.ConstructionStack.normalizeStack(initSpec && initSpec.constructionStack) : null;
     var showJoists = !!(initStack && initStack.stage !== 'finished');
     var initPlumb = (isCustom && TV.Plumbing && TV.Plumbing.getBlueprintData) ? TV.Plumbing.getBlueprintData() : null;
     var showPlumbing = !!(initPlumb && initPlumb.plumbing && (initPlumb.plumbing.stubs.length || initPlumb.plumbing.customRuns.length));
     var showRadiant = !!(initPlumb && initPlumb.radiant && initPlumb.radiant.enabled);
+    var initElec = (TV.Electrical && TV.Electrical.exportState) ? TV.Electrical.exportState() : null;
+    var showElectrical = !!(initElec && Array.isArray(initElec.devices) && initElec.devices.length > 0);
+
+    // Wall Elevation state (Custom rooms only)
+    var elevRooms = (isCustom && TV.Elevations) ? TV.Elevations.getRoomsList() : [];
+    var elevRoomId = (initSpec && initSpec.activeRoomId) || (elevRooms[0] ? elevRooms[0].id : 'room-1');
+    var elevWall = 'all'; // 'north' | 'south' | 'east' | 'west' | 'all'
+    var elevShowMep = !!(TV.WorkspaceMode && TV.WorkspaceMode.getMode && TV.WorkspaceMode.getMode() === 'build') || showPlumbing || showElectrical;
+
+    function escH(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
 
     function drawIntoModal() {
-      var canvas = renderBlueprintCanvas(currentTheme, {
-        showMeasurements: showMeas,
-        showJoists: showJoists,
-        showPlumbing: showPlumbing,
-        showRadiant: showRadiant
-      });
+      var canvas;
+      if (activeView === 'elevations' && isCustom && TV.Elevations) {
+        canvas = TV.Elevations.renderElevationCanvas({
+          roomId: elevRoomId,
+          wall: elevWall,
+          theme: currentTheme,
+          showMep: elevShowMep
+        });
+      } else {
+        canvas = renderBlueprintCanvas(currentTheme, {
+          showMeasurements: showMeas,
+          showJoists: showJoists,
+          showPlumbing: showPlumbing,
+          showRadiant: showRadiant,
+          showElectrical: showElectrical
+        });
+      }
       var dataUrl = canvas.toDataURL('image/png');
       var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
       var safeName = (proj ? proj.name : 'floorplan').toLowerCase().replace(/[^a-z0-9]+/g, '-');
       var measCnt = (TV.Measure && TV.Measure.getMeasurements) ? TV.Measure.getMeasurements().length : 0;
 
-      modal.innerHTML =
-        '<div class="modal-card" style="width:min(760px,95vw);max-height:92vh;overflow:auto;">' +
-          '<div class="modal-head">' +
-            '<h3>📐 2D Architectural Blueprint</h3>' +
-            '<button class="icon-btn" id="bp-close" title="Close">✕</button>' +
-          '</div>' +
-          '<div class="mini-row" style="margin-bottom:6px;flex-wrap:wrap;">' +
-            '<button class="mini-btn' + (currentTheme === 'light' ? ' primary' : '') + '" id="bp-light">Print White CAD</button>' +
-            '<button class="mini-btn' + (currentTheme === 'blueprint' ? ' primary' : '') + '" id="bp-dark">Classic Blueprint Navy</button>' +
-            '<button class="mini-btn primary" id="bp-dl">⬇ Download PNG</button>' +
-            '<button class="mini-btn" id="bp-print">🖨 Print / Save PDF</button>' +
-          '</div>' +
-          '<div style="display:flex;gap:14px;flex-wrap:wrap;padding:2px 0 6px;">' +
+      var modeTabsHtml = (isCustom && TV.Elevations) ? (
+        '<div class="floor-mode-row" style="margin-bottom:8px;">' +
+          '<button id="bp-view-plan"' + (activeView === 'floorplan' ? ' class="active"' : '') + '>🗺️ 2D Floorplan</button>' +
+          '<button id="bp-view-elev"' + (activeView === 'elevations' ? ' class="active"' : '') + '>📐 Wall Elevations</button>' +
+        '</div>'
+      ) : '';
+
+      var subControlsHtml = '';
+      if (activeView === 'elevations' && isCustom && TV.Elevations) {
+        var roomSelHtml = elevRooms.length >= 2
+          ? '<label style="font-size:11px;display:inline-flex;align-items:center;gap:5px;color:var(--muted);">Room:' +
+              '<select class="select-input" id="el-room-sel" style="width:auto;min-width:130px;padding:3px 6px;font-size:11px;">' +
+                elevRooms.map(function(rm) {
+                  return '<option value="' + escH(rm.id) + '"' + (rm.id === elevRoomId ? ' selected' : '') + '>' + escH(rm.name) + '</option>';
+                }).join('') +
+              '</select>' +
+            '</label>'
+          : '';
+        subControlsHtml =
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:3px 0 7px;">' +
+            roomSelHtml +
+            '<div class="mr-pills" style="margin:0;">' +
+              [
+                ['north', 'North'], ['south', 'South'], ['east', 'East'], ['west', 'West'], ['all', 'All 4 Walls (Sheet)']
+              ].map(function(w) {
+                return '<button class="mr-pill' + (elevWall === w[0] ? ' active' : '') + '" data-el-wall="' + w[0] + '">' + w[1] + '</button>';
+              }).join('') +
+            '</div>' +
+            '<label class="toggle-row" style="font-size:11px;padding:0;margin-left:auto;">' +
+              '<input type="checkbox" id="el-show-mep"' + (elevShowMep ? ' checked' : '') + ' />' +
+              'Show MEP Rough-In AFF' +
+            '</label>' +
+          '</div>';
+      } else {
+        subControlsHtml =
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;padding:2px 0 6px;">' +
             '<label class="toggle-row" style="font-size:11px;padding:0;">' +
               '<input type="checkbox" id="bp-show-meas"' + (showMeas ? ' checked' : '') + ' />' +
               'Show Tape Measurements (' + measCnt + ')' +
+            '</label>' +
+            '<label class="toggle-row" style="font-size:11px;padding:0;">' +
+              '<input type="checkbox" id="bp-show-elec"' + (showElectrical ? ' checked' : '') + ' />' +
+              'Show Electrical' +
             '</label>' +
             (isCustom
               ? '<label class="toggle-row" style="font-size:11px;padding:0;">' +
@@ -834,34 +900,71 @@
                   'Show Radiant Heat' +
                 '</label>'
               : '') +
+          '</div>';
+      }
+
+      modal.innerHTML =
+        '<div class="modal-card" style="width:min(820px,96vw);max-height:92vh;overflow:auto;">' +
+          '<div class="modal-head">' +
+            '<h3>' + (activeView === 'elevations' ? '📐 2D Interior Wall Elevations' : '📐 2D Architectural Blueprint') + '</h3>' +
+            '<button class="icon-btn" id="bp-close" title="Close">✕</button>' +
           '</div>' +
+          modeTabsHtml +
+          '<div class="mini-row" style="margin-bottom:6px;flex-wrap:wrap;">' +
+            '<button class="mini-btn' + (currentTheme === 'light' ? ' primary' : '') + '" id="bp-light">Print White CAD</button>' +
+            '<button class="mini-btn' + (currentTheme === 'blueprint' ? ' primary' : '') + '" id="bp-dark">Classic Blueprint Navy</button>' +
+            '<button class="mini-btn primary" id="bp-dl">⬇ Download PNG</button>' +
+            '<button class="mini-btn" id="bp-print">🖨 ' + (activeView === 'elevations' ? 'Print / Save Elevation PDF' : 'Print / Save PDF') + '</button>' +
+          '</div>' +
+          subControlsHtml +
           '<div style="border:1px solid var(--panel-border);border-radius:8px;overflow:hidden;background:#0f172a;">' +
-            '<img src="' + dataUrl + '" alt="2D Blueprint" style="width:100%;display:block;" />' +
+            '<img src="' + dataUrl + '" alt="' + (activeView === 'elevations' ? '2D Interior Wall Elevations' : '2D Blueprint') + '" style="width:100%;display:block;" />' +
           '</div>' +
         '</div>';
 
       modal.classList.add('show');
       document.getElementById('bp-close').onclick = function() { modal.classList.remove('show'); };
+      var vpBtn = document.getElementById('bp-view-plan');
+      if (vpBtn) vpBtn.onclick = function() { activeView = 'floorplan'; drawIntoModal(); };
+      var veBtn = document.getElementById('bp-view-elev');
+      if (veBtn) veBtn.onclick = function() { activeView = 'elevations'; drawIntoModal(); };
       document.getElementById('bp-light').onclick = function() { currentTheme = 'light'; drawIntoModal(); };
       document.getElementById('bp-dark').onclick = function() { currentTheme = 'blueprint'; drawIntoModal(); };
-      document.getElementById('bp-show-meas').onchange = function() { showMeas = this.checked; drawIntoModal(); };
-      var jCb = document.getElementById('bp-show-joists');
-      if (jCb) jCb.onchange = function() { showJoists = this.checked; drawIntoModal(); };
-      var pCb = document.getElementById('bp-show-plumb');
-      if (pCb) pCb.onchange = function() { showPlumbing = this.checked; drawIntoModal(); };
-      var rCb = document.getElementById('bp-show-radiant');
-      if (rCb) rCb.onchange = function() { showRadiant = this.checked; drawIntoModal(); };
+
+      if (activeView === 'elevations') {
+        var rSel = document.getElementById('el-room-sel');
+        if (rSel) rSel.onchange = function() { elevRoomId = this.value; drawIntoModal(); };
+        modal.querySelectorAll('[data-el-wall]').forEach(function(btn) {
+          btn.onclick = function() { elevWall = btn.getAttribute('data-el-wall'); drawIntoModal(); };
+        });
+        var mCb = document.getElementById('el-show-mep');
+        if (mCb) mCb.onchange = function() { elevShowMep = this.checked; drawIntoModal(); };
+      } else {
+        document.getElementById('bp-show-meas').onchange = function() { showMeas = this.checked; drawIntoModal(); };
+        var eCb = document.getElementById('bp-show-elec');
+        if (eCb) eCb.onchange = function() { showElectrical = this.checked; drawIntoModal(); };
+        var jCb = document.getElementById('bp-show-joists');
+        if (jCb) jCb.onchange = function() { showJoists = this.checked; drawIntoModal(); };
+        var pCb = document.getElementById('bp-show-plumb');
+        if (pCb) pCb.onchange = function() { showPlumbing = this.checked; drawIntoModal(); };
+        var rCb = document.getElementById('bp-show-radiant');
+        if (rCb) rCb.onchange = function() { showRadiant = this.checked; drawIntoModal(); };
+      }
+
       document.getElementById('bp-dl').onclick = function() {
         var a = document.createElement('a');
         a.href = dataUrl;
-        a.download = 'timms-vision-' + safeName + '-blueprint.png';
+        a.download = activeView === 'elevations'
+          ? ('timms-vision-' + safeName + '-elevations-' + elevWall + '.png')
+          : ('timms-vision-' + safeName + '-blueprint.png');
         a.click();
-        if (TV.showToast) TV.showToast('Downloaded 2D Blueprint PNG');
+        if (TV.showToast) TV.showToast(activeView === 'elevations' ? 'Downloaded 2D Wall Elevations PNG' : 'Downloaded 2D Blueprint PNG');
       };
       document.getElementById('bp-print').onclick = function() {
         var w = window.open('', '_blank', 'width=1024,height=780');
         if (!w) { if (TV.showToast) TV.showToast('Allow popups to print/save PDF'); return; }
-        w.document.write('<!DOCTYPE html><html><head><title>Timms Vision Blueprint</title><style>@page{size:landscape;margin:0.3in;}body{margin:0;display:flex;align-items:center;justify-content:center;background:#fff;}img{max-width:100%;max-height:100vh;}</style></head><body><img src="' + dataUrl + '" onload="setTimeout(function(){window.print();},150);" /></body></html>');
+        var pTitle = activeView === 'elevations' ? 'Timms Vision Wall Elevations' : 'Timms Vision Blueprint';
+        w.document.write('<!DOCTYPE html><html><head><title>' + pTitle + '</title><style>@page{size:landscape;margin:0.3in;}body{margin:0;display:flex;align-items:center;justify-content:center;background:#fff;}img{max-width:100%;max-height:100vh;}</style></head><body><img src="' + dataUrl + '" onload="setTimeout(function(){window.print();},150);" /></body></html>');
         w.document.close();
       };
     }

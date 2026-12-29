@@ -537,32 +537,57 @@
         rd.trimLfNet, Math.ceil(rd.trimLfNet * wasteMult), 'LF', 3.25, r.id, r.name);
     });
 
-    // ---- Trade 3: Electrical ----
+    // ---- Trade 3: Electrical (Per-Room Device Counts in Multi-Room + Suite Wire LF) ----
     var elec = (TV.Electrical && TV.Electrical.exportState) ? TV.Electrical.exportState() : { devices: [], runs: [] };
     var eDevs = Array.isArray(elec.devices) ? elec.devices : [];
     var eRuns = Array.isArray(elec.runs) ? elec.runs : [];
-    var outletSwitchCnt = 0, lightFanCnt = 0;
     var devCoords = {};
+    var elecByRoom = {};
+    roomsList.forEach(function(r) { elecByRoom[r.id] = { outlets: 0, lights: 0, room: r }; });
+
     eDevs.forEach(function(d) {
       devCoords[d.id] = [Number(d.x) || 0, Number(d.y) || 0, Number(d.z) || 0];
+      var rid = (d.roomId && elecByRoom[d.roomId]) ? d.roomId
+        : ((isMulti && MR) ? (MR.findRoomAt(roomsList, Number(d.x) || 0, Number(d.z) || 0) || roomsList[0]).id : roomsList[0].id);
+      var bucket = elecByRoom[rid] || elecByRoom[roomsList[0].id];
       var t = String(d.type || '');
-      if (t.indexOf('recessed') >= 0 || t.indexOf('fan') >= 0 || t.indexOf('pendant') >= 0 || t.indexOf('sconce') >= 0 || t.indexOf('lantern') >= 0) lightFanCnt++;
-      else outletSwitchCnt++;
+      if (t.indexOf('recessed') >= 0 || t.indexOf('fan') >= 0 || t.indexOf('pendant') >= 0 || t.indexOf('sconce') >= 0 || t.indexOf('lantern') >= 0) bucket.lights++;
+      else bucket.outlets++;
     });
+
     var wireLf = 0;
     eRuns.forEach(function(r) {
       var a = devCoords[r.fromId], b = devCoords[r.toId];
       if (a && b) wireLf += (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 12;
     });
-    if (outletSwitchCnt > 0) {
-      addLine('elec-devices', 'Electrical', 'Outlets, GFCI & Switches',
-        outletSwitchCnt + ' rough-in boxes & devices',
-        outletSwitchCnt, outletSwitchCnt, 'ea', 28, 'suite', isMulti ? 'Whole Suite' : roomsList[0].name);
-    }
-    if (lightFanCnt > 0) {
-      addLine('elec-lights', 'Electrical', 'Recessed Lights, Sconces & Fans',
-        lightFanCnt + ' ceiling/wall fixtures',
-        lightFanCnt, lightFanCnt, 'ea', 65, 'suite', isMulti ? 'Whole Suite' : roomsList[0].name);
+
+    if (isMulti) {
+      roomsList.forEach(function(r) {
+        var eb = elecByRoom[r.id];
+        if (!eb) return;
+        if (eb.outlets > 0) {
+          addLine('elec-devices', 'Electrical', 'Outlets, GFCI & Switches — ' + r.name,
+            eb.outlets + ' rough-in boxes & devices',
+            eb.outlets, eb.outlets, 'ea', 28, r.id, r.name);
+        }
+        if (eb.lights > 0) {
+          addLine('elec-lights', 'Electrical', 'Lights, Sconces & Exhaust Fans — ' + r.name,
+            eb.lights + ' ceiling/wall fixtures',
+            eb.lights, eb.lights, 'ea', 65, r.id, r.name);
+        }
+      });
+    } else {
+      var eb0 = elecByRoom[roomsList[0].id];
+      if (eb0 && eb0.outlets > 0) {
+        addLine('elec-devices', 'Electrical', 'Outlets, GFCI & Switches',
+          eb0.outlets + ' rough-in boxes & devices',
+          eb0.outlets, eb0.outlets, 'ea', 28, roomsList[0].id, roomsList[0].name);
+      }
+      if (eb0 && eb0.lights > 0) {
+        addLine('elec-lights', 'Electrical', 'Recessed Lights, Sconces & Fans',
+          eb0.lights + ' ceiling/wall fixtures',
+          eb0.lights, eb0.lights, 'ea', 65, roomsList[0].id, roomsList[0].name);
+      }
     }
     if (wireLf > 0.5 || eDevs.length > 0) {
       var wireNet = Math.max(25, Math.round(wireLf * 1.15));

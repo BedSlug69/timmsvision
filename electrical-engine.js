@@ -12,19 +12,22 @@
   var DEVICES = [
     // Receptacles
     { id: 'gfci-20a', name: '20A GFCI / WR Outlet', cat: 'outlets', mount: 'wall', defaultY: 18, circuit: 'C1: 20A Outlets (12/2)', gauge: '12/2', amps: 20, gfci: true, wr: true, color: '#f8fafc', tag: 'GFCI' },
+    { id: 'vanity-gfci', name: '20A Vanity / Counter GFCI', cat: 'outlets', mount: 'wall', defaultY: 44, circuit: 'C5: 20A Bath GFCI (12/2)', gauge: '12/2', amps: 20, gfci: true, wr: false, color: '#f8fafc', tag: '44" GFCI' },
     { id: 'duplex-15a', name: '15A Tamper-Resistant Outlet', cat: 'outlets', mount: 'wall', defaultY: 18, circuit: 'C1: 20A Outlets (12/2)', gauge: '12/2', amps: 15, gfci: false, wr: false, color: '#f8fafc', tag: 'TR' },
     { id: 'usb-outlet', name: '20A GFCI + USB-C Outlet', cat: 'outlets', mount: 'wall', defaultY: 18, circuit: 'C1: 20A Outlets (12/2)', gauge: '12/2', amps: 20, gfci: true, wr: false, color: '#f8fafc', tag: 'USB-C' },
     { id: 'tv-recessed', name: 'Recessed TV / Media Outlet', cat: 'outlets', mount: 'wall', defaultY: 60, circuit: 'C1: 20A Outlets (12/2)', gauge: '12/2', amps: 15, gfci: false, wr: false, color: '#e2e8f0', tag: '60" H' },
     { id: 'floor-outlet', name: 'Brass Floor Outlet Box', cat: 'outlets', mount: 'floor', defaultY: 0, circuit: 'C1: 20A Outlets (12/2)', gauge: '12/2', amps: 20, gfci: true, wr: false, color: '#d4a34a', tag: 'Floor' },
-    // Switches
+    // Switches & Controls
     { id: 'switch-3way', name: '3-Way Rocker Switch', cat: 'switches', mount: 'wall', defaultY: 48, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/3', amps: 15, gfci: false, wr: false, color: '#f8fafc', tag: '3-Way' },
     { id: 'switch-1g', name: 'Single-Pole Rocker Switch', cat: 'switches', mount: 'wall', defaultY: 48, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: false, wr: false, color: '#f8fafc', tag: 'Switch' },
     { id: 'dimmer-fan', name: 'Dimmer + Fan Speed Control', cat: 'switches', mount: 'wall', defaultY: 48, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/3', amps: 15, gfci: false, wr: false, color: '#f8fafc', tag: 'Dimmer' },
+    { id: 'radiant-thermostat', name: 'Radiant Floor Thermostat', cat: 'switches', mount: 'wall', defaultY: 54, circuit: 'C6: Dedicated Radiant Heat (12/2)', gauge: '12/2', amps: 20, gfci: true, wr: false, color: '#38bdf8', tag: '54" TH' },
     // Lights & Ceiling
     { id: 'recessed-6in', name: '6" LED Recessed Wafer Light', cat: 'lights', mount: 'ceiling', defaultY: 91, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: false, wr: true, color: '#fef9c3', tag: 'LED' },
+    { id: 'bath-exhaust-fan', name: 'Bath Exhaust Fan (80–110 CFM)', cat: 'lights', mount: 'ceiling', defaultY: 91, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: true, wr: true, color: '#e2e8f0', tag: 'Exhaust' },
     { id: 'ceiling-fan-box', name: 'Fan-Rated Ceiling Box + Fan', cat: 'lights', mount: 'ceiling', defaultY: 91, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/3', amps: 15, gfci: false, wr: true, color: '#cbd5e1', tag: 'Fan' },
     { id: 'pendant-light', name: 'Hanging Pendant Light', cat: 'lights', mount: 'ceiling', defaultY: 91, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: false, wr: false, color: '#fde68a', tag: 'Ceil' },
-    { id: 'wall-sconce', name: 'Damp-Rated Wall Sconce', cat: 'lights', mount: 'wall', defaultY: 68, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: false, wr: true, color: '#fef08a', tag: 'Sconce' },
+    { id: 'wall-sconce', name: 'Damp-Rated Vanity / Wall Sconce', cat: 'lights', mount: 'wall', defaultY: 68, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: false, wr: true, color: '#fef08a', tag: 'Sconce' },
     { id: 'exterior-lantern', name: 'Exterior Entry Coach Light', cat: 'lights', mount: 'wall', defaultY: 66, circuit: 'C2: 15A Lighting (14/2)', gauge: '14/2', amps: 15, gfci: false, wr: true, color: '#fde047', tag: 'Entry' },
     // Supply / Junction
     { id: 'subpanel-feed', name: 'House Panel / Home-Run Feed', cat: 'power', mount: 'wall', defaultY: 78, circuit: 'Home Run Feed', gauge: '12/2', amps: 20, gfci: false, wr: false, color: '#64748b', tag: 'Feed' },
@@ -36,6 +39,8 @@
     'C2: 15A Lighting (14/2)',
     'C3: Dedicated 20A Heater/AC (12/2)',
     'C4: Exterior / Porch 20A GFCI (12/2)',
+    'C5: 20A Bath GFCI (12/2)',
+    'C6: Dedicated Radiant Heat (12/2)',
     'Home Run Feed'
   ];
 
@@ -63,11 +68,14 @@
   devicesGroup.name = 'elec-devices';
   var runsGroup = new THREE.Group();
   runsGroup.name = 'elec-runs';
+  var clashGroup = new THREE.Group();
+  clashGroup.name = 'elec-clashes';
   elecRoot.add(devicesGroup);
   elecRoot.add(runsGroup);
+  elecRoot.add(clashGroup);
 
   // ---- State ----
-  var devices = [];       // [{ id, type, label, mount, wall, x, y, z, circuit, gauge, gfci, wr }]
+  var devices = [];       // [{ id, type, label, mount, wall, roomId, affHeight, x, y, z, circuit, gauge, gfci, wr }]
   var runs = [];          // [{ id, fromId, toId, gauge, circuit }]
   var meshMap = {};       // id -> Group
   var selectedId = null;
@@ -80,6 +88,7 @@
   var nextRunId = 1;
   var undoStack = [];
   var lastCodeReport = null; // From AI or local NEC analyzer
+  var lastBoxClashes = [];   // Welded shared-wall back-to-back box warnings
 
   function escHtml(s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -122,34 +131,105 @@
     }
   }
 
-  // ---- Clamp & Wall Geometry Math ----
-  function snapDeviceToRoom(dev) {
+  // ---- Multi-Room Helpers (Custom Suites Only — Zero Changes to My Porch!) ----
+  function getSuiteRooms() {
+    if (!room.isCustomRoom) return null;
+    var MR = TV.MultiRoom;
+    var rs = TV.getRoomSpec ? TV.getRoomSpec() : null;
+    if (!MR || !rs) return null;
+    return MR.normalizeRooms(rs);
+  }
+
+  function isMultiRoomSuite() {
+    if (!room.isCustomRoom) return false;
+    var MR = TV.MultiRoom;
+    var rs = TV.getRoomSpec ? TV.getRoomSpec() : null;
+    return !!(MR && rs && MR.isMultiRoom(rs));
+  }
+
+  function getDeviceHostRoom(dev, rooms) {
+    if (!rooms || !rooms.length) return null;
+    if (dev.roomId) {
+      for (var i = 0; i < rooms.length; i++) {
+        if (rooms[i].id === dev.roomId) return rooms[i];
+      }
+    }
+    if (TV.MultiRoom && TV.MultiRoom.findRoomAt) {
+      return TV.MultiRoom.findRoomAt(rooms, Number(dev.x) || 0, Number(dev.z) || 0) || rooms[0];
+    }
+    return rooms[0];
+  }
+
+  function getRoomBoundsForDevice(dev) {
+    if (room.isCustomRoom) {
+      var rooms = getSuiteRooms();
+      if (rooms && rooms.length) {
+        var hr = getDeviceHostRoom(dev, rooms);
+        if (hr) {
+          dev.roomId = hr.id;
+          return {
+            xLeft: hr.x - hr.w / 2,
+            xRight: hr.x + hr.w / 2,
+            zHouse: hr.z - hr.d / 2,
+            zFront: hr.z + hr.d / 2,
+            ceilY: hr.h || getRoomHeight(),
+            roomObj: hr
+          };
+        }
+      }
+    }
     var b = room.getBounds();
-    var ceilY = getRoomHeight();
+    return { xLeft: b.xLeft, xRight: b.xRight, zHouse: b.zHouse, zFront: b.zFront, ceilY: getRoomHeight(), roomObj: null };
+  }
+
+  function wallNameToDir(w) {
+    if (w === 'house' || w === 'back' || w === 'north') return 'house';
+    if (w === 'main' || w === 'front' || w === 'south') return 'main';
+    if (w === 'smaller' || w === 'left' || w === 'west') return 'smaller';
+    if (w === 'door' || w === 'right' || w === 'east') return 'door';
+    return 'house';
+  }
+
+  function wallLabelForUI(w) {
+    if (!room.isCustomRoom) {
+      return w === 'house' ? 'House Wall (-Z)' : w === 'main' ? 'Main Wall (+Z)' : w === 'smaller' ? 'Smaller Wall (-X)' : 'Door Wall (+X)';
+    }
+    return w === 'house' ? 'North Wall (-Z)' : w === 'main' ? 'South Wall (+Z)' : w === 'smaller' ? 'West Wall (-X)' : 'East Wall (+X)';
+  }
+
+  // ---- Clamp & Wall Geometry Math (Porch + Single-Room + Connected Multi-Room Suites) ----
+  function snapDeviceToRoom(dev) {
+    var b = getRoomBoundsForDevice(dev);
+    var ceilY = b.ceilY || getRoomHeight();
     var pad = 3.5;
 
     if (dev.mount === 'ceiling') {
       dev.wall = 'ceiling';
-      dev.x = Math.max(b.xLeft + 8, Math.min(b.xRight - 8, Number(dev.x) || 0));
-      dev.z = Math.max(b.zHouse + 8, Math.min(b.zFront - 8, Number(dev.z) || 0));
+      dev.x = Math.max(b.xLeft + 6, Math.min(b.xRight - 6, Number(dev.x) || (b.roomObj ? b.roomObj.x : 0)));
+      dev.z = Math.max(b.zHouse + 6, Math.min(b.zFront - 6, Number(dev.z) || (b.roomObj ? b.roomObj.z : 0)));
       dev.y = ceilY - 0.6;
+      dev.affHeight = Math.round(ceilY);
       return;
     }
 
     if (dev.mount === 'floor') {
       dev.wall = 'floor';
-      dev.x = Math.max(b.xLeft + 8, Math.min(b.xRight - 8, Number(dev.x) || 0));
-      dev.z = Math.max(b.zHouse + 8, Math.min(b.zFront - 8, Number(dev.z) || 0));
-      dev.y = room.floorY(dev.x) + 0.15;
+      dev.x = Math.max(b.xLeft + 6, Math.min(b.xRight - 6, Number(dev.x) || (b.roomObj ? b.roomObj.x : 0)));
+      dev.z = Math.max(b.zHouse + 6, Math.min(b.zFront - 6, Number(dev.z) || (b.roomObj ? b.roomObj.z : 0)));
+      dev.y = room.floorY(dev.x, dev.z) + 0.15;
+      dev.affHeight = 0;
       return;
     }
 
-    // Wall-mounted device: snap cleanly to interior face of chosen wall
-    var w = dev.wall || 'house';
-    var flY = room.floorY(Number(dev.x) || 0);
+    // Wall-mounted device: snap cleanly to interior face of chosen wall (respecting room floorY + AFF)
+    var w = wallNameToDir(dev.wall || 'house');
+    dev.wall = w;
+    var flY = room.floorY(Number(dev.x) || 0, Number(dev.z) || 0);
     var minY = flY + 8;
     var maxY = ceilY - 4;
-    dev.y = Math.max(minY, Math.min(maxY, Number(dev.y) || 18));
+    var rawY = (dev.y !== undefined && !isNaN(Number(dev.y))) ? Number(dev.y) : (flY + (Number(dev.affHeight) || 18));
+    dev.y = Math.max(minY, Math.min(maxY, rawY));
+    dev.affHeight = Math.max(6, Math.round(dev.y - flY));
 
     if (w === 'house') {
       dev.x = Math.max(b.xLeft + pad, Math.min(b.xRight - pad, Number(dev.x) || 0));
@@ -163,10 +243,6 @@
     } else if (w === 'door') {
       dev.z = Math.max(b.zHouse + pad, Math.min(b.zFront - pad, Number(dev.z) || 0));
       dev.x = b.xRight - 0.45;
-    } else {
-      dev.wall = 'house';
-      dev.x = Math.max(b.xLeft + pad, Math.min(b.xRight - pad, Number(dev.x) || 0));
-      dev.z = b.zHouse + 0.45;
     }
   }
 
@@ -192,7 +268,7 @@
     });
     var metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.45, metalness: 0.55 });
 
-    if (dev.type === 'gfci-20a' || dev.type === 'duplex-15a' || dev.type === 'usb-outlet' || dev.type === 'tv-recessed') {
+    if (dev.type === 'gfci-20a' || dev.type === 'vanity-gfci' || dev.type === 'duplex-15a' || dev.type === 'usb-outlet' || dev.type === 'tv-recessed') {
       var isTV = dev.type === 'tv-recessed';
       var pw = isTV ? 5.0 : 3.0;
       var ph = isTV ? 5.0 : 4.75;
@@ -220,7 +296,7 @@
         gnd.position.set(0, s * 0.72 - 0.34, 0.46);
         g.add(gnd);
       }
-      if (dev.gfci || dev.type === 'gfci-20a' || dev.type === 'usb-outlet') {
+      if (dev.gfci || dev.type === 'gfci-20a' || dev.type === 'vanity-gfci' || dev.type === 'usb-outlet') {
         // Test/Reset buttons + green status LED
         var btnT = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.12), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
         btnT.position.set(-0.28, 0.0, 0.47);
@@ -237,6 +313,22 @@
         usb.position.set(0, -1.15, 0.47);
         g.add(usb);
       }
+    } else if (dev.type === 'radiant-thermostat') {
+      var thBox = new THREE.Mesh(new THREE.BoxGeometry(3.0, 4.2, 1.8), boxMat);
+      thBox.position.set(0, 0, -0.95);
+      var thBody = new THREE.Mesh(new THREE.BoxGeometry(3.6, 5.2, 0.9), plateMat);
+      thBody.position.set(0, 0, 0.45);
+      var thScr = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 0.15), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.5 }));
+      thScr.position.set(0, 0.75, 0.92);
+      g.add(thBox, thBody, thScr);
+    } else if (dev.type === 'bath-exhaust-fan') {
+      var exGrille = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.65, 10.5), plateMat);
+      exGrille.position.set(0, -0.32, 0);
+      var exHousing = new THREE.Mesh(new THREE.BoxGeometry(9.0, 4.0, 9.0), metalMat);
+      exHousing.position.set(0, 2.0, 0);
+      var exSlats = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.15, 8.2), darkMat);
+      exSlats.position.set(0, -0.66, 0);
+      g.add(exGrille, exHousing, exSlats);
     } else if (dev.type === 'floor-outlet') {
       var base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.7, 0.4, 24), brassMat);
       base.position.set(0, 0.2, 0);
@@ -501,10 +593,81 @@
     });
   }
 
+  // ---- Welded Shared-Wall Back-to-Back Box Clash Detector (Multi-Room Suites) ----
+  function mapElecWallToMRWall(ew) {
+    if (ew === 'house') return 'back';
+    if (ew === 'main') return 'front';
+    if (ew === 'smaller') return 'left';
+    if (ew === 'door') return 'right';
+    return ew;
+  }
+
+  function detectSharedWallBoxClashes() {
+    var clashes = [];
+    while (clashGroup.children.length) clashGroup.remove(clashGroup.children[0]);
+    if (!room.isCustomRoom || !isMultiRoomSuite()) {
+      lastBoxClashes = [];
+      return clashes;
+    }
+    var MR = TV.MultiRoom;
+    var rooms = getSuiteRooms();
+    var sharedWalls = MR.detectSharedWalls(rooms);
+    if (!sharedWalls.length) {
+      lastBoxClashes = [];
+      return clashes;
+    }
+
+    var wallDevs = devices.filter(function(d) { return d.mount === 'wall'; });
+    sharedWalls.forEach(function(sw) {
+      var onA = [], onB = [];
+      wallDevs.forEach(function(d) {
+        var mrW = mapElecWallToMRWall(d.wall);
+        var along = sw.axis === 'z' ? Number(d.z) : Number(d.x);
+        if (along < sw.s0 - 1 || along > sw.s1 + 1) return;
+        if (d.roomId === sw.roomA.id && mrW === sw.wallA.name) onA.push({ dev: d, along: along });
+        else if (d.roomId === sw.roomB.id && mrW === sw.wallB.name) onB.push({ dev: d, along: along });
+      });
+
+      onA.forEach(function(a) {
+        onB.forEach(function(b) {
+          var hDist = Math.abs(a.along - b.along);
+          if (hDist < 6.0) {
+            clashes.push({
+              id: a.dev.id + '<->' + b.dev.id,
+              devA: a.dev.id,
+              devB: b.dev.id,
+              roomA: sw.roomA.name,
+              roomB: sw.roomB.name,
+              distIn: +hDist.toFixed(1),
+              x: (a.dev.x + b.dev.x) / 2,
+              y: (a.dev.y + b.dev.y) / 2,
+              z: (a.dev.z + b.dev.z) / 2,
+              message: 'Back-to-back boxes on shared wall between ' + sw.roomA.name + ' & ' + sw.roomB.name + ' (' + a.dev.label + ' & ' + b.dev.label + ', ' + hDist.toFixed(1) + '" apart) — offset 1 stud bay (≥6") to avoid cavity/sound clash'
+            });
+          }
+        });
+      });
+    });
+
+    if (showOverlay && clashes.length) {
+      var ringMat = new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide });
+      clashes.forEach(function(cl) {
+        var r1 = new THREE.Mesh(new THREE.RingGeometry(3.2, 4.8, 20), ringMat);
+        r1.position.set(cl.x, cl.y, cl.z);
+        var r2 = r1.clone();
+        r2.rotation.y = Math.PI / 2;
+        clashGroup.add(r1, r2);
+      });
+    }
+    lastBoxClashes = clashes;
+    return clashes;
+  }
+
   function rebuildAll() {
     while (devicesGroup.children.length) devicesGroup.remove(devicesGroup.children[0]);
     meshMap = {};
     devicesGroup.visible = showOverlay;
+    clashGroup.visible = showOverlay;
 
     devices.forEach(function(dev) {
       snapDeviceToRoom(dev);
@@ -514,6 +677,7 @@
       syncDeviceTransform(dev);
     });
     rebuildRuns();
+    detectSharedWallBoxClashes();
     updateSelectionRing();
     renderInspector();
     renderElectricSummary();
@@ -631,21 +795,25 @@
     });
 
     var outlets = devices.filter(function(d) {
-      return d.type === 'gfci-20a' || d.type === 'duplex-15a' || d.type === 'usb-outlet' || d.type === 'floor-outlet' || d.type === 'tv-recessed';
+      return d.type === 'gfci-20a' || d.type === 'vanity-gfci' || d.type === 'duplex-15a' || d.type === 'usb-outlet' || d.type === 'floor-outlet' || d.type === 'tv-recessed';
     });
-    var gfciCount = outlets.filter(function(d) { return d.gfci || d.type === 'gfci-20a' || d.type === 'usb-outlet'; }).length;
-    var switches = devices.filter(function(d) { return d.type.indexOf('switch') === 0 || d.type === 'dimmer-fan'; });
-    var lights = devices.filter(function(d) { return d.type === 'recessed-6in' || d.type === 'ceiling-fan-box' || d.type === 'pendant-light' || d.type === 'wall-sconce' || d.type === 'exterior-lantern'; });
+    var gfciCount = outlets.filter(function(d) { return d.gfci || d.type === 'gfci-20a' || d.type === 'vanity-gfci' || d.type === 'usb-outlet'; }).length;
+    var switches = devices.filter(function(d) { return d.type.indexOf('switch') === 0 || d.type === 'dimmer-fan' || d.type === 'radiant-thermostat'; });
+    var lights = devices.filter(function(d) { return d.type === 'recessed-6in' || d.type === 'bath-exhaust-fan' || d.type === 'ceiling-fan-box' || d.type === 'pendant-light' || d.type === 'wall-sconce' || d.type === 'exterior-lantern'; });
     var hasEntryLight = devices.some(function(d) { return d.type === 'exterior-lantern'; });
     var hasFan = devices.some(function(d) { return d.type === 'ceiling-fan-box'; });
+    var boxClashes = detectSharedWallBoxClashes();
 
     var zip = TV.Projects && TV.Projects.getZipCode ? TV.Projects.getZipCode() : '';
     var isChicago = /^606/.test(zip);
     var isCA = /^9[0-6]/.test(zip);
 
     var checks = [];
+    boxClashes.forEach(function(cl) {
+      checks.push({ ok: false, sev: 'severe', text: cl.message });
+    });
     if (devices.length === 0) {
-      checks.push({ ok: false, sev: 'info', text: 'No electrical devices placed yet. Place manually below or click AI Suggest!' });
+      checks.push({ ok: false, sev: 'info', text: 'No electrical devices placed yet. Place manually below or click Auto-Layout / AI Suggest!' });
     } else {
       // NEC 210.52(A) wall spacing rule
       var b = room.getBounds();
@@ -706,24 +874,47 @@
     var def = getDef(opts.type || 'gfci-20a');
     if (!opts.skipUndo) pushUndo();
 
-    var b = room.getBounds();
     var id = 'e-' + (nextDevId++);
     var wall = opts.wall || (def.mount === 'ceiling' ? 'ceiling' : def.mount === 'floor' ? 'floor' : 'house');
-    var defaultX = 0;
-    var defaultZ = 0;
-    if (wall === 'house') { defaultX = -52 + (devices.length % 4) * 14; defaultZ = b.zHouse + 0.45; }
-    else if (wall === 'main') { defaultX = -45 + (devices.length % 4) * 24; defaultZ = b.zFront - 0.45; }
-    else if (wall === 'smaller') { defaultX = b.xLeft + 0.45; defaultZ = -35 + (devices.length % 4) * 22; }
-    else if (wall === 'door') { defaultX = b.xRight - 0.45; defaultZ = -20 + (devices.length % 4) * 22; }
+    var targetRoomId = opts.roomId || null;
+    var actRoom = null;
+    if (room.isCustomRoom && TV.MultiRoom && TV.getRoomSpec) {
+      var rs = TV.getRoomSpec();
+      var rooms = TV.MultiRoom.normalizeRooms(rs);
+      if (targetRoomId) {
+        actRoom = rooms.filter(function(r) { return r.id === targetRoomId; })[0] || null;
+      }
+      if (!actRoom) actRoom = TV.MultiRoom.getActiveRoom(rs);
+      if (actRoom) targetRoomId = actRoom.id;
+    }
+
+    var b = actRoom
+      ? { xLeft: actRoom.x - actRoom.w / 2, xRight: actRoom.x + actRoom.w / 2, zHouse: actRoom.z - actRoom.d / 2, zFront: actRoom.z + actRoom.d / 2 }
+      : room.getBounds();
+    var rCx = actRoom ? actRoom.x : 0;
+    var rCz = actRoom ? actRoom.z : 0;
+    var spread = ((devices.length % 4) - 1.5) * Math.min(14, (b.xRight - b.xLeft) * 0.16);
+    var defaultX = rCx;
+    var defaultZ = rCz;
+    if (wall === 'house') { defaultX = rCx + spread; defaultZ = b.zHouse + 0.45; }
+    else if (wall === 'main') { defaultX = rCx + spread; defaultZ = b.zFront - 0.45; }
+    else if (wall === 'smaller') { defaultX = b.xLeft + 0.45; defaultZ = rCz + spread; }
+    else if (wall === 'door') { defaultX = b.xRight - 0.45; defaultZ = rCz + spread; }
+
+    var flY = room.floorY(opts.x !== undefined ? Number(opts.x) : defaultX, opts.z !== undefined ? Number(opts.z) : defaultZ);
+    var affH = opts.affHeight !== undefined ? Number(opts.affHeight) : (opts.y !== undefined ? Math.round(Number(opts.y) - flY) : def.defaultY);
+    var yVal = opts.y !== undefined ? Number(opts.y) : (def.mount === 'wall' ? (flY + affH) : def.defaultY);
 
     var dev = {
       id: id,
       type: def.id,
       label: opts.label || def.name,
       mount: def.mount,
-      wall: wall,
+      wall: wallNameToDir(wall),
+      roomId: targetRoomId || undefined,
+      affHeight: def.mount === 'wall' ? Math.round(affH) : def.defaultY,
       x: opts.x !== undefined ? Number(opts.x) : defaultX,
-      y: opts.y !== undefined ? Number(opts.y) : def.defaultY,
+      y: yVal,
       z: opts.z !== undefined ? Number(opts.z) : defaultZ,
       circuit: opts.circuit || def.circuit,
       gauge: opts.gauge || def.gauge,
@@ -835,11 +1026,37 @@
       if (!raycaster.ray.intersectPlane(dragPlane, dragHit)) return;
 
       dragMoved = true;
+      var suiteRooms = getSuiteRooms();
       if (dragDev.mount === 'ceiling' || dragDev.mount === 'floor') {
         dragDev.x = Math.round(dragHit.x);
         dragDev.z = Math.round(dragHit.z);
+        if (suiteRooms && suiteRooms.length && TV.MultiRoom) {
+          var hostC = TV.MultiRoom.findRoomAt(suiteRooms, dragDev.x, dragDev.z);
+          if (hostC) dragDev.roomId = hostC.id;
+        }
+      } else if (suiteRooms && suiteRooms.length >= 2) {
+        // Multi-room wall snapping: find closest wall across ALL rooms (allows placing on either side of welded shared walls!)
+        var bestR = suiteRooms[0], bestW = 'house', bestDist = Infinity;
+        suiteRooms.forEach(function(r) {
+          var x0 = r.x - r.w / 2, x1 = r.x + r.w / 2, z0 = r.z - r.d / 2, z1 = r.z + r.d / 2;
+          var inX = Math.max(x0, Math.min(x1, dragHit.x));
+          var inZ = Math.max(z0, Math.min(z1, dragHit.z));
+          var cands = [
+            { w: 'house',   d: Math.hypot(dragHit.x - inX, dragHit.z - z0) },
+            { w: 'main',    d: Math.hypot(dragHit.x - inX, dragHit.z - z1) },
+            { w: 'smaller', d: Math.hypot(dragHit.x - x0,  dragHit.z - inZ) },
+            { w: 'door',    d: Math.hypot(dragHit.x - x1,  dragHit.z - inZ) }
+          ];
+          cands.forEach(function(c) {
+            if (c.d < bestDist) { bestDist = c.d; bestR = r; bestW = c.w; }
+          });
+        });
+        dragDev.roomId = bestR.id;
+        dragDev.wall = bestW;
+        if (bestW === 'house' || bestW === 'main') dragDev.x = Math.round(dragHit.x);
+        else dragDev.z = Math.round(dragHit.z);
       } else {
-        // Snap to nearest wall automatically so user can drag outlets around corners effortlessly!
+        // Single-room / Porch: snap to nearest wall automatically
         var b = room.getBounds();
         var dHouse = Math.abs(dragHit.z - b.zHouse);
         var dMain = Math.abs(dragHit.z - b.zFront);
@@ -853,6 +1070,7 @@
       }
       syncDeviceTransform(dragDev);
       rebuildRuns();
+      detectSharedWallBoxClashes();
       updateSelectionRing();
       renderInspector();
     },
@@ -886,24 +1104,33 @@
     }
     el.classList.add('show');
 
+    var suiteRoomsI = getSuiteRooms();
+    var hostRoomI = suiteRoomsI ? getDeviceHostRoom(dev, suiteRoomsI) : null;
+    var roomSelHtml = (suiteRoomsI && suiteRoomsI.length >= 2)
+      ? '<div class="door-cfg-row"><label>Room</label><select class="select-input" id="e-insp-room">' +
+          suiteRoomsI.map(function(rm) {
+            return '<option value="' + escHtml(rm.id) + '"' + (hostRoomI && hostRoomI.id === rm.id ? ' selected' : '') + '>' + escHtml(rm.name) + '</option>';
+          }).join('') +
+        '</select></div>'
+      : '';
+
+    var flYI = room.floorY(dev.x, dev.z);
+    var affVal = Math.max(6, Math.round((Number(dev.y) || 18) - flYI));
     var wallOpts = dev.mount === 'wall'
       ? '<div class="door-cfg-row"><label>Wall</label><select class="select-input" id="e-insp-wall">' +
-          [
-            { v: 'house', l: 'House Wall (-Z)' },
-            { v: 'main', l: 'Main Wall (+Z)' },
-            { v: 'smaller', l: 'Smaller Wall (-X)' },
-            { v: 'door', l: 'Door Wall (+X)' }
-          ].map(function(o) {
-            return '<option value="' + o.v + '"' + (dev.wall === o.v ? ' selected' : '') + '>' + o.l + '</option>';
+          ['house', 'main', 'smaller', 'door'].map(function(wk) {
+            return '<option value="' + wk + '"' + (dev.wall === wk ? ' selected' : '') + '>' + wallLabelForUI(wk) + '</option>';
           }).join('') +
         '</select></div>' +
-        '<div class="slider-row" style="margin:6px 0;">Mount Height: <span id="e-insp-yval">' + Math.round(dev.y) + '"</span>' +
-          '<input type="range" id="e-insp-y" min="10" max="' + Math.round(getRoomHeight() - 4) + '" value="' + Math.round(dev.y) + '" />' +
+        '<div class="slider-row" style="margin:6px 0;">Mount Height (AFF): <span id="e-insp-yval">' + affVal + '"</span>' +
+          '<input type="range" id="e-insp-y" min="10" max="' + Math.round(getRoomHeight() - 4) + '" value="' + affVal + '" />' +
         '</div>' +
-        '<div class="mini-row">' +
-          '<button class="mini-btn" data-ey="18">18" Outlet</button>' +
-          '<button class="mini-btn" data-ey="48">48" Switch</button>' +
-          '<button class="mini-btn" data-ey="66">66" High</button>' +
+        '<div class="mini-row" style="flex-wrap:wrap;gap:3px;">' +
+          '<button class="mini-btn" data-ey="18" style="font-size:10px;padding:3px 5px;">18" Out</button>' +
+          '<button class="mini-btn" data-ey="44" style="font-size:10px;padding:3px 5px;">44" GFCI</button>' +
+          '<button class="mini-btn" data-ey="48" style="font-size:10px;padding:3px 5px;">48" Sw</button>' +
+          '<button class="mini-btn" data-ey="54" style="font-size:10px;padding:3px 5px;">54" TH</button>' +
+          '<button class="mini-btn" data-ey="68" style="font-size:10px;padding:3px 5px;">68" Sc</button>' +
         '</div>'
       : '';
 
@@ -921,9 +1148,11 @@
       '<button class="close-ins" id="e-insp-close" title="Deselect">×</button>' +
       '<h4>⚡ ' + escHtml(dev.label) + '</h4>' +
       '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">' +
-        'Drag in 3D to move • Pos: X ' + Math.round(dev.x) + '" / Z ' + Math.round(dev.z) + '"' +
+        (hostRoomI && suiteRoomsI.length >= 2 ? ('<strong style="color:#7dd3fc;">' + escHtml(hostRoomI.name) + '</strong> • ') : '') +
+        'Pos: X ' + Math.round(dev.x) + '" / Z ' + Math.round(dev.z) + '"' +
       '</div>' +
       '<div class="door-cfg-row"><label>Label</label><input type="text" class="text-input" id="e-insp-label" value="' + escHtml(dev.label) + '" /></div>' +
+      roomSelHtml +
       wallOpts +
       '<div class="door-cfg-row"><label>Circuit</label><select class="select-input" id="e-insp-circ">' + circOpts + '</select></div>' +
       '<div class="door-cfg-row"><label>Cable / Wire Type</label><select class="select-input" id="e-insp-gauge">' + gaugeOpts + '</select></div>' +
@@ -938,6 +1167,21 @@
       dev.label = this.value.trim() || dev.label;
       notifyChanged();
     };
+    var rmSel = document.getElementById('e-insp-room');
+    if (rmSel) {
+      rmSel.onchange = function() {
+        pushUndo();
+        dev.roomId = this.value;
+        var tgtR = suiteRoomsI.filter(function(r) { return r.id === dev.roomId; })[0];
+        if (tgtR) { dev.x = tgtR.x; dev.z = tgtR.z; }
+        syncDeviceTransform(dev);
+        rebuildRuns();
+        detectSharedWallBoxClashes();
+        updateSelectionRing();
+        renderInspector();
+        notifyChanged();
+      };
+    }
     var wSel = document.getElementById('e-insp-wall');
     if (wSel) {
       wSel.onchange = function() {
@@ -945,6 +1189,7 @@
         dev.wall = this.value;
         syncDeviceTransform(dev);
         rebuildRuns();
+        detectSharedWallBoxClashes();
         updateSelectionRing();
         notifyChanged();
       };
@@ -952,10 +1197,13 @@
     var yRng = document.getElementById('e-insp-y');
     if (yRng) {
       yRng.oninput = function() {
-        dev.y = Number(this.value);
-        document.getElementById('e-insp-yval').textContent = Math.round(dev.y) + '"';
+        var aff = Number(this.value) || 18;
+        dev.affHeight = Math.round(aff);
+        dev.y = room.floorY(dev.x, dev.z) + aff;
+        document.getElementById('e-insp-yval').textContent = Math.round(aff) + '"';
         syncDeviceTransform(dev);
         rebuildRuns();
+        detectSharedWallBoxClashes();
         updateSelectionRing();
       };
       yRng.onchange = function() { notifyChanged(); };
@@ -963,9 +1211,12 @@
     el.querySelectorAll('button[data-ey]').forEach(function(btn) {
       btn.onclick = function() {
         pushUndo();
-        dev.y = Number(btn.getAttribute('data-ey'));
+        var aff = Number(btn.getAttribute('data-ey')) || 18;
+        dev.affHeight = aff;
+        dev.y = room.floorY(dev.x, dev.z) + aff;
         syncDeviceTransform(dev);
         rebuildRuns();
+        detectSharedWallBoxClashes();
         updateSelectionRing();
         renderInspector();
         notifyChanged();
@@ -1117,6 +1368,174 @@
     };
   }
 
+  // ---- One-Click Auto-Layout Suite Electrical (Custom / Multi-Room Suites) ----
+  function autoLayoutSuiteElectrical() {
+    if (!room.isCustomRoom) return;
+    var rooms = getSuiteRooms();
+    if (!rooms || !rooms.length) return;
+    var zip = TV.Projects && TV.Projects.getZipCode ? TV.Projects.getZipCode() : '';
+    var isChicago = /^606/.test(zip);
+    var g20 = isChicago ? 'EMT' : '12/2';
+    var g15 = isChicago ? 'EMT' : '14/2';
+    var items = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
+    var plumbData = (TV.Plumbing && TV.Plumbing.getBlueprintData) ? TV.Plumbing.getBlueprintData() : null;
+
+    var planDevs = [];
+    // Single Suite Home-Run Feed on Room #1 North Wall
+    var r0 = rooms[0];
+    planDevs.push({
+      type: 'subpanel-feed', label: 'Suite Panel Feed', roomId: r0.id, wall: 'house',
+      x: r0.x - r0.w / 2 + 12, affHeight: 78, z: r0.z - r0.d / 2 + 0.45,
+      circuit: 'Home Run Feed', gauge: g20
+    });
+
+    rooms.forEach(function(r) {
+      var x0 = r.x - r.w / 2, x1 = r.x + r.w / 2;
+      var z0 = r.z - r.d / 2, z1 = r.z + r.d / 2;
+      var rItems = items.filter(function(it) {
+        if (it.roomId === r.id) return true;
+        return TV.MultiRoom && TV.MultiRoom.pointInRoom(r, Number(it.x) || 0, Number(it.z) || 0, 1);
+      });
+      var nm = String(r.name || '');
+      var hasVanity = rItems.some(function(it) { return it.catalogId === 'vanity-single' || it.catalogId === 'vanity-double'; });
+      var isBath = /bath|water\s*closet|powder|shower/i.test(nm) || hasVanity || rItems.some(function(it) { return it.catalogId === 'toilet' || it.catalogId === 'walkin-shower' || it.catalogId === 'alcove-tub'; });
+      var isCloset = /closet|pantry|hall/i.test(nm);
+      var isKitchen = /kitchen/i.test(nm) || rItems.some(function(it) { return it.catalogId === 'kitchen-sink-base' || it.catalogId === 'range-oven'; });
+      var flY = room.floorY(r.x, r.z);
+
+      // Entry switch inside room near primary doorway (or South/Front wall default)
+      var swWall = 'main', swX = r.x - Math.min(18, r.w * 0.22), swZ = z1 - 0.45;
+      var doorOp = (r.openings || []).filter(function(o) { return o.type === 'door' || o.type === 'pocket-door' || o.type === 'french-door'; })[0];
+      if (doorOp) {
+        swWall = wallNameToDir(doorOp.wall);
+        var off = Number(doorOp.offset) || 0;
+        if (swWall === 'house' || swWall === 'main') {
+          swX = Math.max(x0 + 6, Math.min(x1 - 6, r.x + off + (Number(doorOp.w) || 30) / 2 + 8));
+          swZ = swWall === 'house' ? (z0 + 0.45) : (z1 - 0.45);
+        } else {
+          swZ = Math.max(z0 + 6, Math.min(z1 - 6, r.z + off + (Number(doorOp.w) || 30) / 2 + 8));
+          swX = swWall === 'smaller' ? (x0 + 0.45) : (x1 - 0.45);
+        }
+      }
+      planDevs.push({
+        type: 'switch-1g', label: r.name + ' Entry Switch', roomId: r.id, wall: swWall,
+        x: swX, y: flY + 48, affHeight: 48, z: swZ,
+        circuit: 'C2: 15A Lighting (14/2)', gauge: g15
+      });
+
+      // Ceiling lighting + bath exhaust fan
+      var ceilY = (r.h || 96) - 0.6;
+      if (r.w >= 96 && r.d >= 84) {
+        var ox = r.w * 0.25, oz = r.d * 0.25;
+        [[-ox, -oz], [ox, -oz], [-ox, oz], [ox, oz]].forEach(function(pt, i) {
+          planDevs.push({
+            type: 'recessed-6in', label: r.name + ' LED #' + (i + 1), roomId: r.id, wall: 'ceiling',
+            x: Math.round(r.x + pt[0]), y: ceilY, z: Math.round(r.z + pt[1]),
+            circuit: 'C2: 15A Lighting (14/2)', gauge: g15
+          });
+        });
+      } else {
+        planDevs.push({
+          type: 'recessed-6in', label: r.name + ' Overhead LED', roomId: r.id, wall: 'ceiling',
+          x: Math.round(r.x), y: ceilY, z: Math.round(r.z),
+          circuit: 'C2: 15A Lighting (14/2)', gauge: g15
+        });
+      }
+
+      if (isBath) {
+        planDevs.push({
+          type: 'bath-exhaust-fan', label: r.name + ' Exhaust Fan', roomId: r.id, wall: 'ceiling',
+          x: Math.round(r.x + (r.w >= 84 ? 12 : 0)), y: ceilY, z: Math.round(r.z - (r.d >= 72 ? 12 : 0)),
+          circuit: 'C2: 15A Lighting (14/2)', gauge: g15, gfci: true
+        });
+        // Vanity GFCI (44" AFF) + Vanity Sconces (68" AFF) aligned to placed vanities!
+        var vanities = rItems.filter(function(it) { return it.catalogId === 'vanity-single' || it.catalogId === 'vanity-double'; });
+        vanities.forEach(function(v) {
+          // Determine which wall this vanity sits against
+          var dN = Math.abs(v.z - z0), dS = Math.abs(v.z - z1), dW = Math.abs(v.x - x0), dE = Math.abs(v.x - x1);
+          var mn = Math.min(dN, dS, dW, dE);
+          var vw = mn === dW ? 'smaller' : mn === dE ? 'door' : mn === dS ? 'main' : 'house';
+          var isVertWall = (vw === 'smaller' || vw === 'door');
+          var halfV = (Number(v.w) || 48) / 2;
+          if (isVertWall) {
+            var vx = vw === 'smaller' ? (x0 + 0.45) : (x1 - 0.45);
+            planDevs.push({
+              type: 'vanity-gfci', label: r.name + ' Vanity GFCI', roomId: r.id, wall: vw,
+              x: vx, y: flY + 44, affHeight: 44, z: Math.max(z0 + 5, Math.min(z1 - 5, v.z + halfV - 4)),
+              circuit: 'C5: 20A Bath GFCI (12/2)', gauge: g20, gfci: true
+            });
+            var scOffs = v.catalogId === 'vanity-double' ? [-halfV * 0.52, halfV * 0.52] : [0];
+            scOffs.forEach(function(so, si) {
+              planDevs.push({
+                type: 'wall-sconce', label: r.name + ' Vanity Sconce' + (scOffs.length > 1 ? (' #' + (si + 1)) : ''), roomId: r.id, wall: vw,
+                x: vx, y: flY + 68, affHeight: 68, z: Math.max(z0 + 5, Math.min(z1 - 5, v.z + so)),
+                circuit: 'C2: 15A Lighting (14/2)', gauge: g15
+              });
+            });
+          } else {
+            var vz = vw === 'house' ? (z0 + 0.45) : (z1 - 0.45);
+            planDevs.push({
+              type: 'vanity-gfci', label: r.name + ' Vanity GFCI', roomId: r.id, wall: vw,
+              x: Math.max(x0 + 5, Math.min(x1 - 5, v.x + halfV - 4)), y: flY + 44, affHeight: 44, z: vz,
+              circuit: 'C5: 20A Bath GFCI (12/2)', gauge: g20, gfci: true
+            });
+            var scOffsX = v.catalogId === 'vanity-double' ? [-halfV * 0.52, halfV * 0.52] : [0];
+            scOffsX.forEach(function(so, si) {
+              planDevs.push({
+                type: 'wall-sconce', label: r.name + ' Vanity Sconce' + (scOffsX.length > 1 ? (' #' + (si + 1)) : ''), roomId: r.id, wall: vw,
+                x: Math.max(x0 + 5, Math.min(x1 - 5, v.x + so)), y: flY + 68, affHeight: 68, z: vz,
+                circuit: 'C2: 15A Lighting (14/2)', gauge: g15
+              });
+            });
+          }
+        });
+        if (!vanities.length) {
+          // E.g. Water Closet bidet/utility 20A GFCI at 18" AFF on North wall
+          planDevs.push({
+            type: 'gfci-20a', label: r.name + ' Bidet / Utility GFCI', roomId: r.id, wall: 'house',
+            x: Math.round(r.x - 10), y: flY + 18, affHeight: 18, z: z0 + 0.45,
+            circuit: 'C5: 20A Bath GFCI (12/2)', gauge: g20, gfci: true
+          });
+        }
+        // Dedicated Radiant Thermostat if radiant heat is enabled on this room
+        if (plumbData && plumbData.radiant && plumbData.radiant.enabled) {
+          var zHit = (plumbData.radiantCalc && plumbData.radiantCalc.zones || []).some(function(z) { return z.roomId === r.id; });
+          if (zHit || rooms.length === 1) {
+            planDevs.push({
+              type: 'radiant-thermostat', label: r.name + ' Radiant Thermostat', roomId: r.id, wall: 'house',
+              x: Math.round(r.x + Math.min(14, r.w * 0.25)), y: flY + 54, affHeight: 54, z: z0 + 0.45,
+              circuit: 'C6: Dedicated Radiant Heat (12/2)', gauge: g20, gfci: true
+            });
+          }
+        }
+      } else if (isCloset) {
+        planDevs.push({
+          type: 'duplex-15a', label: r.name + ' Utility Outlet', roomId: r.id, wall: 'door',
+          x: x1 - 0.45, y: flY + 18, affHeight: 18, z: Math.round(r.z),
+          circuit: 'C1: 20A Outlets (12/2)', gauge: g20
+        });
+      } else if (isKitchen) {
+        planDevs.push({ type: 'vanity-gfci', label: r.name + ' Counter GFCI #1', roomId: r.id, wall: 'house', x: Math.round(r.x - r.w * 0.24), y: flY + 44, affHeight: 44, z: z0 + 0.45, circuit: 'C1: 20A Outlets (12/2)', gauge: g20, gfci: true });
+        planDevs.push({ type: 'vanity-gfci', label: r.name + ' Counter GFCI #2', roomId: r.id, wall: 'house', x: Math.round(r.x + r.w * 0.24), y: flY + 44, affHeight: 44, z: z0 + 0.45, circuit: 'C1: 20A Outlets (12/2)', gauge: g20, gfci: true });
+      } else {
+        planDevs.push({ type: 'duplex-15a', label: r.name + ' Outlet (North)', roomId: r.id, wall: 'house', x: Math.round(r.x), y: flY + 18, affHeight: 18, z: z0 + 0.45, circuit: 'C1: 20A Outlets (12/2)', gauge: g20 });
+        planDevs.push({ type: 'duplex-15a', label: r.name + ' Outlet (South)', roomId: r.id, wall: 'main', x: Math.round(r.x), y: flY + 18, affHeight: 18, z: z1 - 0.45, circuit: 'C1: 20A Outlets (12/2)', gauge: g20 });
+      }
+    });
+
+    applyElectricalPlan({
+      jurisdiction: zip ? ('ZIP ' + zip + ' • Suite Electrical Auto-Layout') : 'NEC 2023 Suite Auto-Layout',
+      codeEdition: isChicago ? 'Chicago Electrical Code (EMT)' : 'NEC 2023 Multi-Room Baseline',
+      notes: [
+        'NEC 210.11(C)(3): Bathroom vanity receptacles placed at 44" AFF on dedicated 20A Bath GFCI circuit (12/2).',
+        'NEC 210.70(A): Entry switches at 48" AFF inside each room doorway + overhead LED wafers & bath exhaust fans.',
+        'Shared-wall box check active: back-to-back wall boxes within 6" across any 4.5" welded shared wall are flagged automatically.'
+      ],
+      preferEMT: isChicago,
+      devices: planDevs
+    }, 'Suite Auto-Layout');
+  }
+
   function applyElectricalPlan(plan, sourceLabel) {
     if (!plan || !Array.isArray(plan.devices) || !plan.devices.length) return;
     pushUndo();
@@ -1127,14 +1546,18 @@
 
     plan.devices.forEach(function(d) {
       var def = getDef(d.type || 'gfci-20a');
+      var flY = room.floorY(Number(d.x) || 0, Number(d.z) || 0);
+      var affH = d.affHeight !== undefined ? Number(d.affHeight) : (d.y !== undefined ? Math.round(Number(d.y) - flY) : def.defaultY);
       var dev = {
         id: 'e-' + (nextDevId++),
         type: def.id,
         label: String(d.label || def.name).slice(0, 48),
         mount: def.mount,
-        wall: d.wall || (def.mount === 'ceiling' ? 'ceiling' : def.mount === 'floor' ? 'floor' : 'house'),
+        wall: wallNameToDir(d.wall || (def.mount === 'ceiling' ? 'ceiling' : def.mount === 'floor' ? 'floor' : 'house')),
+        roomId: d.roomId || undefined,
+        affHeight: def.mount === 'wall' ? Math.round(affH) : def.defaultY,
         x: Number(d.x) || 0,
-        y: d.y !== undefined ? Number(d.y) : def.defaultY,
+        y: d.y !== undefined ? Number(d.y) : (def.mount === 'wall' ? (flY + affH) : def.defaultY),
         z: Number(d.z) || 0,
         circuit: d.circuit || def.circuit,
         gauge: d.gauge || (plan.preferEMT ? 'EMT' : def.gauge),
@@ -1300,6 +1723,30 @@
       return '<div class="' + cls + '" style="margin:4px 0;">' + (c.sev === 'info' ? '' : '⚠ ') + escHtml(c.text) + '</div>';
     }).join('');
 
+    // Suite Circuit Schedule (grouped by circuit + room breakdown)
+    var circuitGroups = {};
+    var suiteRoomsS = getSuiteRooms();
+    var rNameMap = {};
+    if (suiteRoomsS) suiteRoomsS.forEach(function(r) { rNameMap[r.id] = r.name; });
+    devices.forEach(function(d) {
+      var c = d.circuit || 'C1: 20A Outlets (12/2)';
+      if (!circuitGroups[c]) circuitGroups[c] = { count: 0, rooms: {} };
+      circuitGroups[c].count++;
+      var rn = (d.roomId && rNameMap[d.roomId]) ? rNameMap[d.roomId] : '';
+      if (rn) circuitGroups[c].rooms[rn] = (circuitGroups[c].rooms[rn] || 0) + 1;
+    });
+    var circuitRowsHtml = Object.keys(circuitGroups).map(function(ck) {
+      var cg = circuitGroups[ck];
+      var rmParts = Object.keys(cg.rooms).map(function(rn) { return rn + ' (' + cg.rooms[rn] + ')'; });
+      return '<div style="font-size:10.5px;padding:2px 0;display:flex;justify-content:space-between;gap:6px;border-bottom:1px solid rgba(148,163,184,0.12);">' +
+        '<span><strong style="color:#e2e8f0;">' + escHtml(ck) + '</strong>' + (rmParts.length ? (' <span style="color:#7dd3fc;">• ' + escHtml(rmParts.join(', ')) + '</span>') : '') + '</span>' +
+        '<span style="color:var(--muted);white-space:nowrap;">' + cg.count + ' dev</span>' +
+      '</div>';
+    }).join('');
+
+    var suiteBtn = document.getElementById('btn-elec-suite-auto');
+    if (suiteBtn) suiteBtn.style.display = room.isCustomRoom ? '' : 'none';
+
     sumEl.innerHTML =
       reportHtml +
       '<div class="cut-card" style="margin-bottom:8px;">' +
@@ -1309,8 +1756,11 @@
         '</div>' +
         '<div class="legend-row">' + (wireBadges || '<span class="legend-tag">Click Auto-Route Runs to estimate wire footage</span>') + '</div>' +
       '</div>' +
+      (devices.length
+        ? '<div class="cut-card" style="margin-bottom:8px;"><h3>Circuit Schedule</h3>' + circuitRowsHtml + '</div>'
+        : '') +
       '<div class="cut-card" style="margin-bottom:0;">' +
-        '<h3>NEC &amp; Local Code Check</h3>' +
+        '<h3>NEC &amp; Shared-Wall Checks</h3>' +
         checksHtml +
       '</div>';
   }
@@ -1343,7 +1793,8 @@
         '</div>' +
         '<div id="elec-juris-lbl" style="font-size:10px;color:var(--accent);margin:4px 0 6px;">Enter your 5-digit ZIP for local NEC amendments</div>' +
         '<textarea class="ai-textarea" id="elec-ai-prompt" style="min-height:54px;" placeholder="Optional requests: e.g. 4 recessed lights, center ceiling fan, 3-way switches at both doors, TV outlet right of French doors..."></textarea>' +
-        '<div class="mini-row" style="margin-top:6px;">' +
+        '<div class="mini-row" style="margin-top:6px;flex-wrap:wrap;gap:5px;">' +
+          '<button class="mini-btn primary" id="btn-elec-suite-auto" style="display:none;">⚡ Auto-Layout Suite Electrical</button>' +
           '<button class="mini-btn primary" id="btn-elec-ai">⚡ AI Suggest Code-Compliant Plan</button>' +
         '</div>' +
         '<div id="elec-ai-status" style="font-size:10.5px;color:var(--muted);margin-top:5px;"></div>' +
@@ -1391,6 +1842,8 @@
     });
 
     document.getElementById('btn-elec-ai').onclick = runAIElectricalSuggest;
+    var suiteAutoBtn = document.getElementById('btn-elec-suite-auto');
+    if (suiteAutoBtn) suiteAutoBtn.onclick = autoLayoutSuiteElectrical;
 
     document.getElementById('tg-elec-show').onchange = function() {
       showOverlay = this.checked;
@@ -1439,22 +1892,51 @@
     renderElectricSummary();
   }
 
-  // Re-sync positions when plywood/room visibility changes
+  // Re-sync positions when plywood/room visibility OR room mode changes
   if (Array.isArray(TV.onVisibilityChange)) {
     TV.onVisibilityChange.push(function() {
       devices.forEach(syncDeviceTransform);
       rebuildRuns();
+      detectSharedWallBoxClashes();
       updateSelectionRing();
+    });
+  }
+  if (TV.onRoomChange) {
+    TV.onRoomChange(function() {
+      var suiteBtn = document.getElementById('btn-elec-suite-auto');
+      if (suiteBtn) suiteBtn.style.display = room.isCustomRoom ? '' : 'none';
+      detectSharedWallBoxClashes();
+      renderElectricSummary();
     });
   }
 
   mountElectricTab();
+
+  function getBlueprintData() {
+    var outRuns = [];
+    runs.forEach(function(r) {
+      var a = getDeviceById(r.fromId);
+      var b = getDeviceById(r.toId);
+      if (!a || !b) return;
+      var pts = computeRunPoints(a, b).map(function(v) { return [v.x, v.y, v.z]; });
+      outRuns.push({ id: r.id, fromId: r.fromId, toId: r.toId, gauge: r.gauge, circuit: r.circuit, pts: pts });
+    });
+    return {
+      devices: JSON.parse(JSON.stringify(devices)),
+      runs: outRuns,
+      clashes: lastBoxClashes.slice()
+    };
+  }
 
   TV.Electrical = {
     addDevice: addDevice,
     removeDevice: removeDevice,
     selectDevice: selectDevice,
     autoRouteRuns: autoRouteRuns,
+    autoLayoutSuiteElectrical: autoLayoutSuiteElectrical,
+    detectSharedWallBoxClashes: detectSharedWallBoxClashes,
+    getBoxClashes: function() { return lastBoxClashes.slice(); },
+    getBlueprintData: getBlueprintData,
     applyPlan: applyElectricalPlan,
     syncProfileZipUI: syncProfileZipUI,
     exportState: function() {
