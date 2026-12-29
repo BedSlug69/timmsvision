@@ -20,7 +20,6 @@
     'wall-plates': 5.40,
     'wall-headers': 18.00,
     'subfloor-sheets': 48.00,
-    'underlayment': 28.00,
     'wall-substrate-def': 17.50,
     'wall-substrate-wet': 42.00,
     'finished-floor': 6.50,
