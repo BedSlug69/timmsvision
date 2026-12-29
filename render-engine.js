@@ -94,11 +94,13 @@
     var usedCustomFinishedGuard = false;
 
     try {
-      // Hide ALL non-architectural overlays and helpers (including 3D tape-measure lines)
+      // Hide ALL non-architectural overlays and helpers (including 3D tape-measure lines and rough-in plumbing/radiant loops)
       if (groups.laser) setVisTemp(groups.laser, false);
       if (groups.doorSwings) setVisTemp(groups.doorSwings, false);
       var measRoot = scene.getObjectByName('measurements');
       if (measRoot) setVisTemp(measRoot, false);
+      var plumbRoot = scene.getObjectByName('plumbing-root');
+      if (plumbRoot) setVisTemp(plumbRoot, false);
 
       // Hide electrical wire runs overlay while keeping physical fixtures/outlets visible
       var elecRoot = scene.getObjectByName('electrical');

@@ -17,6 +17,8 @@
     opts = opts || {};
     var showTape = opts.showMeasurements !== false;
     var showJoists = !!opts.showJoists;
+    var showPlumb = !!opts.showPlumbing;
+    var showRadiant = !!opts.showRadiant;
     var dark = theme === 'blueprint';
     var CW = 1600, CH = 1200;
     var c = document.createElement('canvas');
@@ -172,6 +174,32 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(dirLbl, mxA, myA);
+      ctx.restore();
+    }
+
+    // Optional Radiant Floor Heating Loops Overlay (drawn on floor plane beneath furniture)
+    var plumbData = (isCustom && TV.Plumbing && TV.Plumbing.getBlueprintData) ? TV.Plumbing.getBlueprintData() : null;
+    if (showRadiant && plumbData && plumbData.radiant && plumbData.radiant.enabled && plumbData.radiantCalc && plumbData.radiantCalc.segments.length) {
+      ctx.save();
+      var radCol = plumbData.radiant.system === 'electric' ? (dark ? '#fb923c' : '#ea580c') : (dark ? '#fb7185' : '#e11d48');
+      ctx.strokeStyle = radCol;
+      ctx.lineWidth = plumbData.radiant.system === 'electric' ? 1.8 : 2.4;
+      plumbData.radiantCalc.segments.forEach(function(sg) {
+        ctx.beginPath();
+        ctx.moveTo(toX(sg.x1), toY(sg.z1));
+        ctx.lineTo(toX(sg.x2), toY(sg.z2));
+        ctx.stroke();
+      });
+      if (plumbData.radiantCalc.controlPos) {
+        var cp = plumbData.radiantCalc.controlPos;
+        var cpx = toX(cp.x), cpy = toY(cp.z);
+        ctx.fillStyle = radCol;
+        ctx.fillRect(cpx - 9, cpy - 7, 18, 14);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 8px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(plumbData.radiant.system === 'electric' ? 'TH' : 'MF', cpx, cpy);
+      }
       ctx.restore();
     }
 
@@ -372,6 +400,68 @@
       });
     }
 
+    // Optional Plumbing Rough-In Overlay (Hot Red Dashed, Cold Blue Dashed, DWV Dark Gray Solid + Clashes)
+    if (showPlumb && plumbData && plumbData.paths) {
+      ctx.save();
+      function drawPipePaths(arr, stroke, width, dash) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash || []);
+        (arr || []).forEach(function(poly) {
+          if (!poly || poly.length < 2) return;
+          ctx.beginPath();
+          poly.forEach(function(pt, i) {
+            if (i === 0) ctx.moveTo(toX(pt[0]), toY(pt[2]));
+            else ctx.lineTo(toX(pt[0]), toY(pt[2]));
+          });
+          ctx.stroke();
+        });
+        ctx.setLineDash([]);
+      }
+      if (plumbData.plumbing.showDwv) {
+        drawPipePaths(plumbData.paths.dwv, dark ? '#94a3b8' : '#334155', 3.2, []);
+      }
+      if (plumbData.plumbing.showHot) {
+        drawPipePaths(plumbData.paths.hot, '#ef4444', 2.0, [7, 4]);
+      }
+      if (plumbData.plumbing.showCold) {
+        drawPipePaths(plumbData.paths.cold, '#3b82f6', 2.0, [7, 4]);
+      }
+      // Drain symbols
+      (plumbData.paths.drains || []).forEach(function(dr) {
+        var dx = toX(dr.x), dy = toY(dr.z);
+        ctx.fillStyle = pal.bg;
+        ctx.strokeStyle = dark ? '#cbd5e1' : '#334155';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(dx, dy, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(dx, dy, 2, 0, Math.PI * 2); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+      });
+      // Main Soil Stack symbol
+      if (plumbData.paths.stackPos && (plumbData.paths.dwv.length || plumbData.paths.hot.length || plumbData.paths.cold.length)) {
+        var sx = toX(plumbData.paths.stackPos[0]), sy = toY(plumbData.paths.stackPos[1]);
+        ctx.fillStyle = dark ? '#475569' : '#1e293b';
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sx, sy, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 8px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(plumbData.plumbing.stack.size + '"S', sx, sy);
+      }
+      // Joist Clash warning markers
+      (plumbData.clashes || []).forEach(function(cl) {
+        var cx2 = toX(cl.x), cy2 = toY(cl.z);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.arc(cx2, cy2, 11, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx2 - 5, cy2 - 5); ctx.lineTo(cx2 + 5, cy2 + 5);
+        ctx.moveTo(cx2 + 5, cy2 - 5); ctx.lineTo(cx2 - 5, cy2 + 5);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
     // Draw Electrical Devices & Runs (if any)
     var elecState = (TV.Electrical && TV.Electrical.exportState) ? TV.Electrical.exportState() : null;
     if (elecState && Array.isArray(elecState.devices) && elecState.devices.length) {
@@ -509,19 +599,34 @@
     ctx.fillText('Size: ' + fmtFtIn(rw) + ' × ' + fmtFtIn(rd) + '  |  Ceiling: ' + Math.round(rh) + '"', tbX + 16, tbY + 80);
     ctx.fillText('Area: ' + netSqFt.toFixed(1) + ' sq ft  |  Items: ' + furn.length + '  |  ' + new Date().toLocaleDateString(), tbX + 16, tbY + 102);
 
-    // Assembly Spec Note (above Legend when Joist Layout is enabled)
+    // Assembly & Mechanical Spec Notes (above Legend when enabled)
+    var mechSpecNote = (plumbData && (showPlumb || showRadiant)) ? plumbData.specNote : '';
+    var specY = CH - 70;
+    if (mechSpecNote) {
+      ctx.fillStyle = dark ? '#fca5a5' : '#b91c1c';
+      ctx.font = '700 12.5px "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(mechSpecNote, 48, specY);
+      specY -= 18;
+    }
     if (joistSpecNote) {
       ctx.fillStyle = dark ? '#fbbf24' : '#b45309';
       ctx.font = '700 13px "Segoe UI", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText('STRUCTURAL ASSEMBLY:  ' + joistSpecNote, 48, CH - 70);
+      ctx.fillText('STRUCTURAL ASSEMBLY:  ' + joistSpecNote, 48, specY);
     }
 
     // Legend (Bottom-Left)
     ctx.fillStyle = pal.muted;
     ctx.font = '600 12px "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('LEGEND:  ■ Wall   ━ Window (Yellow)   ◠ Door Swing (Green)   □ Furniture (Blue)   ⚡ Electrical (Pink)' + (joistSpecNote ? '   ╌ Floor Joists (Amber)' : ''), 48, CH - 48);
+    ctx.fillText(
+      'LEGEND:  ■ Wall   ━ Window (Yellow)   ◠ Door Swing (Green)   □ Furniture (Blue)   ⚡ Electrical (Pink)' +
+      (joistSpecNote ? '   ╌ Joists (Amber)' : '') +
+      (showPlumb ? '   ╌ Hot (Red) / Cold (Blue)   ━ DWV (Gray)' : '') +
+      (showRadiant ? '   ∿ Radiant Heat (Orange)' : ''),
+      48, CH - 48
+    );
 
     return c;
   }
@@ -535,9 +640,17 @@
     var initSpec = (isCustom && TV.getRoomSpec) ? TV.getRoomSpec() : null;
     var initStack = (isCustom && TV.ConstructionStack) ? TV.ConstructionStack.normalizeStack(initSpec && initSpec.constructionStack) : null;
     var showJoists = !!(initStack && initStack.stage !== 'finished');
+    var initPlumb = (isCustom && TV.Plumbing && TV.Plumbing.getBlueprintData) ? TV.Plumbing.getBlueprintData() : null;
+    var showPlumbing = !!(initPlumb && initPlumb.plumbing && (initPlumb.plumbing.stubs.length || initPlumb.plumbing.customRuns.length));
+    var showRadiant = !!(initPlumb && initPlumb.radiant && initPlumb.radiant.enabled);
 
     function drawIntoModal() {
-      var canvas = renderBlueprintCanvas(currentTheme, { showMeasurements: showMeas, showJoists: showJoists });
+      var canvas = renderBlueprintCanvas(currentTheme, {
+        showMeasurements: showMeas,
+        showJoists: showJoists,
+        showPlumbing: showPlumbing,
+        showRadiant: showRadiant
+      });
       var dataUrl = canvas.toDataURL('image/png');
       var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
       var safeName = (proj ? proj.name : 'floorplan').toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -564,6 +677,14 @@
               ? '<label class="toggle-row" style="font-size:11px;padding:0;">' +
                   '<input type="checkbox" id="bp-show-joists"' + (showJoists ? ' checked' : '') + ' />' +
                   'Show Joist Layout' +
+                '</label>' +
+                '<label class="toggle-row" style="font-size:11px;padding:0;">' +
+                  '<input type="checkbox" id="bp-show-plumb"' + (showPlumbing ? ' checked' : '') + ' />' +
+                  'Show Plumbing' +
+                '</label>' +
+                '<label class="toggle-row" style="font-size:11px;padding:0;">' +
+                  '<input type="checkbox" id="bp-show-radiant"' + (showRadiant ? ' checked' : '') + ' />' +
+                  'Show Radiant Heat' +
                 '</label>'
               : '') +
           '</div>' +
@@ -579,6 +700,10 @@
       document.getElementById('bp-show-meas').onchange = function() { showMeas = this.checked; drawIntoModal(); };
       var jCb = document.getElementById('bp-show-joists');
       if (jCb) jCb.onchange = function() { showJoists = this.checked; drawIntoModal(); };
+      var pCb = document.getElementById('bp-show-plumb');
+      if (pCb) pCb.onchange = function() { showPlumbing = this.checked; drawIntoModal(); };
+      var rCb = document.getElementById('bp-show-radiant');
+      if (rCb) rCb.onchange = function() { showRadiant = this.checked; drawIntoModal(); };
       document.getElementById('bp-dl').onclick = function() {
         var a = document.createElement('a');
         a.href = dataUrl;

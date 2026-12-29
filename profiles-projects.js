@@ -158,6 +158,11 @@
     if (TV.Electrical && TV.Electrical.exportState) {
       proj.electrical = TV.Electrical.exportState();
     }
+    if (proj.type === 'custom' && TV.Plumbing && TV.Plumbing.exportState) {
+      var plSnap = TV.Plumbing.exportState();
+      proj.plumbing = plSnap.plumbing;
+      proj.radiantHeat = plSnap.radiantHeat;
+    }
     if (proj.type !== 'custom' && TV.getFramingConfig) {
       proj.framingConfig = TV.getFramingConfig();
     }
@@ -248,6 +253,13 @@
       Planner.loadProjectState(proj.items || [], proj.doorSwings || { french: 'inswing', masonite: 'inswing' });
       if (TV.Electrical && TV.Electrical.loadState) {
         TV.Electrical.loadState(proj.electrical || { devices: [], runs: [], showOverlay: true });
+      }
+      if (TV.Plumbing && TV.Plumbing.loadState) {
+        if (proj.type === 'custom') {
+          TV.Plumbing.loadState(proj.plumbing || null, proj.radiantHeat || null);
+        } else {
+          TV.Plumbing.loadState(null, null);
+        }
       }
       if (TV.Moods && TV.Moods.setMood) {
         TV.Moods.setMood(proj.lightingMood || 'studio', true);

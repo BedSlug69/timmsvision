@@ -516,8 +516,9 @@
       <button class="tab active" data-tab="layers">Layers</button>
       <button class="tab" data-tab="furnish">Furnish</button>
       <button class="tab" data-tab="electric">Electric</button>
+      <button class="tab" data-tab="plumbing" id="tab-btn-plumbing" style="display:none;">Plumbing</button>
       <button class="tab" data-tab="ai">AI Studio</button>
-      <button class="tab" data-tab="cutlist">Cut List</button>
+      <button class="tab" data-tab="cutlist" id="tab-btn-cutlist">Cut List</button>
     </div>
     <div class="sb-body" id="tab-projects" style="display:none;"></div>
     <div class="sb-body" id="tab-layers">
@@ -599,6 +600,7 @@
     <div class="sb-body" id="tab-furnish" style="display:none;"></div>
 
     <div class="sb-body" id="tab-electric" style="display:none;"></div>
+    <div class="sb-body" id="tab-plumbing" style="display:none;"></div>
     <div class="sb-body" id="tab-ai" style="display:none;"></div>
 
     <div class="sb-body" id="tab-cutlist" style="display:none;">
@@ -3298,6 +3300,10 @@
         if (customEd) customEd.style.display = 'block';
         var csBar = document.getElementById('custom-stage-bar');
         if (csBar) csBar.style.display = 'inline-flex';
+        var plTabBtn = document.getElementById('tab-btn-plumbing');
+        var cutTabBtn = document.getElementById('tab-btn-cutlist');
+        if (plTabBtn) plTabBtn.style.display = '';
+        if (cutTabBtn) cutTabBtn.style.display = 'none';
         var layersTabBtn = document.querySelector('.tab[data-tab="layers"]');
         if (layersTabBtn) layersTabBtn.textContent = 'Room';
         if (wallLabels.length >= 4) {
@@ -3321,6 +3327,13 @@
         if (customEd) customEd.style.display = 'none';
         var csBar2 = document.getElementById('custom-stage-bar');
         if (csBar2) csBar2.style.display = 'none';
+        var plTabBtn2 = document.getElementById('tab-btn-plumbing');
+        var cutTabBtn2 = document.getElementById('tab-btn-cutlist');
+        if (plTabBtn2) {
+          if (plTabBtn2.classList.contains('active')) switchTab('layers');
+          plTabBtn2.style.display = 'none';
+        }
+        if (cutTabBtn2) cutTabBtn2.style.display = '';
         var layersTabBtn2 = document.querySelector('.tab[data-tab="layers"]');
         if (layersTabBtn2) layersTabBtn2.textContent = 'Layers';
         if (wallLabels.length >= 4) {
@@ -3646,6 +3659,7 @@
 <script src="./ai-studio.js"></script>
 <script src="./install-app.js"></script>
 <script src="./electrical-engine.js"></script>
+<script src="./plumbing-engine.js"></script>
 <script src="./auth-ui.js"></script>
 <script src="./lighting-moods.js"></script>
 <script src="./measure-tool.js"></script>
