@@ -165,6 +165,9 @@
       var curSpec = TV.getRoomSpec();
       if (curSpec) proj.roomSpec = curSpec;
     }
+    if (TV.Moods && TV.Moods.getMood) {
+      proj.lightingMood = TV.Moods.getMood();
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -242,6 +245,9 @@
       Planner.loadProjectState(proj.items || [], proj.doorSwings || { french: 'inswing', masonite: 'inswing' });
       if (TV.Electrical && TV.Electrical.loadState) {
         TV.Electrical.loadState(proj.electrical || { devices: [], runs: [], showOverlay: true });
+      }
+      if (TV.Moods && TV.Moods.setMood) {
+        TV.Moods.setMood(proj.lightingMood || 'studio', true);
       }
       persistActiveToLocal();
     } finally {

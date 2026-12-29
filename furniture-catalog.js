@@ -466,8 +466,25 @@
 
   function buildRug(w, d, h, c, isRound) {
     var g = new THREE.Group();
-    var tex = getRugTexture(c.pattern || 'geometric', c.primary, c.accent);
-    var mat = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+    var mat;
+    if (c && c.swatch && c.swatch.img && /^data:image\//.test(String(c.swatch.img))) {
+      var rImg = new Image();
+      var rTex = new THREE.Texture(rImg);
+      if (c.swatch.fit === 'tile') {
+        var sc = Math.max(6, Math.min(180, Number(c.swatch.scale) || 24));
+        rTex.wrapS = rTex.wrapT = THREE.RepeatWrapping;
+        rTex.repeat.set(Math.max(1, w / sc), Math.max(1, d / sc));
+      } else {
+        rTex.wrapS = rTex.wrapT = THREE.ClampToEdgeWrapping;
+      }
+      rImg.onload = function() { rTex.needsUpdate = true; };
+      rImg.src = c.swatch.img;
+      mat = new THREE.MeshLambertMaterial({ map: rTex, side: THREE.DoubleSide });
+      mat.userData = { disposeMap: true };
+    } else {
+      var tex = getRugTexture(c.pattern || 'geometric', c.primary, c.accent);
+      mat = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+    }
     if (isRound) {
       var m = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, d / 2, Math.max(0.28, h), 36), mat);
       m.position.y = Math.max(0.28, h) / 2;
@@ -1069,7 +1086,23 @@
         cyl(g, 0.55, 0.65, h - 13, 10, 0, (h - 13) / 2 + 1.4, 0, mMet);
         var shade = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.48, 12.5, 20, 1, true), makeMat(c.primary, 'emissive'));
         shade.material.side = THREE.DoubleSide;
+        shade.userData.isLampGlow = true;
         shade.position.y = h - 6.25;
+        g.add(shade);
+        return g;
+      }
+    },
+    {
+      id: 'table-lamp', name: 'Table Lamp', cat: 'decor', w: 12, d: 12, h: 24,
+      colors: { primary: '#f6eedc', accent: '#64748b', wood: '#c5a35a' },
+      build: function(w, d, h, c) {
+        var g = new THREE.Group();
+        cyl(g, w * 0.24, w * 0.32, h * 0.46, 18, 0, h * 0.23, 0, makeMat(c.accent, 'gloss'));
+        cyl(g, 0.7, 0.9, h * 0.14, 12, 0, h * 0.50, 0, makeMat(c.wood, 'metal'));
+        var shade = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.48, h * 0.42, 20, 1, true), makeMat(c.primary, 'emissive'));
+        shade.material.side = THREE.DoubleSide;
+        shade.userData.isLampGlow = true;
+        shade.position.y = h * 0.77;
         g.add(shade);
         return g;
       }
@@ -1127,7 +1160,8 @@
         cyl(g, 3.2, 3.2, 1.5, 16, 0, h - 0.75, 0, mMet);
         cyl(g, 0.75, 0.75, h - 7, 10, 0, (h - 7) / 2 + 5.5, 0, mMet);
         cyl(g, 5.2, 5.2, 3.5, 18, 0, 5.0, 0, mMet);
-        sph(g, 3.8, 0, 2.6, 0, makeMat('#fff7dc', 'emissive'), 1, 0.58, 1);
+        var globe = sph(g, 3.8, 0, 2.6, 0, makeMat('#fff7dc', 'emissive'), 1, 0.58, 1);
+        globe.userData.isLampGlow = true;
         for (var i = 0; i < 5; i++) {
           var ang = (i / 5) * Math.PI * 2;
           var blade = new THREE.Group();

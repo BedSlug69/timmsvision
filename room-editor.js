@@ -103,7 +103,85 @@
   function commitSpec(spec, rerender) {
     if (!TV.updateCustomRoomSpec) return;
     TV.updateCustomRoomSpec(spec);
+    if (TV.Planner && TV.Planner.reclampAll) TV.Planner.reclampAll();
     if (rerender) renderEditor();
+    syncEditSelectionVisuals();
+  }
+
+  function swatchControlHtml(idPrefix, label, swatch) {
+    var has = !!(swatch && swatch.img);
+    var sc = Math.round(Number(swatch && swatch.scale) || 24);
+    return (
+      '<div style="margin:5px 0 7px;padding:6px;border-radius:6px;background:rgba(15,23,42,0.5);border:1px solid var(--panel-border);">' +
+        '<div style="display:flex;align-items:center;gap:6px;justify-content:space-between;">' +
+          '<span style="font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:5px;">' +
+            (has ? '<span class="swatch-chip" style="background-image:url(\'' + swatch.img + '\');"></span>' : '') +
+            escHtml(label) + (has ? ' <strong style="color:#86efac;">Custom</strong>' : '') +
+          '</span>' +
+          '<div style="display:flex;gap:4px;">' +
+            '<button class="mini-btn" id="' + idPrefix + '-up" style="flex:0 0 auto;padding:2px 7px;font-size:10.5px;">📷 ' + (has ? 'Replace' : 'Upload Swatch') + '</button>' +
+            (has ? '<button class="mini-btn danger" id="' + idPrefix + '-clr" style="flex:0 0 auto;padding:2px 6px;font-size:10.5px;" title="Reset to built-in">Reset</button>' : '') +
+          '</div>' +
+          '<input type="file" id="' + idPrefix + '-file" accept="image/*" style="display:none;" />' +
+        '</div>' +
+        (has
+          ? '<div class="slider-row" style="margin-top:5px;">Tile Scale: <span id="' + idPrefix + '-scv">' + sc + '"</span>' +
+              '<input type="range" id="' + idPrefix + '-sc" min="6" max="96" step="2" value="' + sc + '" />' +
+            '</div>'
+          : '') +
+      '</div>'
+    );
+  }
+
+  function bindSwatchControl(idPrefix, getTargetSwatch, setTargetSwatch) {
+    var upBtn = document.getElementById(idPrefix + '-up');
+    var fileInp = document.getElementById(idPrefix + '-file');
+    var clrBtn = document.getElementById(idPrefix + '-clr');
+    var scInp = document.getElementById(idPrefix + '-sc');
+    if (upBtn && fileInp) {
+      upBtn.onclick = function() { fileInp.click(); };
+      fileInp.onchange = function() {
+        var f = this.files && this.files[0];
+        this.value = '';
+        if (!f || !TV.compressImageFile) return;
+        TV.compressImageFile(f, 512, 0.78).then(function(dataUrl) {
+          var s = getSpec(); if (!s) return;
+          var cur = getTargetSwatch(s) || {};
+          setTargetSwatch(s, { img: dataUrl, scale: Number(cur.scale) || 24 });
+          commitSpec(s, true);
+          if (TV.showToast) TV.showToast('Applied custom photo swatch!');
+        }).catch(function(err) {
+          if (TV.showToast) TV.showToast(err && err.message ? err.message : 'Could not load swatch image');
+        });
+      };
+    }
+    if (clrBtn) {
+      clrBtn.onclick = function() {
+        var s = getSpec(); if (!s) return;
+        setTargetSwatch(s, null);
+        commitSpec(s, true);
+      };
+    }
+    if (scInp) {
+      scInp.oninput = function() {
+        var val = Number(this.value) || 24;
+        var lbl = document.getElementById(idPrefix + '-scv');
+        if (lbl) lbl.textContent = val + '"';
+        var s = getSpec(); if (!s) return;
+        var cur = getTargetSwatch(s);
+        if (!cur || !cur.img) return;
+        setTargetSwatch(s, { img: cur.img, scale: val });
+        if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(s);
+      };
+      scInp.onchange = function() {
+        var val = Number(this.value) || 24;
+        var s = getSpec(); if (!s) return;
+        var cur = getTargetSwatch(s);
+        if (!cur || !cur.img) return;
+        setTargetSwatch(s, { img: cur.img, scale: val });
+        commitSpec(s, false);
+      };
+    }
   }
 
   function wallOptionsHtml(selected, isL) {
@@ -263,12 +341,14 @@
           '</select>' +
         '</div>' +
         '<div class="color-row"><span>Floor Color / Stain</span><input type="color" id="re-floor-col" value="' + floorHex + '" /></div>' +
+        swatchControlHtml('re-flsw', 'Floor Photo', spec.floorSwatch) +
         '<div class="door-cfg-row" style="margin-top:4px;"><label>Wall Material</label>' +
           '<select class="select-input" id="re-wall-mat">' +
             groupedOptionsHtml(WALL_GROUPS, spec.wallMaterial || 'paint') +
           '</select>' +
         '</div>' +
         '<div class="color-row"><span>Wall Base Color</span><input type="color" id="re-wall-col" value="' + escHtml(spec.wallColor || '#e9e6df') + '" /></div>' +
+        swatchControlHtml('re-wlsw', 'Walls Photo', spec.wallSwatch) +
         '<div class="color-row"><span>Trim / Molding</span><input type="color" id="re-trim-col" value="' + escHtml(spec.trimColor || '#ffffff') + '" /></div>' +
         '<div class="door-cfg-row" style="margin-top:4px;"><label>Accent Wall</label>' +
           '<select class="select-input" id="re-acc-wall">' +
@@ -285,7 +365,8 @@
                 groupedOptionsHtml(WALL_GROUPS, accMat) +
               '</select>' +
             '</div>' +
-            '<div class="color-row"><span>Accent Color</span><input type="color" id="re-acc-col" value="' + escHtml(accCol) + '" /></div>'
+            '<div class="color-row"><span>Accent Color</span><input type="color" id="re-acc-col" value="' + escHtml(accCol) + '" /></div>' +
+            swatchControlHtml('re-acsw', 'Accent Photo', spec.accentWall && spec.accentWall.swatch)
           : '') +
       '</div>' +
 
@@ -393,7 +474,8 @@
     };
     document.getElementById('re-acc-wall').onchange = function() {
       var s = getSpec(); if (!s) return;
-      s.accentWall = this.value === 'none' ? null : { wall: this.value, color: accCol, material: accMat };
+      var prevSw = (s.accentWall && s.accentWall.swatch) || null;
+      s.accentWall = this.value === 'none' ? null : { wall: this.value, color: accCol, material: accMat, swatch: prevSw };
       commitSpec(s, true);
     };
     var accMatEl = document.getElementById('re-acc-mat');
@@ -412,6 +494,9 @@
         commitSpec(s, false);
       };
     }
+    bindSwatchControl('re-flsw', function(s) { return s.floorSwatch; }, function(s, v) { s.floorSwatch = v; });
+    bindSwatchControl('re-wlsw', function(s) { return s.wallSwatch; }, function(s, v) { s.wallSwatch = v; });
+    bindSwatchControl('re-acsw', function(s) { return s.accentWall && s.accentWall.swatch; }, function(s, v) { if (s.accentWall) s.accentWall.swatch = v; });
 
     // ---- Bind Openings ----
     function addOpening(type) {
@@ -590,12 +675,486 @@
     }
   }
 
+  // =========================================================================
+  // 3D Direct Click-to-Edit & Drag for Custom Room Openings & Partitions
+  // (Strictly active only in custom rooms — never alters locked My Porch framing)
+  // =========================================================================
+  var THREE = TV.THREE;
+  var editSel = null; // { kind: 'opening'|'partition', idx: number }
+  var editHelper = null;
+  var raycaster = new THREE.Raycaster();
+  var ndc = new THREE.Vector2();
+  var dragState = null;
+
+  function clearEditHelper() {
+    if (editHelper) {
+      TV.scene.remove(editHelper);
+      if (editHelper.geometry) editHelper.geometry.dispose();
+      if (editHelper.material) editHelper.material.dispose();
+      editHelper = null;
+    }
+  }
+
+  function syncEditSelectionVisuals() {
+    clearEditHelper();
+    var insp = document.getElementById('room-edit-inspector');
+    if (!TV.room || !TV.room.isCustomRoom || !editSel) {
+      if (insp) insp.classList.remove('show');
+      return;
+    }
+    var spec = getSpec();
+    var targets = TV.getRoomEditTargets ? TV.getRoomEditTargets() : null;
+    if (!spec || !targets) {
+      editSel = null;
+      if (insp) insp.classList.remove('show');
+      return;
+    }
+    var grp = editSel.kind === 'opening' ? targets.openings[editSel.idx] : targets.partitions[editSel.idx];
+    var rec = editSel.kind === 'opening' ? spec.openings[editSel.idx] : spec.partitions[editSel.idx];
+    if (!grp || !rec) {
+      editSel = null;
+      if (insp) insp.classList.remove('show');
+      return;
+    }
+    grp.updateMatrixWorld(true);
+    editHelper = new THREE.BoxHelper(grp, 0x38bdf8);
+    TV.scene.add(editHelper);
+    renderFloatingRoomInspector();
+  }
+
+  function selectRoomEdit(kind, idx) {
+    if (!TV.room || !TV.room.isCustomRoom) return;
+    editSel = (kind && idx >= 0) ? { kind: kind, idx: idx } : null;
+    if (editSel) {
+      if (TV.hideFramingInspector) TV.hideFramingInspector();
+      if (TV.Planner && TV.Planner.selectItem) TV.Planner.selectItem(null);
+      if (TV.Electrical && TV.Electrical.selectDevice) TV.Electrical.selectDevice(null);
+    }
+    syncEditSelectionVisuals();
+  }
+
+  function clearSelection() {
+    editSel = null;
+    clearEditHelper();
+    var insp = document.getElementById('room-edit-inspector');
+    if (insp) insp.classList.remove('show');
+  }
+
+  function getWallMeta(wallName) {
+    var list = (TV.room && TV.room.getCustomWalls) ? TV.room.getCustomWalls() : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === wallName) return list[i];
+    }
+    return null;
+  }
+
+  function renderFloatingRoomInspector() {
+    var el = document.getElementById('room-edit-inspector');
+    if (!el) return;
+    if (!TV.room || !TV.room.isCustomRoom || !editSel) {
+      el.classList.remove('show');
+      return;
+    }
+    var spec = getSpec();
+    if (!spec) { el.classList.remove('show'); return; }
+    var isL = spec.shape === 'l-shape';
+
+    if (editSel.kind === 'opening') {
+      var op = spec.openings[editSel.idx];
+      if (!op) { clearSelection(); return; }
+      var wMeta = getWallMeta(op.wall);
+      var wallLen = wMeta ? wMeta.len : ((op.wall === 'left' || op.wall === 'right') ? spec.d : spec.w);
+      var ow = Math.round(Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36));
+      var oh = Math.round(Number(op.h) || (op.type === 'window' ? 48 : 80));
+      var sy = Math.round(Number(op.sillY !== undefined ? op.sillY : 32));
+      var maxOff = Math.max(0, Math.floor(wallLen / 2 - ow / 2 - 4));
+      var curOff = Math.max(-maxOff, Math.min(maxOff, Math.round(Number(op.offset) || 0)));
+      var isWin = op.type === 'window';
+      var isDoor = op.type === 'door' || op.type === 'french-door';
+      var swingDir = op.swing === 'out' ? 'out' : 'in';
+      var hingeSide = op.hinge === 'right' ? 'right' : 'left';
+      var titleMap = { window: 'Window', door: 'Door', 'french-door': 'French Door', archway: 'Archway' };
+
+      el.innerHTML =
+        '<button class="close-ins" id="rei-close" title="Deselect">×</button>' +
+        '<h4>' + escHtml(titleMap[op.type] || 'Opening') + ' #' + (editSel.idx + 1) + '</h4>' +
+        '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">Drag along wall in 3D or fine-tune below</div>' +
+        '<div style="display:flex;gap:4px;margin-bottom:5px;">' +
+          '<select class="select-input" id="rei-op-type" style="flex:1;padding:3px 5px;font-size:11px;">' +
+            '<option value="window"' + (op.type === 'window' ? ' selected' : '') + '>Window</option>' +
+            '<option value="door"' + (op.type === 'door' ? ' selected' : '') + '>Door</option>' +
+            '<option value="french-door"' + (op.type === 'french-door' ? ' selected' : '') + '>French Door</option>' +
+            '<option value="archway"' + (op.type === 'archway' ? ' selected' : '') + '>Archway</option>' +
+          '</select>' +
+          '<select class="select-input" id="rei-op-wall" style="flex:1;padding:3px 5px;font-size:11px;">' +
+            wallOptionsHtml(op.wall, isL) +
+          '</select>' +
+        '</div>' +
+        '<div class="slider-row" style="margin:5px 0;">Slide Along Wall: <span id="rei-off-val">' + curOff + '"</span>' +
+          '<input type="range" id="rei-off" min="' + (-maxOff) + '" max="' + maxOff + '" step="1" value="' + curOff + '" />' +
+        '</div>' +
+        '<div class="dim-grid" style="grid-template-columns:repeat(' + (isWin ? 3 : 2) + ',1fr);">' +
+          '<div class="dim-field">Width"<input type="number" id="rei-ow" min="18" max="144" step="1" value="' + ow + '" /></div>' +
+          '<div class="dim-field">Height"<input type="number" id="rei-oh" min="24" max="' + Math.round(spec.h - 6) + '" step="1" value="' + oh + '" /></div>' +
+          (isWin ? '<div class="dim-field">Sill"<input type="number" id="rei-sill" min="12" max="72" step="1" value="' + sy + '" /></div>' : '') +
+        '</div>' +
+        (isDoor
+          ? '<div style="font-size:10px;color:var(--muted);margin-top:4px;">Door Swing Direction</div>' +
+            '<div class="seg-row">' +
+              '<button id="rei-sw-in" class="' + (swingDir === 'in' ? 'active' : '') + '">Inswing (Room)</button>' +
+              '<button id="rei-sw-out" class="' + (swingDir === 'out' ? 'active' : '') + '">Outswing</button>' +
+            '</div>' +
+            (op.type === 'door'
+              ? '<div style="font-size:10px;color:var(--muted);margin-top:4px;">Hinge Side</div>' +
+                '<div class="seg-row">' +
+                  '<button id="rei-hg-l" class="' + (hingeSide === 'left' ? 'active' : '') + '">Left Hinge</button>' +
+                  '<button id="rei-hg-r" class="' + (hingeSide === 'right' ? 'active' : '') + '">Right Hinge</button>' +
+                '</div>'
+              : '')
+          : '') +
+        '<div class="mini-row" style="margin-top:6px;">' +
+          '<button class="mini-btn danger" id="rei-del">Delete Opening</button>' +
+        '</div>';
+
+      el.classList.add('show');
+      document.getElementById('rei-close').onclick = clearSelection;
+      document.getElementById('rei-op-type').onchange = function() {
+        var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
+        s.openings[editSel.idx].type = this.value;
+        if (this.value === 'window') {
+          if (!s.openings[editSel.idx].sillY) s.openings[editSel.idx].sillY = 32;
+          if (s.openings[editSel.idx].h > 66) s.openings[editSel.idx].h = 48;
+        } else {
+          s.openings[editSel.idx].sillY = 0;
+          if (s.openings[editSel.idx].h < 72) s.openings[editSel.idx].h = 80;
+        }
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-op-wall').onchange = function() {
+        var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
+        s.openings[editSel.idx].wall = this.value;
+        s.openings[editSel.idx].offset = 0;
+        commitSpec(s, true);
+      };
+      var offRng = document.getElementById('rei-off');
+      offRng.oninput = function() {
+        var v = Number(this.value) || 0;
+        document.getElementById('rei-off-val').textContent = v + '"';
+        var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
+        s.openings[editSel.idx].offset = v;
+        if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(s);
+        var tg = TV.getRoomEditTargets && TV.getRoomEditTargets().openings[editSel.idx];
+        clearEditHelper();
+        if (tg) { tg.updateMatrixWorld(true); editHelper = new THREE.BoxHelper(tg, 0x38bdf8); TV.scene.add(editHelper); }
+      };
+      offRng.onchange = function() {
+        var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
+        s.openings[editSel.idx].offset = Number(this.value) || 0;
+        commitSpec(s, true);
+      };
+      function bindOpNum(id, key) {
+        var inp = document.getElementById(id);
+        if (!inp) return;
+        inp.onchange = function() {
+          var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
+          s.openings[editSel.idx][key] = Number(this.value) || s.openings[editSel.idx][key];
+          commitSpec(s, true);
+        };
+      }
+      bindOpNum('rei-ow', 'w');
+      bindOpNum('rei-oh', 'h');
+      bindOpNum('rei-sill', 'sillY');
+      var swIn = document.getElementById('rei-sw-in');
+      var swOut = document.getElementById('rei-sw-out');
+      if (swIn) swIn.onclick = function() { var s = getSpec(); if (!s) return; s.openings[editSel.idx].swing = 'in'; commitSpec(s, true); };
+      if (swOut) swOut.onclick = function() { var s = getSpec(); if (!s) return; s.openings[editSel.idx].swing = 'out'; commitSpec(s, true); };
+      var hgL = document.getElementById('rei-hg-l');
+      var hgR = document.getElementById('rei-hg-r');
+      if (hgL) hgL.onclick = function() { var s = getSpec(); if (!s) return; s.openings[editSel.idx].hinge = 'left'; commitSpec(s, true); };
+      if (hgR) hgR.onclick = function() { var s = getSpec(); if (!s) return; s.openings[editSel.idx].hinge = 'right'; commitSpec(s, true); };
+      document.getElementById('rei-del').onclick = function() {
+        var s = getSpec(); if (!s) return;
+        s.openings.splice(editSel.idx, 1);
+        editSel = null;
+        commitSpec(s, true);
+      };
+      return;
+    }
+
+    if (editSel.kind === 'partition') {
+      var pt = spec.partitions[editSel.idx];
+      if (!pt) { clearSelection(); return; }
+      var axis = pt.axis === 'z' ? 'z' : 'x';
+      var s0 = Number(pt.start) || -48, s1 = Number(pt.end) || 48;
+      if (s1 < s0) { var tmp = s0; s0 = s1; s1 = tmp; }
+      var len = Math.round(s1 - s0);
+      var ph = Math.round(Number(pt.h) || spec.h || 96);
+      var th = Number(pt.thick) || 4.5;
+      var isHalf = ph < (spec.h - 2);
+      var opType = (pt.opening && pt.opening.type) ? pt.opening.type : 'none';
+      var opW = (pt.opening && Number(pt.opening.w)) ? Math.round(Number(pt.opening.w)) : (opType === 'archway' ? 54 : 30);
+
+      el.innerHTML =
+        '<button class="close-ins" id="rei-close" title="Deselect">×</button>' +
+        '<h4>' + escHtml(pt.label || ('Partition #' + (editSel.idx + 1))) + '</h4>' +
+        '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">Drag wall on floor in 3D or edit below</div>' +
+        '<div style="display:flex;gap:4px;margin-bottom:5px;">' +
+          '<input type="text" class="text-input" id="rei-pt-label" value="' + escHtml(pt.label || 'Wall') + '" style="flex:1;padding:3px 6px;font-size:11px;" />' +
+          '<select class="select-input" id="rei-pt-axis" style="flex:0 0 auto;width:96px;padding:3px 5px;font-size:11px;">' +
+            '<option value="x"' + (axis === 'x' ? ' selected' : '') + '>Left ↔ Right</option>' +
+            '<option value="z"' + (axis === 'z' ? ' selected' : '') + '>Front ↔ Back</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="seg-row">' +
+          '<button id="rei-pt-full" class="' + (!isHalf ? 'active' : '') + '">Full Height (' + Math.round(spec.h) + '")</button>' +
+          '<button id="rei-pt-half" class="' + (isHalf ? 'active' : '') + '">Half-Wall (42")</button>' +
+        '</div>' +
+        '<div class="dim-grid" style="grid-template-columns:repeat(4,1fr);">' +
+          '<div class="dim-field">' + (axis === 'x' ? 'Z Pos"' : 'X Pos"') + '<input type="number" id="rei-pt-pos" step="2" value="' + Math.round(Number(pt.pos) || 0) + '" /></div>' +
+          '<div class="dim-field">Len"<input type="number" id="rei-pt-len" min="12" max="420" step="2" value="' + len + '" /></div>' +
+          '<div class="dim-field">H"<input type="number" id="rei-pt-h" min="24" max="' + Math.round(spec.h) + '" step="2" value="' + ph + '" /></div>' +
+          '<div class="dim-field">Thick"<input type="number" id="rei-pt-th" min="2.5" max="10" step="0.5" value="' + th + '" /></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:5px;align-items:center;margin-top:4px;">' +
+          '<select class="select-input" id="rei-pt-op" style="flex:1;padding:3px 5px;font-size:11px;">' +
+            '<option value="none"' + (opType === 'none' ? ' selected' : '') + '>Solid Wall</option>' +
+            '<option value="door"' + (opType === 'door' ? ' selected' : '') + '>With Doorway</option>' +
+            '<option value="archway"' + (opType === 'archway' ? ' selected' : '') + '>Open Archway</option>' +
+            '<option value="pass-through"' + (opType === 'pass-through' ? ' selected' : '') + '>Pass-Through</option>' +
+          '</select>' +
+          (opType !== 'none'
+            ? '<input type="number" class="text-input" id="rei-pt-opw" value="' + opW + '" min="20" max="144" step="2" title="Opening Width" style="width:52px;padding:3px 4px;font-size:11px;" />'
+            : '') +
+        '</div>' +
+        '<div class="mini-row" style="margin-top:6px;">' +
+          '<button class="mini-btn danger" id="rei-del">Delete Partition</button>' +
+        '</div>';
+
+      el.classList.add('show');
+      document.getElementById('rei-close').onclick = clearSelection;
+      document.getElementById('rei-pt-label').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].label = this.value.trim().slice(0, 32) || 'Wall';
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-axis').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].axis = this.value === 'z' ? 'z' : 'x';
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-full').onclick = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].h = s.h;
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-half').onclick = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].h = 42;
+        s.partitions[editSel.idx].opening = null;
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-pos').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].pos = Number(this.value) || 0;
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-len').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        var p = s.partitions[editSel.idx];
+        var mid = ((Number(p.start) || 0) + (Number(p.end) || 0)) / 2;
+        var nl = Math.max(12, Math.min(420, Number(this.value) || 48));
+        var lim = (p.axis === 'z' ? s.d : s.w) / 2;
+        p.start = Math.max(-lim, Math.round(mid - nl / 2));
+        p.end = Math.min(lim, Math.round(mid + nl / 2));
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-h').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].h = Math.max(24, Math.min(s.h, Number(this.value) || s.h));
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-th').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        s.partitions[editSel.idx].thick = Math.max(2.5, Math.min(10, Number(this.value) || 4.5));
+        commitSpec(s, true);
+      };
+      document.getElementById('rei-pt-op').onchange = function() {
+        var s = getSpec(); if (!s || !s.partitions[editSel.idx]) return;
+        var p = s.partitions[editSel.idx];
+        if (this.value === 'none') p.opening = null;
+        else p.opening = { type: this.value, offset: 0, w: this.value === 'archway' ? 54 : 30, h: this.value === 'pass-through' ? 36 : Math.min(80, p.h - 8), sillY: this.value === 'pass-through' ? 36 : 0 };
+        commitSpec(s, true);
+      };
+      var opWInp = document.getElementById('rei-pt-opw');
+      if (opWInp) {
+        opWInp.onchange = function() {
+          var s = getSpec(); if (!s || !s.partitions[editSel.idx] || !s.partitions[editSel.idx].opening) return;
+          s.partitions[editSel.idx].opening.w = Math.max(20, Math.min(144, Number(this.value) || 32));
+          commitSpec(s, true);
+        };
+      }
+      document.getElementById('rei-del').onclick = function() {
+        var s = getSpec(); if (!s) return;
+        s.partitions.splice(editSel.idx, 1);
+        editSel = null;
+        commitSpec(s, true);
+      };
+    }
+  }
+
+  function pickRoomEditTarget(cx, cy) {
+    if (!TV.room || !TV.room.isCustomRoom || !TV.getRoomEditTargets) return null;
+    var targets = TV.getRoomEditTargets();
+    var roots = [];
+    (targets.openings || []).forEach(function(g) { if (g && g.parent && g.parent.visible) roots.push(g); });
+    (targets.partitions || []).forEach(function(g) { if (g && g.visible) roots.push(g); });
+    if (!roots.length) return null;
+
+    var rect = TV.dom.getBoundingClientRect();
+    ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, TV.camera);
+    var hits = raycaster.intersectObjects(roots, true);
+    for (var i = 0; i < hits.length; i++) {
+      var o = hits[i].object;
+      if (o.userData && o.userData.noPick) continue;
+      var cur = o;
+      while (cur) {
+        if (cur.userData && cur.userData.roomEdit) {
+          return { kind: cur.userData.roomEdit, idx: cur.userData.idx, point: hits[i].point.clone() };
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
+  }
+
+  if (TV.pointerHooks) {
+    TV.pointerHooks.push({
+      onDown: function(cx, cy) {
+        if (!TV.room || !TV.room.isCustomRoom) return false;
+        var hit = pickRoomEditTarget(cx, cy);
+        if (!hit) {
+          if (editSel) clearSelection();
+          return false;
+        }
+        selectRoomEdit(hit.kind, hit.idx);
+        var spec = getSpec();
+        if (!spec) return true;
+        if (hit.kind === 'opening') {
+          var op = spec.openings[hit.idx];
+          var wm = op ? getWallMeta(op.wall) : null;
+          if (!op || !wm) return true;
+          var normal = new THREE.Vector3(Math.sin(wm.rotY), 0, Math.cos(wm.rotY));
+          var tangent = new THREE.Vector3(Math.cos(wm.rotY), 0, -Math.sin(wm.rotY));
+          var wallOrigin = new THREE.Vector3(wm.x, 0, wm.z);
+          var plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, wallOrigin);
+          var hitPt = new THREE.Vector3();
+          var startAlong = raycaster.ray.intersectPlane(plane, hitPt)
+            ? hitPt.clone().sub(wallOrigin).dot(tangent)
+            : (Number(op.offset) || 0);
+          dragState = {
+            kind: 'opening', idx: hit.idx, plane: plane, origin: wallOrigin, tangent: tangent,
+            startAlong: startAlong, origOffset: Number(op.offset) || 0, wallLen: wm.len, moved: false
+          };
+        } else {
+          var pt = spec.partitions[hit.idx];
+          if (!pt) return true;
+          var floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -Math.min(24, (Number(pt.h) || 48) / 2));
+          var fHit = new THREE.Vector3();
+          if (!raycaster.ray.intersectPlane(floorPlane, fHit)) fHit.copy(hit.point);
+          dragState = {
+            kind: 'partition', idx: hit.idx, plane: floorPlane,
+            startX: fHit.x, startZ: fHit.z,
+            origPos: Number(pt.pos) || 0, origStart: Number(pt.start) || -48, origEnd: Number(pt.end) || 48,
+            axis: pt.axis === 'z' ? 'z' : 'x', moved: false
+          };
+        }
+        return true;
+      },
+      onMove: function(cx, cy) {
+        if (!dragState) return;
+        var rect = TV.dom.getBoundingClientRect();
+        ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
+        ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(ndc, TV.camera);
+        var pt3 = new THREE.Vector3();
+        if (!raycaster.ray.intersectPlane(dragState.plane, pt3)) return;
+        var spec = getSpec();
+        if (!spec) return;
+
+        if (dragState.kind === 'opening') {
+          var op = spec.openings[dragState.idx];
+          if (!op) return;
+          var curAlong = pt3.clone().sub(dragState.origin).dot(dragState.tangent);
+          var ow = Number(op.w) || 36;
+          var maxOff = Math.max(0, dragState.wallLen / 2 - ow / 2 - 4);
+          var nextOff = Math.round(Math.max(-maxOff, Math.min(maxOff, dragState.origOffset + (curAlong - dragState.startAlong))));
+          if (nextOff === op.offset) return;
+          dragState.moved = true;
+          op.offset = nextOff;
+          if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(spec);
+          var offEl = document.getElementById('rei-off');
+          var offV = document.getElementById('rei-off-val');
+          if (offEl) offEl.value = String(nextOff);
+          if (offV) offV.textContent = nextOff + '"';
+          var tg = TV.getRoomEditTargets && TV.getRoomEditTargets().openings[dragState.idx];
+          clearEditHelper();
+          if (tg) { tg.updateMatrixWorld(true); editHelper = new THREE.BoxHelper(tg, 0x38bdf8); TV.scene.add(editHelper); }
+        } else {
+          var pt = spec.partitions[dragState.idx];
+          if (!pt) return;
+          var dx = pt3.x - dragState.startX;
+          var dz = pt3.z - dragState.startZ;
+          var hw = spec.w / 2, hd = spec.d / 2;
+          var len = Math.abs(dragState.origEnd - dragState.origStart);
+          var sMin = Math.min(dragState.origStart, dragState.origEnd);
+          if (dragState.axis === 'x') {
+            var nextPos = Math.round(Math.max(-hd + 6, Math.min(hd - 6, dragState.origPos + dz)));
+            var nextS = Math.round(Math.max(-hw, Math.min(hw - len, sMin + dx)));
+            if (nextPos === pt.pos && nextS === pt.start) return;
+            dragState.moved = true;
+            pt.pos = nextPos; pt.start = nextS; pt.end = nextS + len;
+          } else {
+            var nextPosZ = Math.round(Math.max(-hw + 6, Math.min(hw - 6, dragState.origPos + dx)));
+            var nextSZ = Math.round(Math.max(-hd, Math.min(hd - len, sMin + dz)));
+            if (nextPosZ === pt.pos && nextSZ === pt.start) return;
+            dragState.moved = true;
+            pt.pos = nextPosZ; pt.start = nextSZ; pt.end = nextSZ + len;
+          }
+          if (TV.previewCustomRoomSpec) TV.previewCustomRoomSpec(spec);
+          var posInp = document.getElementById('rei-pt-pos');
+          if (posInp) posInp.value = String(pt.pos);
+          var pg = TV.getRoomEditTargets && TV.getRoomEditTargets().partitions[dragState.idx];
+          clearEditHelper();
+          if (pg) { pg.updateMatrixWorld(true); editHelper = new THREE.BoxHelper(pg, 0x38bdf8); TV.scene.add(editHelper); }
+        }
+      },
+      onUp: function() {
+        if (dragState && dragState.moved) {
+          var s = getSpec();
+          if (s) commitSpec(s, true);
+        }
+        dragState = null;
+      },
+      onCancel: function() { dragState = null; }
+    });
+  }
+
   if (TV.onRoomChange) {
     TV.onRoomChange(function() {
       renderEditor();
+      if (!TV.room || !TV.room.isCustomRoom) clearSelection();
+      else syncEditSelectionVisuals();
     });
   }
   renderEditor();
 
-  TV.RoomEditor = { render: renderEditor };
+  TV.RoomEditor = {
+    render: renderEditor,
+    selectOpening: function(idx) { selectRoomEdit('opening', idx); },
+    selectPartition: function(idx) { selectRoomEdit('partition', idx); },
+    clearSelection: clearSelection,
+    getSelection: function() { return editSel ? Object.assign({}, editSel) : null; }
+  };
 })();

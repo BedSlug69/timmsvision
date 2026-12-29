@@ -680,7 +680,10 @@
 
   function selectItem(id) {
     selectedId = id;
-    if (id && TV.hideFramingInspector) TV.hideFramingInspector();
+    if (id) {
+      if (TV.hideFramingInspector) TV.hideFramingInspector();
+      if (TV.RoomEditor && TV.RoomEditor.clearSelection) TV.RoomEditor.clearSelection();
+    }
     updateSelectionHelper();
     renderInspector();
   }
@@ -911,11 +914,38 @@
       '<input type="range" id="insp-wy" min="18" max="82" value="' + Math.round(item.wallY || 54) + '" /></div>'
     ) : '';
 
+    var rugSwatch = item.isRug && item.colors && item.colors.swatch && item.colors.swatch.img ? item.colors.swatch : null;
+    var rugFit = (rugSwatch && rugSwatch.fit === 'tile') ? 'tile' : 'stretch';
+    var rugScale = Math.round(Number(rugSwatch && rugSwatch.scale) || 24);
     var rugRow = item.isRug ? (
       '<div class="door-cfg-row"><label>Rug Pattern</label><select class="select-input" id="insp-pattern">' +
       ['geometric', 'border', 'striped', 'jute', 'solid'].map(function(p) {
         return '<option value="' + p + '"' + ((item.colors.pattern || 'geometric') === p ? ' selected' : '') + '>' + p.charAt(0).toUpperCase() + p.slice(1) + '</option>';
-      }).join('') + '</select></div>'
+      }).join('') + '</select></div>' +
+      '<div style="margin:5px 0;padding:6px;border-radius:6px;background:rgba(15,23,42,0.5);border:1px solid var(--panel-border);">' +
+        '<div style="display:flex;align-items:center;gap:5px;justify-content:space-between;">' +
+          '<span style="font-size:10px;color:var(--muted);display:flex;align-items:center;gap:4px;">' +
+            (rugSwatch ? '<span class="swatch-chip" style="background-image:url(\'' + rugSwatch.img + '\');"></span>' : '') +
+            'Rug Photo' + (rugSwatch ? ' <strong style="color:#86efac;">Custom</strong>' : '') +
+          '</span>' +
+          '<div style="display:flex;gap:4px;">' +
+            '<button class="mini-btn" id="insp-rug-up" style="flex:0 0 auto;padding:2px 6px;font-size:10px;">📷 ' + (rugSwatch ? 'Replace' : 'Upload') + '</button>' +
+            (rugSwatch ? '<button class="mini-btn danger" id="insp-rug-clr" style="flex:0 0 auto;padding:2px 6px;font-size:10px;">Reset</button>' : '') +
+          '</div>' +
+          '<input type="file" id="insp-rug-file" accept="image/*" style="display:none;" />' +
+        '</div>' +
+        (rugSwatch
+          ? '<div class="seg-row" style="margin-top:5px;">' +
+              '<button id="insp-rug-stretch" class="' + (rugFit === 'stretch' ? 'active' : '') + '">Stretch to Fit</button>' +
+              '<button id="insp-rug-tile" class="' + (rugFit === 'tile' ? 'active' : '') + '">Tile Repeat</button>' +
+            '</div>' +
+            (rugFit === 'tile'
+              ? '<div class="slider-row" style="margin-top:4px;">Tile Scale: <span id="insp-rug-scv">' + rugScale + '"</span>' +
+                  '<input type="range" id="insp-rug-sc" min="6" max="96" step="2" value="' + rugScale + '" />' +
+                '</div>'
+              : '')
+          : '') +
+      '</div>'
     ) : '';
 
     el.innerHTML =
@@ -1013,7 +1043,73 @@
         pushUndo();
         item.colors.pattern = this.value;
         rebuildItemMesh(item);
+        notifyChanged();
       };
+    }
+
+    var rugUp = document.getElementById('insp-rug-up');
+    var rugFile = document.getElementById('insp-rug-file');
+    var rugClr = document.getElementById('insp-rug-clr');
+    var rugStretch = document.getElementById('insp-rug-stretch');
+    var rugTile = document.getElementById('insp-rug-tile');
+    var rugSc = document.getElementById('insp-rug-sc');
+    if (rugUp && rugFile) {
+      rugUp.onclick = function() { rugFile.click(); };
+      rugFile.onchange = function() {
+        var f = this.files && this.files[0];
+        this.value = '';
+        if (!f || !TV.compressImageFile) return;
+        TV.compressImageFile(f, 512, 0.78).then(function(dataUrl) {
+          pushUndo();
+          item.colors.swatch = { img: dataUrl, fit: (item.colors.swatch && item.colors.swatch.fit) || 'stretch', scale: (item.colors.swatch && item.colors.swatch.scale) || 24 };
+          rebuildItemMesh(item);
+          renderInspector();
+          notifyChanged();
+          if (TV.showToast) TV.showToast('Applied custom photo to rug!');
+        }).catch(function(err) {
+          if (TV.showToast) TV.showToast(err && err.message ? err.message : 'Could not load rug photo');
+        });
+      };
+    }
+    if (rugClr) {
+      rugClr.onclick = function() {
+        pushUndo();
+        delete item.colors.swatch;
+        rebuildItemMesh(item);
+        renderInspector();
+        notifyChanged();
+      };
+    }
+    if (rugStretch) {
+      rugStretch.onclick = function() {
+        if (!item.colors.swatch) return;
+        pushUndo();
+        item.colors.swatch.fit = 'stretch';
+        rebuildItemMesh(item);
+        renderInspector();
+        notifyChanged();
+      };
+    }
+    if (rugTile) {
+      rugTile.onclick = function() {
+        if (!item.colors.swatch) return;
+        pushUndo();
+        item.colors.swatch.fit = 'tile';
+        rebuildItemMesh(item);
+        renderInspector();
+        notifyChanged();
+      };
+    }
+    if (rugSc) {
+      rugSc.oninput = function() {
+        if (!item.colors.swatch) return;
+        var v = Number(this.value) || 24;
+        var scv = document.getElementById('insp-rug-scv');
+        if (scv) scv.textContent = v + '"';
+        item.colors.swatch.scale = v;
+        rebuildItemMesh(item);
+      };
+      rugSc.onchange = function() { notifyChanged(); };
     }
 
     ['insp-c1', 'insp-c2', 'insp-c3'].forEach(function(cid, idx) {
@@ -1301,6 +1397,14 @@
     duplicateItem: duplicateItem,
     clearAll: clearAll,
     selectItem: selectItem,
+    reclampAll: function() {
+      items.forEach(function(it) {
+        clampAndSnapItem(it, it.x, it.z);
+        syncItemTransform(it);
+      });
+      updateSelectionHelper();
+      rebuildDoorSwings();
+    },
     getItems: cloneItemsState,
     getSelectedId: function() { return selectedId; },
     pushUndo: pushUndo,

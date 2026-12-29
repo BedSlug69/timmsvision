@@ -213,23 +213,24 @@
     }
 
     if (isCustom && spec && Array.isArray(spec.openings)) {
-      var cw = rw, cd = rd;
-      var cutW = cut ? (cut.xMax - cut.xMin) : 0;
-      var cutD = cut ? (cut.zMax - cut.zMin) : 0;
+      var customWalls = (room.getCustomWalls && room.getCustomWalls()) || [];
+      var wallMap = {};
+      customWalls.forEach(function(wm) { wallMap[wm.name] = wm; });
       spec.openings.forEach(function(op) {
-        var ow = Number(op.w) || 36, off = Number(op.offset) || 0;
-        if (op.wall === 'back') {
-          var bx = cut && cut.corner === 'back-right' ? -cutW / 2 : (cut && cut.corner === 'back-left' ? cutW / 2 : 0);
-          drawOpeningSymbol(bx + off - ow / 2, -hd, bx + off + ow / 2, -hd, op.type, 0, 1);
-        } else if (op.wall === 'front') {
-          var fx = cut && cut.corner === 'front-right' ? -cutW / 2 : (cut && cut.corner === 'front-left' ? cutW / 2 : 0);
-          drawOpeningSymbol(fx + off - ow / 2, hd, fx + off + ow / 2, hd, op.type, 0, -1);
-        } else if (op.wall === 'left') {
-          var lz = cut && cut.corner === 'back-left' ? cutD / 2 : (cut && cut.corner === 'front-left' ? -cutD / 2 : 0);
-          drawOpeningSymbol(-hw, lz + off - ow / 2, -hw, lz + off + ow / 2, op.type, 1, 0);
-        } else if (op.wall === 'right') {
-          var rz = cut && cut.corner === 'back-right' ? cutD / 2 : (cut && cut.corner === 'front-right' ? -cutD / 2 : 0);
-          drawOpeningSymbol(hw, rz + off - ow / 2, hw, rz + off + ow / 2, op.type, -1, 0);
+        var wm = wallMap[op.wall];
+        if (!wm) return;
+        var ow = Math.max(18, Math.min(wm.len - 10, Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36)));
+        var maxOff = Math.max(0, wm.len / 2 - ow / 2 - 4);
+        var off = Math.max(-maxOff, Math.min(maxOff, Number(op.offset) || 0));
+        var tx = Math.cos(wm.rotY), tz = -Math.sin(wm.rotY);
+        var nx = Math.sin(wm.rotY), nz = Math.cos(wm.rotY);
+        var swMult = op.swing === 'out' ? -1 : 1;
+        var x1 = wm.x + (off - ow / 2) * tx, z1 = wm.z + (off - ow / 2) * tz;
+        var x2 = wm.x + (off + ow / 2) * tx, z2 = wm.z + (off + ow / 2) * tz;
+        if (op.type === 'door' && op.hinge === 'right') {
+          drawOpeningSymbol(x2, z2, x1, z1, op.type, nx * swMult, nz * swMult);
+        } else {
+          drawOpeningSymbol(x1, z1, x2, z2, op.type, nx * swMult, nz * swMult);
         }
       });
     } else if (!isCustom && room.doors) {

@@ -114,6 +114,7 @@
 
   function notifyChanged() {
     renderElectricSummary();
+    if (TV.Moods && TV.Moods.refreshLamps) TV.Moods.refreshLamps();
     if (TV.Projects && TV.Projects.scheduleAutoSave) {
       TV.Projects.scheduleAutoSave();
     }
@@ -271,6 +272,7 @@
       trim.position.set(0, -0.22, 0);
       g.add(trim);
       var lens = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 2.85, 0.18, 24), glowMat);
+      lens.userData.isLampGlow = true;
       lens.position.set(0, -0.42, 0);
       g.add(lens);
       var can = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 2.2, 20), metalMat);
@@ -299,6 +301,7 @@
         g.add(bWrap);
       }
       var fLight = new THREE.Mesh(new THREE.SphereGeometry(3.5, 16, 12), glowMat);
+      fLight.userData.isLampGlow = true;
       fLight.scale.set(1, 0.55, 1);
       fLight.position.set(0, -9.8, 0);
       g.add(fLight);
@@ -313,6 +316,7 @@
       shade.position.set(0, -18.0, 0);
       g.add(shade);
       var bulb = new THREE.Mesh(new THREE.SphereGeometry(2.0, 14, 12), glowMat);
+      bulb.userData.isLampGlow = true;
       bulb.position.set(0, -19.5, 0);
       g.add(bulb);
     } else if (dev.type === 'wall-sconce' || dev.type === 'exterior-lantern') {
@@ -323,6 +327,7 @@
       arm.position.set(0, 1.2, 2.2);
       g.add(arm);
       var globe = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 5.6, 16), glowMat);
+      globe.userData.isLampGlow = true;
       globe.position.set(0, -0.6, 3.6);
       g.add(globe);
     } else if (dev.type === 'subpanel-feed') {
@@ -750,6 +755,7 @@
     if (id) {
       if (TV.hideFramingInspector) TV.hideFramingInspector();
       if (TV.Planner && TV.Planner.selectItem) TV.Planner.selectItem(null);
+      if (TV.RoomEditor && TV.RoomEditor.clearSelection) TV.RoomEditor.clearSelection();
     }
     updateSelectionRing();
     renderInspector();
