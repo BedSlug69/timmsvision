@@ -210,6 +210,22 @@
   }
   .cb-jump:hover { border-color: var(--accent); color: var(--accent); }
   .cb-tag { font-size: 9.5px; color: var(--muted); font-weight: 400; text-transform: capitalize; }
+  .qa-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-bottom: 8px; }
+  .qa-btn {
+    background: rgba(30,41,59,0.85); color: var(--text); border: 1px solid var(--panel-border);
+    border-radius: 6px; padding: 5px 6px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+  }
+  .qa-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .qa-btn.wide { grid-column: span 2; }
+  .cb-section-title { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; margin: 2px 0 5px; }
+  #hud-help-btn {
+    display: none; align-items: center; justify-content: center;
+    width: 30px; height: 28px; border-radius: 999px; pointer-events: auto;
+    background: rgba(15, 23, 42, 0.9); color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.45);
+    font-size: 13px; font-weight: 800; cursor: pointer; backdrop-filter: blur(8px);
+  }
+  #hud-help-btn.active { border-color: var(--accent); color: var(--accent); }
   /* Top-Level Workspace Mode Switch (Custom / Remodel rooms only) */
   #workspace-mode-bar {
     display: none; gap: 4px; padding: 6px 10px;
@@ -637,6 +653,17 @@
     .hl-btn { padding: 4px 6px; font-size: 11px; }
     .wiz-grid, .wiz-tpl-grid { grid-template-columns: 1fr; }
   }
+
+  @media (max-width: 640px) {
+    /* Compact icon-only toolbar labels so #bottom-bar fits in 2 clean rows on phones */
+    .cam-btn .cam-lbl { display: none; }
+    #mood-select { max-width: 124px; }
+    /* Collapse the orientation / controls hint behind a compact ? toggle */
+    #hud-help-btn { display: inline-flex; }
+    #hud-hint { display: none; }
+    #hud-top-right.hint-open #hud-hint { display: block; }
+    #cam-views-popover, #lock-popover { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  }
 </style>
 </head>
 <body>
@@ -802,10 +829,11 @@
 
   <div id="hud-top-right">
     <div class="hud-top-actions">
+      <button id="hud-help-btn" title="Show orientation &amp; controls help" aria-label="Help">?</button>
       <button id="feedback-btn" title="Send feedback, suggestions, or report an issue">💬 Feedback</button>
       <button id="install-app-btn" title="Download Timms Vision to your phone or computer">⬇ Download App</button>
     </div>
-    <div class="hud-pill">
+    <div class="hud-pill" id="hud-hint">
       <strong>Facing House (-Z):</strong> Door Wall <strong>RIGHT (+X)</strong> • Smaller Wall <strong>LEFT (-X)</strong><br />
       Drag to orbit • Scroll/Pinch zoom • Tap bay to inspect
     </div>
@@ -837,16 +865,9 @@
       <button class="hl-btn" id="btn-hist-redo" disabled title="Redo (Ctrl+Y)">↷</button>
       <button class="hl-btn" id="btn-lock-menu" title="Lock Openings &amp; Furniture">🔒<span class="lock-badge" id="lock-count-badge" style="display:none;">0</span></button>
     </div>
-    <button class="cam-btn" data-cam="hero">3/4 Hero</button>
-    <button class="cam-btn" data-cam="toward">Toward House</button>
-    <button class="cam-btn" data-cam="inside">Inside Out</button>
-    <button class="cam-btn" data-cam="main">Main Wall</button>
-    <button class="cam-btn" data-cam="door">Door Wall</button>
-    <button class="cam-btn" data-cam="small">Smaller Wall</button>
-    <button class="cam-btn" data-cam="top">Top-Down Plan</button>
-    <button class="cam-btn" id="btn-cam-views" title="Saved Camera Viewpoints">📷 Views</button>
-    <button class="cam-btn" id="btn-measure-mode" title="3D Tape-Measure &amp; Clearance Ruler">📏 Measure</button>
-    <button class="cam-btn" id="btn-takeoff-spec" style="display:none;" title="Material Takeoff, Finish Schedule &amp; Budget">📋 Takeoff &amp; Spec</button>
+    <button class="cam-btn" id="btn-cam-views" title="Quick Camera Angles &amp; Saved Views">📷<span class="cam-lbl"> Views</span></button>
+    <button class="cam-btn" id="btn-measure-mode" title="3D Tape-Measure &amp; Clearance Ruler">📏<span class="cam-lbl"> Measure</span></button>
+    <button class="cam-btn" id="btn-takeoff-spec" style="display:none;" title="Material Takeoff, Finish Schedule &amp; Budget">📋<span class="cam-lbl"> Takeoff &amp; Spec</span></button>
     <div id="custom-stage-bar" title="Custom Room Construction Stage">
       <button class="cs-pill-btn" data-cs-stage="framing" title="Rough Framing (Joists + Wall Studs)">🪵<span class="cs-lbl"> Framing</span></button>
       <button class="cs-pill-btn" data-cs-stage="dryin" title="Subfloor &amp; Dry-In">📐<span class="cs-lbl"> Dry-In</span></button>
@@ -864,6 +885,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="./opening-builder.js"></script>
 <script>
 (function() {
   function showErr(msg) {
@@ -2144,6 +2166,29 @@
     }
 
     function setPreset(name) {
+      // Room-aware camera presets: custom / multi-room projects frame their own footprint (porch keeps exact legacy angles)
+      var cRoom = (activeRoom && activeRoom.type === 'custom') ? activeRoom : null;
+      if (cRoom) {
+        var cx = 0, cz = 0, cw = cRoom.w, cd = cRoom.d;
+        var MRc = window.TimmsVision && window.TimmsVision.MultiRoom;
+        if (MRc && cRoom.roomSpec && MRc.isMultiRoom(cRoom.roomSpec)) {
+          var sb = MRc.getSuiteBounds(MRc.normalizeRooms(cRoom.roomSpec));
+          cx = (sb.xMin + sb.xMax) / 2; cz = (sb.zMin + sb.zMax) / 2; cw = sb.w; cd = sb.d;
+        }
+        var span = Math.max(cw, cd);
+        var rFar = Math.max(220, span * 2.15);
+        var rWall = Math.max(180, span * 1.55);
+        var midY = Math.min(48, (cRoom.h || 96) * 0.46);
+        if (name === 'hero') { target.set(cx, midY, cz); spherical = { r: rFar, theta: 0.72, phi: 1.15 }; }
+        else if (name === 'toward') { target.set(cx, midY, cz); spherical = { r: rFar, theta: 0.0, phi: 1.25 }; }
+        else if (name === 'inside') { target.set(cx, midY + 4, cz + cd * 0.12); spherical = { r: Math.max(90, span * 0.75), theta: 0.0, phi: 1.48 }; }
+        else if (name === 'main') { target.set(cx, midY, cz + cd / 2); spherical = { r: rWall, theta: 0.0, phi: 1.38 }; }
+        else if (name === 'door') { target.set(cx + cw / 2, midY, cz); spherical = { r: rWall, theta: Math.PI / 2, phi: 1.38 }; }
+        else if (name === 'small') { target.set(cx - cw / 2, midY, cz); spherical = { r: rWall, theta: -Math.PI / 2, phi: 1.38 }; }
+        else if (name === 'top') { target.set(cx, 0, cz); spherical = { r: Math.max(260, span * 2.4), theta: 0.0, phi: 0.1 }; }
+        updateCamera();
+        return;
+      }
       if (name === 'hero') { target.set(0, 42, 0); spherical = { r: 340, theta: 0.72, phi: 1.15 }; }
       else if (name === 'toward') { target.set(0, 42, 0); spherical = { r: 340, theta: 0.0, phi: 1.25 }; }
       else if (name === 'inside') { target.set(0, 46, 20); spherical = { r: 120, theta: 0.0, phi: 1.48 }; }
@@ -2376,7 +2421,7 @@
         groups.customRoom.visible = true;
         var showBack = document.getElementById('tg-house').checked;
         if (customBackWallMesh) customBackWallMesh.visible = showBack;
-        hwBtn.textContent = showBack ? 'Hide Back Wall (Z)' : 'Show Back Wall (Z)';
+        hwBtn.textContent = (window.innerWidth <= 640) ? (showBack ? 'Hide Back Wall' : 'Show Back Wall') : (showBack ? 'Hide Back Wall (Z)' : 'Show Back Wall (Z)');
       } else {
         groups.customRoom.visible = false;
         groups.deck.visible = true;
@@ -2386,7 +2431,8 @@
         }
         // House beadboard only shows if house wall is visible too
         groups.housebead.visible = document.getElementById('tg-house').checked && document.getElementById('tg-housebead').checked;
-        hwBtn.textContent = document.getElementById('tg-house').checked ? 'Hide House Wall (Z)' : 'Show House Wall (Z)';
+        var houseOn = document.getElementById('tg-house').checked;
+        hwBtn.textContent = (window.innerWidth <= 640) ? (houseOn ? 'Hide House Wall' : 'Show House Wall') : (houseOn ? 'Hide House Wall (Z)' : 'Show House Wall (Z)');
       }
       for (var vi = 0; vi < onVisibilityChange.length; vi++) {
         try { onVisibilityChange[vi](); } catch (e) {}
@@ -2406,6 +2452,7 @@
     }
     document.getElementById('btn-toggle-house').addEventListener('click', toggleHouseWall);
     window.addEventListener('keydown', function(e) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // Never hijack Ctrl/Cmd+Z (Undo) or Cmd+Shift+Z (Redo)
       if (e.key === 'z' || e.key === 'Z') {
         var tag = document.activeElement ? document.activeElement.tagName : '';
         if (!/INPUT|TEXTAREA|SELECT/.test(tag) && !document.activeElement.isContentEditable) toggleHouseWall();
@@ -2445,10 +2492,32 @@
       stageBtns[sbi].addEventListener('click', function() { applyStage(this.getAttribute('data-stage')); });
     }
 
-    // Camera preset buttons
-    var camBtns = document.querySelectorAll('.cam-btn[data-cam]');
-    for (var cbi = 0; cbi < camBtns.length; cbi++) {
-      camBtns[cbi].addEventListener('click', function() { setPreset(this.getAttribute('data-cam')); });
+    // Camera preset quick angles now live inside the 📷 Views popover (camera-bookmarks.js) via TV.setPreset
+
+    // Dynamic orientation / controls hint (porch vs. custom rooms) + compact mobile ? toggle
+    function updateHudHint() {
+      var hint = document.getElementById('hud-hint');
+      if (!hint) return;
+      if (activeRoom && activeRoom.type === 'custom') {
+        var MRh = window.TimmsVision && window.TimmsVision.MultiRoom;
+        var multi = !!(MRh && activeRoom.roomSpec && MRh.isMultiRoom(activeRoom.roomSpec));
+        hint.innerHTML =
+          '<strong>' + (multi ? 'Multi-Room Suite' : 'Custom Room') + ':</strong> Back Wall <strong>-Z</strong> • Front <strong>+Z</strong> • Right <strong>+X</strong> • Left <strong>-X</strong><br />' +
+          'Drag to orbit • Pinch/scroll zoom • Tap furniture, windows or doors to edit • Ctrl+Z undo';
+      } else {
+        hint.innerHTML =
+          '<strong>Facing House (-Z):</strong> Door Wall <strong>RIGHT (+X)</strong> • Smaller Wall <strong>LEFT (-X)</strong><br />' +
+          'Drag to orbit • Scroll/Pinch zoom • Tap bay to inspect';
+      }
+    }
+    var hudHelpBtn = document.getElementById('hud-help-btn');
+    if (hudHelpBtn) {
+      hudHelpBtn.addEventListener('click', function() {
+        var hud = document.getElementById('hud-top-right');
+        var open = !hud.classList.contains('hint-open');
+        hud.classList.toggle('hint-open', open);
+        hudHelpBtn.classList.toggle('active', open);
+      });
     }
 
     // Sidebar tabs & responsive toggle
@@ -2950,7 +3019,7 @@
       return rec;
     }
     function getSwatchTex(sw, mode, len, h) {
-      if (!sw || !sw.img || !/^data:image\//.test(String(sw.img))) return null;
+      if (!sw || !sw.img || !/^(data:image\/|\/api\/assets\/)/.test(String(sw.img))) return null;
       var scale = Math.max(4, Math.min(240, Number(sw.scale) || 24));
       var key = 's|' + strHash(sw.img) + '|' + mode + '|' + scale + '|' + Math.round(len || 0) + '|' + Math.round(h || 0);
       return cacheTex(key, function() {
@@ -3022,17 +3091,25 @@
     var customEditTargets = { openings: [], partitions: [] };
     var lastCustomWalls = [];
 
-    function buildCustomRoomMesh(cw, cd, ch, roomSpec) {
+    function disposeCustomRoomGroup() {
       while (groups.customRoom.children.length > 0) {
-        var chObj = groups.customRoom.children.pop();
+        var chObj = groups.customRoom.children[groups.customRoom.children.length - 1];
+        groups.customRoom.remove(chObj);
         chObj.traverse(function(n) {
           if (n.geometry) n.geometry.dispose();
-          if (n.material && n.material !== matBead && n.material !== matIntTrim && n.material !== matPly && n.material !== matHandle) {
-            if (n.material.map && n.material.map !== plyTex && !(n.material.map.userData && n.material.map.userData.cached)) n.material.map.dispose();
-            n.material.dispose();
-          }
+          if (!n.material) return;
+          var mats = Array.isArray(n.material) ? n.material : [n.material];
+          mats.forEach(function(m) {
+            if (!m || m === matBead || m === matIntTrim || m === matPly || m === matHandle) return;
+            if (m.map && m.map !== plyTex && !(m.map.userData && m.map.userData.cached)) m.map.dispose();
+            m.dispose();
+          });
         });
       }
+    }
+
+    function buildCustomRoomMesh(cw, cd, ch, roomSpec) {
+      disposeCustomRoomGroup();
       clearZoneLabels();
       customBackWallMesh = null;
       customEditTargets = { openings: [], partitions: [] };
@@ -3290,130 +3367,18 @@
         opsByWall[wName].forEach(function(rec) {
           var op = rec.op;
           var L = rec.lay;
-          var ow = L.ow, oh = op.alignHeaderToLaser ? Math.min(ch - 4, Math.max(L.oh, 84)) : L.oh, sy = L.sy, ox = L.ox;
-          var cy = sy + oh / 2;
-          var cas = 2.6;
+          var OB = window.TVOpeningBuilder;
+          var oh = OB.effectiveHeight(op, L.oh, ch);
           var og = new THREE.Group();
-          og.userData = { roomEdit: 'opening', idx: rec.idx, wall: wName, ox: ox, maxOff: L.maxOff };
-
-          var casTop = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, cas, 0.6), mTrim3D);
-          casTop.position.set(ox, sy + oh + cas / 2, 0.3);
-          og.add(casTop);
-          var casL = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, 0.6), mTrim3D);
-          casL.position.set(ox - ow / 2 - cas / 2, cy, 0.3);
-          og.add(casL);
-          var casR = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, 0.6), mTrim3D);
-          casR.position.set(ox + ow / 2 + cas / 2, cy, 0.3);
-          og.add(casR);
-
-          // Invisible tap target spanning the full opening (easy selection on mobile)
-          var pick = new THREE.Mesh(new THREE.PlaneGeometry(ow + cas * 2, oh + cas), mPick);
-          pick.position.set(ox, sy + (oh + cas) / 2, 0.5);
-          og.add(pick);
-
-          var dirZ = op.swing === 'out' ? -1 : 1;
-          if (op.type === 'window') {
-            var sill = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2 + 1.5, 1.4, 1.4), mTrim3D);
-            sill.position.set(ox, sy - 0.7, 0.6);
-            og.add(sill);
-            // Perimeter window frame + mullions in independent windowFrameColor/style
-            var wfT = 1.3;
-            var wfTop = new THREE.Mesh(new THREE.BoxGeometry(ow, wfT, 1.2), mWinFrame);
-            wfTop.position.set(ox, sy + oh - wfT / 2, 0.12);
-            var wfBot = new THREE.Mesh(new THREE.BoxGeometry(ow, wfT, 1.2), mWinFrame);
-            wfBot.position.set(ox, sy + wfT / 2, 0.12);
-            var wfL = new THREE.Mesh(new THREE.BoxGeometry(wfT, oh, 1.2), mWinFrame);
-            wfL.position.set(ox - ow / 2 + wfT / 2, cy, 0.12);
-            var wfR = new THREE.Mesh(new THREE.BoxGeometry(wfT, oh, 1.2), mWinFrame);
-            wfR.position.set(ox + ow / 2 - wfT / 2, cy, 0.12);
-            og.add(wfTop, wfBot, wfL, wfR);
-            var gl = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), mWinGlass);
-            gl.position.set(ox, cy, 0.0);
-            og.add(gl);
-            var wSt = op.winStyle || 'grid';
-            if (wSt === 'slider') {
-              // Horizontal slider window (4040): crisp vertical center meeting stile
-              var mVs = new THREE.Mesh(new THREE.BoxGeometry(1.25, oh - wfT * 2, 0.9), mWinFrame);
-              mVs.position.set(ox, cy, 0.12);
-              og.add(mVs);
-            } else if (wSt === 'single-hung') {
-              // Single-hung window (3040 / 2844): crisp horizontal center meeting rail
-              var mHs = new THREE.Mesh(new THREE.BoxGeometry(ow - wfT * 2, 1.25, 0.9), mWinFrame);
-              mHs.position.set(ox, cy, 0.12);
-              og.add(mHs);
-            } else {
-              var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
-              mH.position.set(ox, cy, 0.1);
-              og.add(mH);
-              var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
-              mV.position.set(ox, cy, 0.1);
-              og.add(mV);
-            }
-          } else if (op.type === 'pocket-door') {
-            var pdH2 = Math.max(20, oh - finFloorY - 0.5);
-            var visW2 = ow * 0.46;
-            var pSlab2 = new THREE.Mesh(new THREE.BoxGeometry(visW2, pdH2, 1.4), mDoorFace);
-            pSlab2.position.set(ox - ow / 2 + visW2 / 2, finFloorY + pdH2 / 2, -0.4);
-            var edgePull2 = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.2, 1.7), matHandle);
-            edgePull2.position.set(ox - ow / 2 + visW2 - 0.5, 36, -0.4);
-            og.add(pSlab2, edgePull2);
-          } else if (op.type === 'french-door') {
-            // 9-Pane (3x3) French Double Doors with crisp stiles, rails, clear double-sided glass & muntin grid
-            var leafW = ow / 2;
-            var fStile = 3.0, fRailB = 6.5, fRailT = 3.2;
-            for (var fSide = 0; fSide < 2; fSide++) {
-              var lx = ox + (fSide === 0 ? -leafW / 2 : leafW / 2);
-              var glW = Math.max(6, leafW - fStile * 2 - 0.4);
-              var glH = Math.max(12, oh - fRailB - fRailT);
-              var glY = fRailB + glH / 2;
-              var rb = new THREE.Mesh(new THREE.BoxGeometry(leafW - 0.4, fRailB, 1.6), mWinFrame); rb.position.set(lx, fRailB / 2, 0);
-              var rt = new THREE.Mesh(new THREE.BoxGeometry(leafW - 0.4, fRailT, 1.6), mWinFrame); rt.position.set(lx, oh - fRailT / 2, 0);
-              var slL = new THREE.Mesh(new THREE.BoxGeometry(fStile, glH, 1.6), mWinFrame); slL.position.set(lx - leafW / 2 + fStile / 2 + 0.2, glY, 0);
-              var slR = new THREE.Mesh(new THREE.BoxGeometry(fStile, glH, 1.6), mWinFrame); slR.position.set(lx + leafW / 2 - fStile / 2 - 0.2, glY, 0);
-              var fgl = new THREE.Mesh(new THREE.PlaneGeometry(glW, glH), mWinGlass); fgl.position.set(lx, glY, 0);
-              og.add(rb, rt, slL, slR, fgl);
-              // 3x3 muntin grid (9 panes per leaf)
-              for (var mv = 1; mv <= 2; mv++) {
-                var mvBar = new THREE.Mesh(new THREE.BoxGeometry(0.7, glH, 0.9), mWinFrame);
-                mvBar.position.set(lx - glW / 2 + (glW * mv) / 3, glY, 0);
-                og.add(mvBar);
-              }
-              for (var mh = 1; mh <= 2; mh++) {
-                var mhBar = new THREE.Mesh(new THREE.BoxGeometry(glW, 0.7, 0.9), mWinFrame);
-                mhBar.position.set(lx, fRailB + (glH * mh) / 3, 0);
-                og.add(mhBar);
-              }
-            }
-            var fdHandle = new THREE.Mesh(new THREE.BoxGeometry(1.0, 4.2, 3.2), matHandle);
-            fdHandle.position.set(ox - 2.6, 37, 0.0);
-            og.add(fdHandle);
-            addSwingArc(og, ox - ow / 2, 1, dirZ, ow / 2, finFloorY);
-            addSwingArc(og, ox + ow / 2, -1, dirZ, ow / 2, finFloorY);
-          } else if (op.type === 'door') {
-            var dH = Math.max(20, oh - finFloorY - 0.3);
-            var hingeRight = op.hinge === 'right';
-            if (op.doorStyle === 'full-lite') {
-              // Full-Lite Clear-Glass Exterior Door (Masonite #27600 style)
-              var flStile = 4.0, flBot = 8.0, flTop = 5.0;
-              var flGlW = Math.max(8, ow - flStile * 2 - 0.4);
-              var flGlH = Math.max(18, dH - flBot - flTop);
-              var flGlY = finFloorY + flBot + flGlH / 2;
-              var dBot = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flBot, 1.6), mDoorFace); dBot.position.set(ox, finFloorY + flBot / 2, 0);
-              var dTop = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flTop, 1.6), mDoorFace); dTop.position.set(ox, finFloorY + dH - flTop / 2, 0);
-              var dSL = new THREE.Mesh(new THREE.BoxGeometry(flStile, flGlH, 1.6), mDoorFace); dSL.position.set(ox - ow / 2 + flStile / 2 + 0.2, flGlY, 0);
-              var dSR = new THREE.Mesh(new THREE.BoxGeometry(flStile, flGlH, 1.6), mDoorFace); dSR.position.set(ox + ow / 2 - flStile / 2 - 0.2, flGlY, 0);
-              var dGl = new THREE.Mesh(new THREE.PlaneGeometry(flGlW, flGlH), mWinGlass); dGl.position.set(ox, flGlY, 0);
-              og.add(dBot, dTop, dSL, dSR, dGl);
-            } else {
-              var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, dH, 1.4), mDoorFace);
-              slab.position.set(ox, finFloorY + dH / 2, 0.0);
-              og.add(slab);
-            }
-            var knob = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), matHandle);
-            knob.position.set(hingeRight ? (ox - ow / 2 + 3.5) : (ox + ow / 2 - 3.5), 36, 1.2 * dirZ);
-            og.add(knob);
-            addSwingArc(og, hingeRight ? (ox + ow / 2) : (ox - ow / 2), hingeRight ? -1 : 1, dirZ, ow, finFloorY);
-          }
+          og.userData = { roomEdit: 'opening', idx: rec.idx, wall: wName, ox: L.ox, maxOff: L.maxOff };
+          var geo = { ow: L.ow, oh: oh, sy: L.sy, ox: L.ox, cy: L.sy + oh / 2 };
+          // Shared opening builder (opening-builder.js) keeps single-room & multi-room 100% visually identical
+          OB.buildCasing(og, geo, mTrim3D);
+          OB.buildPickTarget(og, geo, mPick);
+          OB.buildBody(og, op, geo, {
+            mTrim3D: mTrim3D, mWinFrame: mWinFrame, mWinGlass: mWinGlass, mDoorSlab: mDoorFace,
+            matHandle: matHandle, addSwingArc: addSwingArc, finFloorY: finFloorY, wallDepth: 0, pocketZ: -0.4
+          });
           wg.add(og);
           customEditTargets.openings[rec.idx] = og;
         });
@@ -3567,6 +3532,7 @@
     }
 
     function notifyRoomChange() {
+      try { updateHudHint(); } catch (e) {}
       for (var i = 0; i < roomChangeListeners.length; i++) {
         try { roomChangeListeners[i](activeRoom); } catch (e) {}
       }
@@ -3616,6 +3582,7 @@
         }
       } else {
         clearZoneLabels();
+        disposeCustomRoomGroup(); // Free custom-room GPU geometry/materials when returning to the legacy porch
         activeRoom = { type: 'porch', w: W, d: D, h: WALL_TOP_Y, roomSpec: null };
         window.TimmsVision.room.W = W;
         window.TimmsVision.room.D = D;
@@ -3970,6 +3937,7 @@
   }
 })();
 </script>
+<script src="./asset-store.js"></script>
 <script src="./construction-stack.js"></script>
 <script src="./finish-library.js"></script>
 <script src="./multi-room.js"></script>

@@ -475,9 +475,30 @@
     }
   }
 
+  // ---- GPU Memory Hygiene: recursively dispose geometries & materials before dropping meshes ----
+  function disposeTree(obj) {
+    if (!obj) return;
+    obj.traverse(function(n) {
+      if (n.geometry) n.geometry.dispose();
+      if (n.material) {
+        var mats = Array.isArray(n.material) ? n.material : [n.material];
+        mats.forEach(function(m) { if (m && m.dispose) m.dispose(); });
+      }
+    });
+  }
+
+  function clearGroup(grp) {
+    while (grp.children.length) {
+      var ch = grp.children[grp.children.length - 1];
+      grp.remove(ch);
+      disposeTree(ch);
+    }
+  }
+
   function updateSelectionRing() {
     if (selectionRing) {
       elecRoot.remove(selectionRing);
+      disposeTree(selectionRing);
       selectionRing = null;
     }
     if (!selectedId) return;
@@ -557,7 +578,7 @@
   }
 
   function rebuildRuns() {
-    while (runsGroup.children.length) runsGroup.remove(runsGroup.children[0]);
+    clearGroup(runsGroup);
     runsGroup.visible = showOverlay && showRuns;
     if (!showOverlay || !showRuns) return;
 
@@ -607,7 +628,7 @@
 
   function detectSharedWallBoxClashes() {
     var clashes = [];
-    while (clashGroup.children.length) clashGroup.remove(clashGroup.children[0]);
+    clearGroup(clashGroup);
     if (!room.isCustomRoom || !isMultiRoomSuite()) {
       lastBoxClashes = [];
       return clashes;
@@ -667,7 +688,7 @@
   }
 
   function rebuildAll() {
-    while (devicesGroup.children.length) devicesGroup.remove(devicesGroup.children[0]);
+    clearGroup(devicesGroup);
     meshMap = {};
     devicesGroup.visible = showOverlay;
     clashGroup.visible = showOverlay;

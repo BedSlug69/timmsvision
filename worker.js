@@ -1872,6 +1872,108 @@ async function handleProjectRenders(req, env, rawProjId, rawRenderId) {
   }
 }
 
+// ---- Per-User KV Image Asset Store (/api/assets) ----
+// Content-addressed (SHA-256) binary images at asset:<userId>:<assetId>; strictly scoped to the signed-in owner
+// (Admin may read/delete across owners to support profile switching).
+const ASSET_PREFIX = 'asset:';
+const ASSET_MAX_BYTES = 1500000;
+
+function assetBase64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function handleAssets(req, env, assetIdRaw) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: auth.error || 'Sign in required.' });
+
+  const kv = env.TIMMS_VISION_KV;
+  const selfId = auth.user.id;
+  const isAdmin = auth.role === 'admin';
+  const refreshHdr = auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null;
+
+  if (!assetIdRaw) {
+    if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+    let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+    const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ''));
+    if (!m) return respond(415, { ok: false, error: 'Only JPEG, PNG, WebP, or GIF image data URLs are accepted.' });
+    if (m[2].length > Math.ceil(ASSET_MAX_BYTES * 4 / 3) + 8) {
+      return respond(413, { ok: false, error: 'Image is too large (max ~1.5 MB). Please upload a smaller photo.' });
+    }
+    let bytes;
+    try { bytes = assetBase64ToBytes(m[2]); } catch { return respond(400, { ok: false, error: 'Invalid base64 image data.' }); }
+    if (!bytes.length || bytes.length > ASSET_MAX_BYTES) {
+      return respond(413, { ok: false, error: 'Image is too large (max ~1.5 MB). Please upload a smaller photo.' });
+    }
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const assetId = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+
+    let ownerId = selfId;
+    const reqOwner = String(body.ownerId || '').trim();
+    if (isAdmin && reqOwner && auth.users.some((u) => u.id === reqOwner)) ownerId = reqOwner;
+
+    const key = ASSET_PREFIX + ownerId + ':' + assetId;
+    const existing = await kv.get(key, 'arrayBuffer');
+    if (!existing) {
+      await kv.put(key, bytes, {
+        metadata: { contentType: m[1], size: bytes.length, createdAt: new Date().toISOString(), uploadedBy: selfId }
+      });
+    }
+    return respond(200, {
+      ok: true,
+      assetId,
+      url: '/api/assets/' + assetId,
+      size: bytes.length,
+      contentType: m[1],
+      deduped: !!existing
+    }, refreshHdr);
+  }
+
+  const assetId = String(assetIdRaw).toLowerCase();
+  if (!/^[a-f0-9]{16,64}$/.test(assetId)) return respond(404, { ok: false, error: 'Asset not found.' });
+
+  async function findAsset() {
+    const ownKey = ASSET_PREFIX + selfId + ':' + assetId;
+    const own = await kv.getWithMetadata(ownKey, 'arrayBuffer');
+    if (own && own.value) return { key: ownKey, rec: own };
+    if (isAdmin) {
+      for (const u of auth.users) {
+        if (!u || u.id === selfId) continue;
+        const k = ASSET_PREFIX + u.id + ':' + assetId;
+        const r = await kv.getWithMetadata(k, 'arrayBuffer');
+        if (r && r.value) return { key: k, rec: r };
+      }
+    }
+    return null;
+  }
+
+  if (req.method === 'GET') {
+    const hit = await findAsset();
+    if (!hit) return respond(404, { ok: false, error: 'Asset not found.' });
+    const ct = (hit.rec.metadata && hit.rec.metadata.contentType) || 'image/jpeg';
+    return new Response(hit.rec.value, {
+      status: 200,
+      headers: {
+        'Content-Type': ct,
+        'Cache-Control': 'private, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    });
+  }
+
+  if (req.method === 'DELETE') {
+    const hit = await findAsset();
+    if (!hit) return respond(404, { ok: false, error: 'Asset not found.' });
+    await kv.delete(hit.key);
+    return respond(200, { ok: true, deleted: assetId }, refreshHdr);
+  }
+
+  return respond(405, { ok: false, error: 'Method not allowed' });
+}
+
 // ---- User Feedback Submission (/api/feedback) & Admin-Only Inbox (/api/admin/feedback) ----
 const FEEDBACK_KEY = 'feedback/items.json';
 const FEEDBACK_TYPES = ['suggestion', 'bug', 'question', 'praise'];
@@ -2010,6 +2112,8 @@ export default {
     if (p === '/api/admin/users') return handleAdminUsers(request, env);
     if (p === '/api/admin/feedback') return handleAdminFeedback(request, env);
     if (p === '/api/feedback') return handleFeedbackSubmit(request, env);
+    const assetMatch = p.match(/^\/api\/assets(?:\/([^/]+))?$/);
+    if (assetMatch) return handleAssets(request, env, assetMatch[1] || null);
 
     // App data & AI endpoints (session-cookie protected)
     const renderMatch = p.match(/^\/api\/projects\/([^/]+)\/renders(?:\/([^/]+))?$/);

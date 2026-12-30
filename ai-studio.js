@@ -826,20 +826,35 @@
 
     document.getElementById('imp-place').onclick = function() {
       var data = readFormDef();
-      var added = Planner.addItem({
-        customDef: data.def,
-        aiAnalysis: data.def.aiAnalysis,
-        referencePhoto: data.def.referencePhoto,
-        colors: data.def.colors
-      });
-      if (added) {
-        addLog('Placed 3D "' + added.name + '" (' + added.w + '"×' + added.d + '"×' + added.h + '").');
-        if (TV.showToast) TV.showToast('Placed sculpted 3D ' + added.name);
-      }
+      var btnPlace = this;
+      btnPlace.disabled = true;
+      // Offload the reference photo to a KV asset first so project JSON & Undo snapshots stay featherweight
+      var refUp = (TV.Assets && TV.Assets.upload) ? TV.Assets.upload(data.def.referencePhoto) : Promise.resolve(data.def.referencePhoto);
+      refUp.then(function(refPhoto) {
+        data.def.referencePhoto = refPhoto || data.def.referencePhoto;
+        var added = Planner.addItem({
+          customDef: data.def,
+          aiAnalysis: data.def.aiAnalysis,
+          referencePhoto: data.def.referencePhoto,
+          colors: data.def.colors
+        });
+        if (added) {
+          addLog('Placed 3D "' + added.name + '" (' + added.w + '"×' + added.d + '"×' + added.h + '").');
+          if (TV.showToast) TV.showToast('Placed sculpted 3D ' + added.name);
+        }
+      }).finally(function() { btnPlace.disabled = false; });
     };
 
     document.getElementById('imp-save').onclick = function() {
       var data = readFormDef();
+      var refUpS = (TV.Assets && TV.Assets.upload) ? TV.Assets.upload(data.def.referencePhoto) : Promise.resolve(data.def.referencePhoto);
+      refUpS.then(function(refPhoto) {
+        data.def.referencePhoto = refPhoto || data.def.referencePhoto;
+        saveImportedCustom(data);
+      });
+    };
+
+    function saveImportedCustom(data) {
       var saved = Catalog.addCustomItem(data.def);
       if (saved) {
         Planner.refreshCatalog();
@@ -1618,6 +1633,21 @@
     var moodName = (lockObj.structured && lockObj.structured.mood) || 'studio';
     var moodLabel = (lockObj.structured && lockObj.structured.moodLabel) || moodName;
     var refItems = Array.isArray(lockObj.referenceItems) ? lockObj.referenceItems.slice(0, 3) : [];
+
+    // v38: reference photos may be lightweight /api/assets/<id> KV refs — resolve to image bytes before sending to Gemini
+    var resolveRefs = (TV.Assets && TV.Assets.resolveRefItems) ? TV.Assets.resolveRefItems(refItems) : Promise.resolve(refItems);
+    setBusy(true, 'Preparing reference photos...');
+    resolveRefs.then(function(resolved) {
+      setBusy(false);
+      refItems = resolved;
+      runConceptRender();
+    }, function() {
+      setBusy(false);
+      runConceptRender();
+    });
+    return;
+
+    function runConceptRender() {
     var imgs = [snapshot]
       .concat(refItems.map(function(ri) { return ri.photoDataUrl; }))
       .concat(attachments.map(function(a) { return a.dataUrl; }));
@@ -1702,6 +1732,7 @@
     }).finally(function() {
       setBusy(false);
     });
+    }
   }
 
   // ---- Settings Modal ----

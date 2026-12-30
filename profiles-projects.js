@@ -8,9 +8,6 @@
 
   var ACTIVE_PROFILE_KEY = 'timms_vision_active_profile_v1';
   var LOCAL_PROFILES_KEY = 'timms_vision_profiles_store_v1';
-  var AI_SETTINGS_KEY = 'timms_vision_ai_settings_v1';
-
-  var PROFILE_COLORS = ['#38bdf8', '#f472b6', '#34d399', '#f59e0b', '#a78bfa', '#fb7185'];
 
   // Auth & ?setup= / ?join= / ?code= handling is now owned by auth-ui.js (HttpOnly session cookies)
 
@@ -36,18 +33,6 @@
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40) || ('user-' + Date.now());
-  }
-
-  function getSavedAuth() {
-    try {
-      var s = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || 'null');
-      return {
-        passcode: (s && s.passcode) ? String(s.passcode).trim() : '',
-        inviteToken: (s && s.inviteToken) ? String(s.inviteToken).trim() : ''
-      };
-    } catch (e) {
-      return { passcode: '', inviteToken: '' };
-    }
   }
 
   function defaultPorchProject() {
@@ -286,11 +271,18 @@
   function syncProfileToCloud(showNotify) {
     if (!activeProfile) return Promise.resolve();
     snapshotCurrentProjectIntoProfile();
-    return callCloud({
-      action: 'save_profile',
-      profileId: activeProfile.id,
-      profile: activeProfile
+    // v38: Offload any remaining inline data:image swatches / reference photos to dedicated KV asset keys before saving
+    var profRef = activeProfile;
+    var preSave = (cloudMode !== 'local' && TV.Assets && TV.Assets.migrateDeep) ? TV.Assets.migrateDeep(profRef) : Promise.resolve(0);
+    return preSave.catch(function() { return 0; }).then(function() {
+      if (activeProfile !== profRef) return { ok: false, status: 0, data: null, skipped: true };
+      return callCloud({
+        action: 'save_profile',
+        profileId: activeProfile.id,
+        profile: activeProfile
+      });
     }).then(function(res) {
+      if (res && res.skipped) return;
       if (res.ok && res.data && res.data.ok) {
         cloudMode = 'cloud';
         userRole = res.data.role || userRole;
@@ -432,6 +424,17 @@
       if (prof.projects[i].id === prof.activeProjectId) { targetProj = prof.projects[i]; break; }
     }
     applyProjectToScene(targetProj || prof.projects[0], silent);
+
+    // v38 Zero-Data-Loss KV Migration: legacy inline base64 swatches / v35 reference photos render as-is,
+    // then get offloaded to dedicated asset:<userId>:<id> keys in the background and re-saved as tiny refs.
+    if (cloudMode === 'cloud' && TV.Assets && TV.Assets.migrateDeep) {
+      TV.Assets.migrateDeep(prof).then(function(changed) {
+        if (!changed || activeProfile !== prof) return;
+        var liveProj = getActiveProject();
+        if (liveProj && !isApplyingProject) applyProjectToScene(liveProj, true);
+        syncProfileToCloud(false);
+      }).catch(function() {});
+    }
   }
 
   function switchProfile(profileId, metaHint) {
@@ -486,392 +489,9 @@
     });
   }
 
-  function copyShareableSignupLink() {
-    callCloud({ action: 'mint_join' }).then(function(res) {
-      if (!res.ok || !res.data || !res.data.joinToken) {
-        if (TV.showToast) TV.showToast((res.data && res.data.error) || 'Could not generate signup link');
-        return;
-      }
-      var url = window.location.origin + window.location.pathname + '?join=' + encodeURIComponent(res.data.joinToken);
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(function() {
-          if (TV.showToast) TV.showToast('Copied shareable signup link!');
-        }).catch(function() {
-          window.prompt('Send this link to anyone to create their own private profile:', url);
-        });
-      } else {
-        window.prompt('Send this link to anyone to create their own private profile:', url);
-      }
-    }).catch(function() {
-      if (TV.showToast) TV.showToast('Signup links require live cloud deployment.');
-    });
-  }
-
-  function triggerPWAInstall() {
-    if (TV.Install && TV.Install.promptOrGuide) {
-      TV.Install.promptOrGuide();
-      return true;
-    }
-    return false;
-  }
-
-  function openJoinWelcomeModal(joinToken) {
-    var modal = document.getElementById('profile-modal');
-    if (!modal) return;
-    var alreadyInstalled = TV.Install && TV.Install.isInstalled && TV.Install.isInstalled();
-
-    modal.innerHTML =
-      '<div class="modal-card">' +
-        '<div class="modal-head">' +
-          '<h3>Welcome to Timms Vision</h3>' +
-          '<button class="icon-btn" id="join-close" title="Close">✕</button>' +
-        '</div>' +
-        '<div style="font-size:12px;color:var(--muted);line-height:1.45;margin-bottom:10px;">' +
-          'Create your own private profile to design the porch (included as your starter project) or build custom 3D rooms. Your projects stay private to you.' +
-        '</div>' +
-        '<div class="door-cfg-row"><label>Your Name</label>' +
-          '<input type="text" class="text-input" id="join-name" placeholder="e.g. Sarah, Jake..." autocomplete="given-name" />' +
-        '</div>' +
-        '<div class="door-cfg-row"><label>ZIP Code <span style="opacity:0.7;">(optional — for local electrical codes)</span></label>' +
-          '<input type="text" class="text-input" id="join-zip" placeholder="e.g. 43215" maxlength="5" inputmode="numeric" />' +
-        '</div>' +
-        '<div class="color-row" style="margin:6px 0 10px;"><span>Profile Color</span>' +
-          '<input type="color" id="join-color" value="#34d399" />' +
-        '</div>' +
-        '<div id="join-err" class="warn-pill severe" style="display:none;margin-bottom:8px;"></div>' +
-        '<div class="mini-row">' +
-          '<button class="mini-btn primary" id="join-submit">Create My Profile &amp; Start</button>' +
-        '</div>' +
-        (!alreadyInstalled
-          ? '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
-              '<div class="mini-row"><button class="mini-btn" id="join-install-btn">📲 Download as App (iPhone / Android / PC / Mac)</button></div>' +
-            '</div>'
-          : '') +
-      '</div>';
-
-    modal.classList.add('show');
-    var nameInp = document.getElementById('join-name');
-    setTimeout(function() { if (nameInp) nameInp.focus(); }, 60);
-    document.getElementById('join-close').onclick = function() {
-      try { sessionStorage.removeItem(PENDING_JOIN_KEY); } catch (e) {}
-      modal.classList.remove('show');
-    };
-    var instBtn = document.getElementById('join-install-btn');
-    if (instBtn) instBtn.onclick = function() { triggerPWAInstall(); };
-
-    function doJoin() {
-      var name = nameInp.value.trim();
-      var color = document.getElementById('join-color').value || '#34d399';
-      var zipInp = document.getElementById('join-zip');
-      var zipCode = zipInp ? zipInp.value.replace(/\D/g, '').slice(0, 5) : '';
-      var errEl = document.getElementById('join-err');
-      if (!name) {
-        errEl.textContent = 'Please enter your name to create your profile.';
-        errEl.style.display = 'block';
-        return;
-      }
-      var btn = document.getElementById('join-submit');
-      btn.disabled = true;
-      btn.textContent = 'Creating profile...';
-      errEl.style.display = 'none';
-
-      fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'join_profile', joinToken: joinToken, name: name, color: color, zipCode: zipCode })
-      }).then(function(r) {
-        return r.json().catch(function() { return null; }).then(function(d) { return { ok: r.ok, data: d }; });
-      }).then(function(res) {
-        if (!res.ok || !res.data || !res.data.ok || !res.data.inviteToken) {
-          throw new Error((res.data && res.data.error) || 'Could not create profile. Please check your invite link.');
-        }
-        // Save personal member invite token (and clear any admin passcode)
-        var aiSet = {};
-        try { aiSet = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || '{}') || {}; } catch (e) {}
-        aiSet.inviteToken = res.data.inviteToken;
-        aiSet.passcode = '';
-        localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSet));
-
-        cloudMode = 'cloud';
-        userRole = 'member';
-        memberProfileId = res.data.memberProfileId;
-        profileIndex = res.data.profiles || [{ id: memberProfileId, name: name, color: color }];
-        activateProfileObject(res.data.profile, true);
-        try { sessionStorage.removeItem(PENDING_JOIN_KEY); } catch (e) {}
-        modal.classList.remove('show');
-        if (TV.showToast) TV.showToast('Welcome, ' + name + '! Your private profile is ready.');
-      }).catch(function(err) {
-        errEl.textContent = err && err.message ? err.message : 'Signup failed.';
-        errEl.style.display = 'block';
-        btn.disabled = false;
-        btn.textContent = 'Create My Profile & Start';
-      });
-    }
-
-    document.getElementById('join-submit').onclick = doJoin;
-    nameInp.onkeydown = function(e) { if (e.key === 'Enter') { e.preventDefault(); doJoin(); } };
-  }
-
-  function copyPrivateInviteLink(pid, name, color) {
-    callCloud({ action: 'mint_invite', profileId: pid, name: name, color: color }).then(function(res) {
-      if (!res.ok || !res.data || !res.data.inviteToken) {
-        if (TV.showToast) TV.showToast((res.data && res.data.error) || 'Could not generate invite link');
-        return;
-      }
-      if (Array.isArray(res.data.profiles)) profileIndex = res.data.profiles;
-      var url = window.location.origin + window.location.pathname + '?invite=' + encodeURIComponent(res.data.inviteToken);
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(function() {
-          if (TV.showToast) TV.showToast('Copied private invite link for "' + (name || pid) + '"!');
-        }).catch(function() {
-          window.prompt('Send this private invite link to ' + (name || pid) + ':', url);
-        });
-      } else {
-        window.prompt('Send this private invite link to ' + (name || pid) + ':', url);
-      }
-    }).catch(function() {
-      if (TV.showToast) TV.showToast('Private invite links require live cloud deployment.');
-    });
-  }
-
-  // ---- Profile Modal (#profile-modal) — Strict Admin vs Private Member View ----
-  function openProfileModal() {
-    var modal = document.getElementById('profile-modal');
-    if (!modal || !activeProfile) return;
-
-    var syncLabel = cloudMode === 'cloud'
-      ? '<span style="color:#4ade80;">☁ Cloud Synced</span>'
-      : cloudMode === 'locked'
-        ? '<span style="color:#fbbf24;">🔒 Local Only (Open your invite link for cloud sync)</span>'
-        : '<span style="color:#38bdf8;">💾 Saved Locally</span>';
-
-    // Non-Admin (Member or Unauthenticated Local): NEVER show other profiles!
-    if (userRole !== 'admin') {
-      var myAuth = getSavedAuth();
-      var hasPersonalLink = userRole === 'member' && !!myAuth.inviteToken;
-      var isInstalled = TV.Install && TV.Install.isInstalled && TV.Install.isInstalled();
-
-      modal.innerHTML =
-        '<div class="modal-card">' +
-          '<div class="modal-head">' +
-            '<h3>My Profile</h3>' +
-            '<button class="icon-btn" id="prof-close">✕</button>' +
-          '</div>' +
-          '<div style="display:flex;align-items:center;gap:10px;padding:10px;background:rgba(30,41,59,0.75);border:1px solid var(--panel-border);border-radius:8px;margin-bottom:10px;">' +
-            '<span class="profile-dot" style="background:' + escHtml(activeProfile.color || '#38bdf8') + ';width:14px;height:14px;"></span>' +
-            '<div>' +
-              '<div style="font-weight:700;font-size:14px;">' + escHtml(activeProfile.name) + '</div>' +
-              '<div style="font-size:11px;color:var(--muted);">Private workspace • ' + syncLabel + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div style="font-size:11px;color:var(--muted);line-height:1.4;margin-bottom:10px;">' +
-            'Your projects, furniture layouts, electrical plans, and custom items are private to your profile.' +
-          '</div>' +
-          '<div class="door-cfg-row" style="margin-bottom:10px;"><label>ZIP Code (for local electrical &amp; NEC codes)</label>' +
-            '<div class="mini-row" style="margin-top:2px;">' +
-              '<input type="text" class="text-input" id="prof-zip-inp" value="' + escHtml(activeProfile.zipCode || '') + '" placeholder="5-digit US ZIP (e.g. 43215)" maxlength="5" inputmode="numeric" />' +
-              '<button class="mini-btn" id="btn-save-zip" style="flex:0 0 auto;">Save ZIP</button>' +
-            '</div>' +
-            (activeProfile.jurisdiction ? '<div style="font-size:10px;color:var(--accent);margin-top:3px;">⚡ ' + escHtml(activeProfile.jurisdiction) + '</div>' : '') +
-          '</div>' +
-          '<div class="mini-row">' +
-            '<button class="mini-btn primary" id="btn-rename-prof">Rename My Profile</button>' +
-            '<button class="mini-btn" id="btn-sync-prof">↻ Sync Now</button>' +
-          '</div>' +
-          (hasPersonalLink
-            ? '<div class="mini-row" style="margin-top:6px;"><button class="mini-btn" id="btn-copy-my-link">🔗 Copy My Personal Sign-In Link (Other Devices)</button></div>'
-            : '') +
-          (!isInstalled
-            ? '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
-                '<div class="mini-row"><button class="mini-btn primary" id="btn-install-pwa">📲 Download App (Phone / PC / Mac)</button></div>' +
-              '</div>'
-            : '') +
-        '</div>';
-
-      modal.classList.add('show');
-      document.getElementById('prof-close').onclick = function() { modal.classList.remove('show'); };
-      document.getElementById('btn-rename-prof').onclick = function() {
-        var next = window.prompt('Your display name:', activeProfile.name);
-        if (!next || !next.trim()) return;
-        activeProfile.name = next.trim().slice(0, 40);
-        profileIndex = [{ id: activeProfile.id, name: activeProfile.name, color: activeProfile.color }];
-        updateProfilePill();
-        syncProfileToCloud(true);
-        modal.classList.remove('show');
-      };
-      document.getElementById('btn-sync-prof').onclick = function() {
-        syncProfileToCloud(true);
-      };
-      var saveZipBtn = document.getElementById('btn-save-zip');
-      if (saveZipBtn) {
-        saveZipBtn.onclick = function() {
-          var z = (document.getElementById('prof-zip-inp').value || '').replace(/\D/g, '').slice(0, 5);
-          activeProfile.zipCode = z;
-          if (!z) activeProfile.jurisdiction = '';
-          syncProfileToCloud(true);
-          if (TV.Electrical && TV.Electrical.syncProfileZipUI) TV.Electrical.syncProfileZipUI();
-          if (TV.showToast) TV.showToast(z ? ('Saved ZIP ' + z + ' to your profile') : 'Cleared ZIP code');
-        };
-      }
-      var myLinkBtn = document.getElementById('btn-copy-my-link');
-      if (myLinkBtn && myAuth.inviteToken) {
-        myLinkBtn.onclick = function() {
-          var myUrl = window.location.origin + window.location.pathname + '?invite=' + encodeURIComponent(myAuth.inviteToken);
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(myUrl).then(function() {
-              if (TV.showToast) TV.showToast('Copied your personal sign-in link!');
-            }).catch(function() {
-              window.prompt('Bookmark or open on another device to access your profile:', myUrl);
-            });
-          } else {
-            window.prompt('Bookmark or open on another device to access your profile:', myUrl);
-          }
-        };
-      }
-      var pwaBtn = document.getElementById('btn-install-pwa');
-      if (pwaBtn) pwaBtn.onclick = function() { triggerPWAInstall(); };
-      return;
-    }
-
-    // Admin View (Montgomery): See & manage ALL profiles + mint private per-person invite links!
-    var rows = profileIndex.map(function(p) {
-      var isCur = activeProfile && activeProfile.id === p.id;
-      var isOwner = p.id === 'montgomery';
-      return (
-        '<div class="proj-card' + (isCur ? ' active' : '') + '" style="margin-bottom:6px;">' +
-          '<div class="proj-card-head">' +
-            '<div style="display:flex;align-items:center;gap:7px;min-width:0;">' +
-              '<span class="profile-dot" style="background:' + escHtml(p.color || '#38bdf8') + ';width:10px;height:10px;"></span>' +
-              '<span class="proj-card-title">' + escHtml(p.name) + (isOwner ? ' 👑' : '') + '</span>' +
-            '</div>' +
-            (isCur ? '<span class="proj-badge porch">Viewing</span>' : '') +
-          '</div>' +
-          '<div class="mini-row" style="margin-top:6px;">' +
-            (isCur ? '<button class="mini-btn" disabled>Active</button>' : '<button class="mini-btn primary" data-pact="switch" data-pid="' + escHtml(p.id) + '">Open</button>') +
-            (!isOwner ? '<button class="mini-btn" data-pact="invite" data-pid="' + escHtml(p.id) + '" data-pname="' + escHtml(p.name) + '" data-pcol="' + escHtml(p.color || '#38bdf8') + '">🔗 Private Invite</button>' : '') +
-            (!isOwner ? '<button class="mini-btn danger" data-pact="delete" data-pid="' + escHtml(p.id) + '" data-pname="' + escHtml(p.name) + '" style="flex:0 0 auto;">×</button>' : '') +
-          '</div>' +
-        '</div>'
-      );
-    }).join('');
-
-    modal.innerHTML =
-      '<div class="modal-card">' +
-        '<div class="modal-head">' +
-          '<h3>👑 Admin — User Profiles</h3>' +
-          '<button class="icon-btn" id="prof-close">✕</button>' +
-        '</div>' +
-        '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.4;">' +
-          'As Admin you can view all profiles and share either a <strong>Reusable Signup Link</strong> (lets anyone make their own private profile) or a per-person link.<br />' + syncLabel +
-        '</div>' +
-        '<div class="mini-row" style="margin-bottom:8px;">' +
-          '<button class="mini-btn primary" id="btn-copy-signup-link">📨 Copy Shareable Signup Link</button>' +
-        '</div>' +
-        '<div id="admin-prof-list" style="max-height:220px;overflow-y:auto;">' + rows + '</div>' +
-        '<div class="section-title" style="margin-top:10px;">Add Person &amp; Create Private Profile</div>' +
-        '<div class="mini-row">' +
-          '<input type="text" class="text-input" id="new-prof-name" placeholder="Name (e.g. Brother-in-Law)..." />' +
-          '<input type="color" id="new-prof-color" value="' + PROFILE_COLORS[profileIndex.length % PROFILE_COLORS.length] + '" style="width:34px;height:30px;border:1px solid var(--btn-border);border-radius:5px;background:none;cursor:pointer;" />' +
-          '<button class="mini-btn primary" id="btn-add-prof" style="flex:0 0 auto;">Add</button>' +
-        '</div>' +
-        '<div class="door-cfg-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--panel-border);"><label>ZIP Code for "' + escHtml(activeProfile.name) + '" (Local Electrical Codes)</label>' +
-          '<div class="mini-row" style="margin-top:2px;">' +
-            '<input type="text" class="text-input" id="admin-zip-inp" value="' + escHtml(activeProfile.zipCode || '') + '" placeholder="5-digit US ZIP (e.g. 43215)" maxlength="5" inputmode="numeric" />' +
-            '<button class="mini-btn" id="btn-admin-save-zip" style="flex:0 0 auto;">Save ZIP</button>' +
-          '</div>' +
-          (activeProfile.jurisdiction ? '<div style="font-size:10px;color:var(--accent);margin-top:3px;">⚡ ' + escHtml(activeProfile.jurisdiction) + '</div>' : '') +
-        '</div>' +
-        '<div class="mini-row" style="margin-top:8px;">' +
-          '<button class="mini-btn" id="btn-rename-prof">Rename "' + escHtml(activeProfile.name) + '"</button>' +
-          (!(TV.Install && TV.Install.isInstalled && TV.Install.isInstalled()) ? '<button class="mini-btn" id="btn-admin-install">📲 Download App</button>' : '') +
-        '</div>' +
-      '</div>';
-
-    modal.classList.add('show');
-    document.getElementById('prof-close').onclick = function() { modal.classList.remove('show'); };
-    var signupBtn = document.getElementById('btn-copy-signup-link');
-    if (signupBtn) signupBtn.onclick = copyShareableSignupLink;
-    var admZipBtn = document.getElementById('btn-admin-save-zip');
-    if (admZipBtn) admZipBtn.onclick = function() {
-      var z = (document.getElementById('admin-zip-inp').value || '').replace(/\D/g, '').slice(0, 5);
-      activeProfile.zipCode = z;
-      if (!z) activeProfile.jurisdiction = '';
-      syncProfileToCloud(true);
-      if (TV.Electrical && TV.Electrical.syncProfileZipUI) TV.Electrical.syncProfileZipUI();
-      if (TV.showToast) TV.showToast(z ? ('Saved ZIP ' + z + ' for ' + activeProfile.name) : 'Cleared ZIP code');
-    };
-    var admInstBtn = document.getElementById('btn-admin-install');
-    if (admInstBtn) admInstBtn.onclick = function() {
-      modal.classList.remove('show');
-      triggerPWAInstall();
-    };
-
-    document.getElementById('admin-prof-list').onclick = function(e) {
-      var btn = e.target.closest('button[data-pact]');
-      if (!btn) return;
-      var pact = btn.getAttribute('data-pact');
-      var pid = btn.getAttribute('data-pid');
-      var pname = btn.getAttribute('data-pname');
-      var pcol = btn.getAttribute('data-pcol');
-      if (pact === 'switch') {
-        modal.classList.remove('show');
-        switchProfile(pid).then(function() {
-          if (TV.showToast && activeProfile) TV.showToast('Viewing ' + activeProfile.name + '\'s profile');
-        });
-      } else if (pact === 'invite') {
-        copyPrivateInviteLink(pid, pname, pcol);
-      } else if (pact === 'delete') {
-        if (!window.confirm('Delete "' + pname + '" and revoke their private invite link?')) return;
-        profileIndex = profileIndex.filter(function(p) { return p.id !== pid; });
-        var st = loadLocalStore();
-        delete st.profiles[pid];
-        st.index = profileIndex.slice();
-        saveLocalStore(st);
-        callCloud({ action: 'delete_profile', profileId: pid }).then(function() {
-          if (TV.showToast) TV.showToast('Deleted "' + pname + '" and revoked invite');
-        }).catch(function() {});
-        if (activeProfile.id === pid) {
-          modal.classList.remove('show');
-          switchProfile('montgomery');
-        } else {
-          openProfileModal();
-        }
-      }
-    };
-
-    document.getElementById('btn-add-prof').onclick = function() {
-      var name = document.getElementById('new-prof-name').value.trim();
-      var color = document.getElementById('new-prof-color').value || '#34d399';
-      if (!name) {
-        if (TV.showToast) TV.showToast('Enter a name first');
-        return;
-      }
-      var id = slugifyId(name);
-      if (profileIndex.some(function(p) { return p.id === id; })) {
-        id = id + '-' + Math.floor(Math.random() * 90 + 10);
-      }
-      var meta = { id: id, name: name, color: color };
-      profileIndex.push(meta);
-      var fresh = makeInitialProfile(meta);
-      callCloud({ action: 'save_profile', profileId: id, profile: fresh }).then(function() {
-        openProfileModal();
-        if (TV.showToast) TV.showToast('Added "' + name + '" — click Private Invite to share!');
-      }).catch(function() {
-        openProfileModal();
-      });
-    };
-
-    document.getElementById('btn-rename-prof').onclick = function() {
-      var next = window.prompt('Rename profile:', activeProfile.name);
-      if (!next || !next.trim()) return;
-      activeProfile.name = next.trim().slice(0, 40);
-      for (var i = 0; i < profileIndex.length; i++) {
-        if (profileIndex[i].id === activeProfile.id) profileIndex[i].name = activeProfile.name;
-      }
-      updateProfilePill();
-      syncProfileToCloud(true);
-      modal.classList.remove('show');
-    };
+  // Legacy pre-v20 profile / invite modals were removed in v38 — account & admin tools live in auth-ui.js
+  function openAccountUI() {
+    if (TV.Auth && TV.Auth.openAccountModal) TV.Auth.openAccountModal();
   }
 
   // ---- Projects Tab UI (#tab-projects) ----
@@ -975,7 +595,7 @@
         '</div>' +
       '</div>';
 
-    document.getElementById('proj-switch-prof').onclick = openProfileModal;
+    document.getElementById('proj-switch-prof').onclick = openAccountUI;
     var wizBtn = document.getElementById('btn-open-wizard');
     if (wizBtn) wizBtn.onclick = function() { if (TV.ProjectWizard && TV.ProjectWizard.open) TV.ProjectWizard.open(); };
 
@@ -1233,7 +853,7 @@
   if (pillBtn) {
     pillBtn.addEventListener('click', function() {
       if (TV.Auth && TV.Auth.openAccountModal) TV.Auth.openAccountModal();
-      else openProfileModal();
+      else openAccountUI();
     });
   }
 
@@ -1361,7 +981,7 @@
   }
 
   TV.Projects = {
-    openProfileModal: openProfileModal,
+    openProfileModal: openAccountUI,
     switchProfile: switchProfile,
     buildPorch2Project: buildPorch2Project,
     copyFurnitureFromLegacyPorch: copyFurnitureFromLegacyPorch,

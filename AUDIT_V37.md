@@ -82,3 +82,13 @@ No user-facing controls were silently removed in v37; the following concrete fri
 1. **Extract `styles.css` from `index.html`:** Brings `index.html` down from 4,014 lines and makes UI iteration much faster.
 2. **Optional 3D Screenshot Attachment on `💬 Feedback` Reports:** Lets users attach a compressed view of whatever issue they hit straight into your Admin Feedback Inbox.
 3. **Eye-Level First-Person Walkthrough Mode:** Let homeowners walk smoothly through doorways and pocket doors at `64"` eye height across `My Porch 2.0` + connected rooms.
+
+---
+
+## 6. `v38` Completion Status
+All **Fix First** and **Remove / Simplify** items above were completed and verified in `v38`:
+- ✅ **Unified Opening Builder (`opening-builder.js`):** Consolidated single-room (`index.html`) and multi-room (`multi-room.js`) window/door/French-door/pocket-door mesh builders.
+- ✅ **WebGL Memory Disposal & Texture LRU (`electrical-engine.js`, `finish-library.js`, `index.html`):** Added recursive geometry/material disposal on rebuild/project switch and a 48-entry LRU eviction cap on `texCache`.
+- ✅ **KV Image Asset Offload (`worker.js`, `asset-store.js`, `profiles-projects.js`, `ai-studio.js`):** Added authenticated `POST/GET/DELETE /api/assets` endpoints (`asset:<userId>:<assetId>`, content-addressed SHA-256) with automatic legacy inline-blob migration on save and transparent resolution into `v25` Concept Render.
+- ✅ **Desktop & Mobile Declutter (`camera-bookmarks.js`, `index.html`, `placement-engine.js`):** Consolidated the 7 camera presets into `📷 Views` (mobile `#bottom-bar` now fits in 2 clean rows at `390×844`), removed duplicate `#furn-inspector` Undo/Redo buttons, made the top-right HUD hint room-aware and collapsible behind `?` on mobile, and fixed `Ctrl+Z` triggering the `Z` back-wall toggle.
+- ✅ **Dead Code & Repo Cleanup (`profiles-projects.js`, `netlify/`, `netlify.toml`, `sw.js`):** Removed ~390 lines of dead pre-v20 auth modal code, deleted the unused `netlify/` functions folder while preserving `netlify.toml` (`ignore = "exit 0"`), and bumped `sw.js` to `timms-vision-v39`.

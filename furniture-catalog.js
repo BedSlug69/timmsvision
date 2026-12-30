@@ -511,7 +511,7 @@
   function buildRug(w, d, h, c, isRound) {
     var g = new THREE.Group();
     var mat;
-    if (c && c.swatch && c.swatch.img && /^data:image\//.test(String(c.swatch.img))) {
+    if (c && c.swatch && c.swatch.img && /^(data:image\/|\/api\/assets\/)/.test(String(c.swatch.img))) {
       var rImg = new Image();
       var rTex = new THREE.Texture(rImg);
       if (c.swatch.fit === 'tile') {

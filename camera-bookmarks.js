@@ -56,8 +56,16 @@
   function updateToggleButton() {
     var btn = document.getElementById('btn-cam-views');
     if (!btn) return;
-    btn.textContent = bookmarks.length ? ('📷 Views (' + bookmarks.length + ')') : '📷 Views';
+    btn.innerHTML = '📷<span class="cam-lbl"> Views' + (bookmarks.length ? (' (' + bookmarks.length + ')') : '') + '</span>';
     btn.classList.toggle('highlight', isOpen);
+  }
+
+  // ---- Quick Camera Angles (moved from #bottom-bar into this popover in v38) ----
+  function quickAngles() {
+    var isCustom = !!(TV.room && TV.room.isCustomRoom);
+    return isCustom
+      ? [['hero', '3/4 Hero'], ['toward', 'Toward Back'], ['inside', 'Inside Out'], ['main', 'Front Wall'], ['door', 'Right Wall'], ['small', 'Left Wall'], ['top', 'Top-Down Plan']]
+      : [['hero', '3/4 Hero'], ['toward', 'Toward House'], ['inside', 'Inside Out'], ['main', 'Main Wall'], ['door', 'Door Wall'], ['small', 'Smaller Wall'], ['top', 'Top-Down Plan']];
   }
 
   function renderPopover() {
@@ -88,11 +96,19 @@
       : '<div style="font-size:11px;color:var(--muted);padding:4px 2px;">Save up to 6 angles for consistent Before/After renders &amp; walkthroughs.</div>';
 
     var atCap = bookmarks.length >= MAX_BOOKMARKS;
+    var qa = quickAngles();
     pop.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
-        '<strong style="font-size:11.5px;color:var(--accent);">📷 Saved Camera Views (' + bookmarks.length + '/' + MAX_BOOKMARKS + ')</strong>' +
+        '<strong style="font-size:11.5px;color:var(--accent);">📷 Camera Views</strong>' +
         '<button class="icon-btn" id="cb-close" style="padding:1px 6px;font-size:12px;">✕</button>' +
       '</div>' +
+      '<div class="cb-section-title">Quick Angles</div>' +
+      '<div class="qa-grid" id="cb-qa-grid">' +
+        qa.map(function(a, i) {
+          return '<button class="qa-btn' + (i === qa.length - 1 ? ' wide' : '') + '" data-qa="' + a[0] + '">' + escHtml(a[1]) + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div class="cb-section-title">Saved Views (' + bookmarks.length + '/' + MAX_BOOKMARKS + ')</div>' +
       '<div style="display:flex;gap:4px;margin-bottom:5px;">' +
         '<input type="text" class="text-input" id="cb-name-inp" placeholder="e.g. Vanity Elevation..." style="flex:1;padding:4px 6px;font-size:11px;"' + (atCap ? ' disabled' : '') + ' />' +
         '<button class="mini-btn primary" id="cb-save-btn" style="flex:0 0 auto;padding:4px 8px;font-size:11px;"' + (atCap ? ' disabled' : '') + '>+ Save</button>' +
@@ -108,6 +124,16 @@
       isOpen = false;
       renderPopover();
     };
+    var qaGrid = document.getElementById('cb-qa-grid');
+    if (qaGrid) {
+      qaGrid.onclick = function(e) {
+        var b = e.target.closest('[data-qa]');
+        if (!b || !TV.setPreset) return;
+        TV.setPreset(b.getAttribute('data-qa'));
+        // On phones, close after jumping so the 3D view is unobstructed
+        if (window.innerWidth <= 640) { isOpen = false; renderPopover(); }
+      };
+    }
     document.getElementById('cb-inc-env').onchange = function() {
       includeEnv = this.checked;
     };
@@ -169,6 +195,10 @@
     btn.dataset.cbBound = '1';
     btn.addEventListener('click', function() {
       isOpen = !isOpen;
+      if (isOpen) {
+        var lk = document.getElementById('lock-popover');
+        if (lk) lk.classList.remove('show');
+      }
       renderPopover();
     });
   }
@@ -184,6 +214,9 @@
 
   bindButton();
   renderPopover();
+  if (TV.onRoomChange) {
+    TV.onRoomChange(function() { if (isOpen) renderPopover(); });
+  }
 
   TV.CameraBookmarks = {
     exportState: exportState,

@@ -355,7 +355,7 @@
     var btn = document.getElementById('btn-measure-mode');
     if (btn) {
       btn.classList.toggle('highlight', measureMode);
-      btn.textContent = measureMode ? '📏 Measuring (Done)' : '📏 Measure';
+      btn.innerHTML = measureMode ? '📏<span class="cam-lbl"> Measuring (Done)</span>' : '📏<span class="cam-lbl"> Measure</span>';
     }
     if (!hud) return;
     if (!measureMode && !measurements.length) {

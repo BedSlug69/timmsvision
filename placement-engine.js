@@ -1292,10 +1292,6 @@
       '<div class="mini-row">' +
         '<button class="mini-btn" id="insp-dup">Duplicate</button>' +
         '<button class="mini-btn danger" id="insp-del"' + disAttr + '>Delete</button>' +
-      '</div>' +
-      '<div class="mini-row">' +
-        '<button class="mini-btn" id="insp-undo"' + ((TV.room && TV.room.isCustomRoom && TV.History ? TV.History.canUndo() : undoStack.length > 0) ? '' : ' disabled') + '>Undo</button>' +
-        '<button class="mini-btn" id="insp-redo"' + ((TV.room && TV.room.isCustomRoom && TV.History ? TV.History.canRedo() : redoStack.length > 0) ? '' : ' disabled') + '>Redo</button>' +
       '</div>';
 
     document.getElementById('insp-close').onclick = function() { selectItem(null); };
@@ -1602,12 +1598,7 @@
       if (isItemLocked(item)) { TV.History && TV.History.notifyLockedToast(); return; }
       removeItem(item.id);
     };
-    document.getElementById('insp-undo').onclick = function() {
-      if (TV.room && TV.room.isCustomRoom && TV.History) TV.History.undo(); else undo();
-    };
-    document.getElementById('insp-redo').onclick = function() {
-      if (TV.room && TV.room.isCustomRoom && TV.History) TV.History.redo(); else redo();
-    };
+    // v38: per-inspector Undo/Redo removed — the global ↶ / ↷ toolbar (history-manager.js) + Ctrl+Z / Ctrl+Y handle everything
   }
 
   function matchAllHardware(metalKey) {
@@ -1862,8 +1853,12 @@
       prefs.masoniteSwing = this.value; savePrefs(); rebuildDoorSwings(); updateSelectionHelper(); renderInspector();
     });
 
-    document.getElementById('btn-undo').addEventListener('click', undo);
-    document.getElementById('btn-redo').addEventListener('click', redo);
+    document.getElementById('btn-undo').addEventListener('click', function() {
+      if (TV.room && TV.room.isCustomRoom && TV.History) TV.History.undo(); else undo();
+    });
+    document.getElementById('btn-redo').addEventListener('click', function() {
+      if (TV.room && TV.room.isCustomRoom && TV.History) TV.History.redo(); else redo();
+    });
     document.getElementById('btn-clear-room').addEventListener('click', function() {
       if (!items.length) return;
       clearAll();

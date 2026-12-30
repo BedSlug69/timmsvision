@@ -95,11 +95,34 @@
     'natural-wood': { label: 'Natural Wood',       hex: '#b88b58', style: 'wood' }
   };
 
-  // ---- Cached Procedural Texture Generators ----
+  // ---- Cached Procedural Texture Generators (LRU-capped to protect mobile GPU memory) ----
   var texCache = {};
+  var texOrder = [];
+  var TEX_CACHE_MAX = 48;
+
+  function touchKey(key) {
+    var i = texOrder.indexOf(key);
+    if (i >= 0) texOrder.splice(i, 1);
+    texOrder.push(key);
+  }
+
+  function cachePut(key, tex) {
+    tex.userData = tex.userData || {};
+    tex.userData.cached = true; // Room rebuild disposal skips cached textures; LRU owns their lifecycle
+    texCache[key] = tex;
+    touchKey(key);
+    while (texOrder.length > TEX_CACHE_MAX) {
+      var oldKey = texOrder.shift();
+      var old = texCache[oldKey];
+      delete texCache[oldKey];
+      // Safe: three.js transparently re-uploads a disposed texture if a live material still references it
+      if (old && old.dispose) old.dispose();
+    }
+    return tex;
+  }
 
   function getCached(key, size, drawFn, repX, repY) {
-    if (texCache[key]) return texCache[key];
+    if (texCache[key]) { touchKey(key); return texCache[key]; }
     var cv = document.createElement('canvas');
     cv.width = size; cv.height = size;
     var ctx = cv.getContext('2d');
@@ -108,23 +131,21 @@
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repX || 1, repY || 1);
-    texCache[key] = tex;
-    return tex;
+    return cachePut(key, tex);
   }
 
   function getSwatchTexture(dataUrl, repX, repY) {
     if (!dataUrl) return null;
     var key = 'sw_' + dataUrl.length + '_' + dataUrl.slice(-24) + '_' + (repX || 1) + '_' + (repY || 1);
-    if (texCache[key]) return texCache[key];
+    if (texCache[key]) { touchKey(key); return texCache[key]; }
     var img = new Image();
     var tex = new THREE.Texture(img);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repX || 1, repY || 1);
     img.onload = function() { tex.needsUpdate = true; };
-    img.src = dataUrl;
-    texCache[key] = tex;
-    return tex;
+    img.src = dataUrl; // Works for legacy inline data: URLs AND /api/assets/<id> KV asset references
+    return cachePut(key, tex);
   }
 
   function getWoodGrainTex() {

@@ -607,19 +607,14 @@
         recs.forEach(function(rec) {
           var op = rec.op;
           var L = rec.lay;
-          var ow = L.ow, oh = op.alignHeaderToLaser ? Math.min(r.h - 4, Math.max(L.oh, 84)) : L.oh, sy = L.sy, ox = L.ox;
+          var OB = window.TVOpeningBuilder;
+          var ow = L.ow, oh = OB.effectiveHeight(op, L.oh, r.h), sy = L.sy, ox = L.ox;
           var cy = sy + oh / 2;
-          var cas = 2.6;
           var og = new THREE.Group();
+          var geo = { ow: ow, oh: oh, sy: sy, ox: ox, cy: cy };
 
-          // Casing on this room's side
-          var casTop = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2, cas, 0.6), mTrim3D);
-          casTop.position.set(ox, sy + oh + cas / 2, 0.3);
-          var casL = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, 0.6), mTrim3D);
-          casL.position.set(ox - ow / 2 - cas / 2, cy, 0.3);
-          var casR = new THREE.Mesh(new THREE.BoxGeometry(cas, oh, 0.6), mTrim3D);
-          casR.position.set(ox + ow / 2 + cas / 2, cy, 0.3);
-          og.add(casTop, casL, casR);
+          // Casing on this room's side (shared opening-builder.js)
+          OB.buildCasing(og, geo, mTrim3D);
 
           if (rec.isMirror) {
             // Mirrored side only needs its casing trim (door slab, jambs & threshold are rendered by the primary side)
@@ -630,9 +625,7 @@
           // Primary opening: selectable if on the Active Room!
           if (r.id === activeRoomId && rec.idx >= 0) {
             og.userData = { roomEdit: 'opening', idx: rec.idx, wall: ws.name, ox: ox, maxOff: L.maxOff, roomId: r.id };
-            var pick = new THREE.Mesh(new THREE.PlaneGeometry(ow + cas * 2, oh + cas), mPick);
-            pick.position.set(ox, sy + (oh + cas) / 2, 0.5);
-            og.add(pick);
+            OB.buildPickTarget(og, geo, mPick);
             h.customEditTargets.openings[rec.idx] = og;
           }
 
@@ -662,111 +655,11 @@
             og.add(thresh);
           }
 
-          var dirZ = op.swing === 'out' ? -1 : 1;
-          if (op.type === 'window') {
-            var sill = new THREE.Mesh(new THREE.BoxGeometry(ow + cas * 2 + 1.5, 1.4, 1.4), mTrim3D);
-            sill.position.set(ox, sy - 0.7, 0.6);
-            var wfT = 1.3;
-            var wfTop = new THREE.Mesh(new THREE.BoxGeometry(ow, wfT, 1.2), mWinFrame);
-            wfTop.position.set(ox, sy + oh - wfT / 2, 0.12);
-            var wfBot = new THREE.Mesh(new THREE.BoxGeometry(ow, wfT, 1.2), mWinFrame);
-            wfBot.position.set(ox, sy + wfT / 2, 0.12);
-            var wfL = new THREE.Mesh(new THREE.BoxGeometry(wfT, oh, 1.2), mWinFrame);
-            wfL.position.set(ox - ow / 2 + wfT / 2, cy, 0.12);
-            var wfR = new THREE.Mesh(new THREE.BoxGeometry(wfT, oh, 1.2), mWinFrame);
-            wfR.position.set(ox + ow / 2 - wfT / 2, cy, 0.12);
-            var gl = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), mWinGlass);
-            gl.position.set(ox, cy, 0);
-            og.add(sill, wfTop, wfBot, wfL, wfR, gl);
-            var wStM = op.winStyle || 'grid';
-            if (wStM === 'slider') {
-              var mVsM = new THREE.Mesh(new THREE.BoxGeometry(1.25, oh - wfT * 2, 0.9), mWinFrame);
-              mVsM.position.set(ox, cy, 0.12);
-              og.add(mVsM);
-            } else if (wStM === 'single-hung') {
-              var mHsM = new THREE.Mesh(new THREE.BoxGeometry(ow - wfT * 2, 1.25, 0.9), mWinFrame);
-              mHsM.position.set(ox, cy, 0.12);
-              og.add(mHsM);
-            } else {
-              var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
-              mH.position.set(ox, cy, 0.1);
-              var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
-              mV.position.set(ox, cy, 0.1);
-              og.add(mH, mV);
-            }
-          } else if (op.type === 'pocket-door') {
-            // Partially open sliding pocket door slab tucked 55% into the wall cavity (zero floor swing arc!)
-            var pdH = Math.max(20, oh - finFloorY - 0.5);
-            var visW = ow * 0.46;
-            var slabZ = wallDepth > 0.4 ? (-wallDepth / 2) : -0.6;
-            var pSlab = new THREE.Mesh(new THREE.BoxGeometry(visW, pdH, 1.4), mDoorSlab);
-            pSlab.position.set(ox - ow / 2 + visW / 2, finFloorY + pdH / 2, slabZ);
-            var edgePull = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.2, 1.7), h.matHandle);
-            edgePull.position.set(ox - ow / 2 + visW - 0.5, 36, slabZ);
-            og.add(pSlab, edgePull);
-          } else if (op.type === 'french-door') {
-            var fz = wallDepth > 0.4 ? -wallDepth / 2 : 0;
-            var leafWM = ow / 2;
-            var fStM = 3.0, fRBM = 6.5, fRTM = 3.2;
-            for (var fSM = 0; fSM < 2; fSM++) {
-              var lxM = ox + (fSM === 0 ? -leafWM / 2 : leafWM / 2);
-              var glWM = Math.max(6, leafWM - fStM * 2 - 0.4);
-              var glHM = Math.max(12, oh - fRBM - fRTM);
-              var glYM = fRBM + glHM / 2;
-              var rbM = new THREE.Mesh(new THREE.BoxGeometry(leafWM - 0.4, fRBM, 1.6), mWinFrame); rbM.position.set(lxM, fRBM / 2, fz);
-              var rtM = new THREE.Mesh(new THREE.BoxGeometry(leafWM - 0.4, fRTM, 1.6), mWinFrame); rtM.position.set(lxM, oh - fRTM / 2, fz);
-              var slLM = new THREE.Mesh(new THREE.BoxGeometry(fStM, glHM, 1.6), mWinFrame); slLM.position.set(lxM - leafWM / 2 + fStM / 2 + 0.2, glYM, fz);
-              var slRM = new THREE.Mesh(new THREE.BoxGeometry(fStM, glHM, 1.6), mWinFrame); slRM.position.set(lxM + leafWM / 2 - fStM / 2 - 0.2, glYM, fz);
-              var fglM = new THREE.Mesh(new THREE.PlaneGeometry(glWM, glHM), mWinGlass); fglM.position.set(lxM, glYM, fz);
-              og.add(rbM, rtM, slLM, slRM, fglM);
-              for (var mvM = 1; mvM <= 2; mvM++) {
-                var mvBM = new THREE.Mesh(new THREE.BoxGeometry(0.7, glHM, 0.9), mWinFrame);
-                mvBM.position.set(lxM - glWM / 2 + (glWM * mvM) / 3, glYM, fz);
-                og.add(mvBM);
-              }
-              for (var mhM = 1; mhM <= 2; mhM++) {
-                var mhBM = new THREE.Mesh(new THREE.BoxGeometry(glWM, 0.7, 0.9), mWinFrame);
-                mhBM.position.set(lxM, fRBM + (glHM * mhM) / 3, fz);
-                og.add(mhBM);
-              }
-            }
-            h.addSwingArc(og, ox - ow / 2, 1, dirZ, ow / 2, finFloorY);
-            h.addSwingArc(og, ox + ow / 2, -1, dirZ, ow / 2, finFloorY);
-          } else if (op.type === 'door') {
-            var dH = Math.max(20, oh - finFloorY - 0.3);
-            var hingeRight = op.hinge === 'right';
-            if (rec.sharedRec) {
-              var piv = new THREE.Group();
-              piv.position.set(hingeRight ? (ox + ow / 2 - 0.4) : (ox - ow / 2 + 0.4), finFloorY, dirZ > 0 ? 0.2 : (-wallDepth - 0.2));
-              piv.rotation.y = (hingeRight ? 1 : -1) * (dirZ > 0 ? 0.72 : -0.72);
-              var sOpen = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.8, dH, 1.4), mDoorSlab);
-              sOpen.position.set(hingeRight ? -(ow - 0.8) / 2 : (ow - 0.8) / 2, dH / 2, 0);
-              var kn = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), h.matHandle);
-              kn.position.set(hingeRight ? -(ow - 4.2) : (ow - 4.2), 36 - finFloorY, 1.1);
-              piv.add(sOpen, kn);
-              og.add(piv);
-            } else if (op.doorStyle === 'full-lite') {
-              var flStM = 4.0, flBM = 8.0, flTM = 5.0;
-              var flGlWM = Math.max(8, ow - flStM * 2 - 0.4);
-              var flGlHM = Math.max(18, dH - flBM - flTM);
-              var flGlYM = finFloorY + flBM + flGlHM / 2;
-              var dBotM = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flBM, 1.6), mDoorSlab); dBotM.position.set(ox, finFloorY + flBM / 2, 0);
-              var dTopM = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flTM, 1.6), mDoorSlab); dTopM.position.set(ox, finFloorY + dH - flTM / 2, 0);
-              var dSLM = new THREE.Mesh(new THREE.BoxGeometry(flStM, flGlHM, 1.6), mDoorSlab); dSLM.position.set(ox - ow / 2 + flStM / 2 + 0.2, flGlYM, 0);
-              var dSRM = new THREE.Mesh(new THREE.BoxGeometry(flStM, flGlHM, 1.6), mDoorSlab); dSRM.position.set(ox + ow / 2 - flStM / 2 - 0.2, flGlYM, 0);
-              var dGlM = new THREE.Mesh(new THREE.PlaneGeometry(flGlWM, flGlHM), mWinGlass); dGlM.position.set(ox, flGlYM, 0);
-              var knobF = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), h.matHandle);
-              knobF.position.set(hingeRight ? (ox - ow / 2 + 3.5) : (ox + ow / 2 - 3.5), 36, 1.2 * dirZ);
-              og.add(dBotM, dTopM, dSLM, dSRM, dGlM, knobF);
-            } else {
-              var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, dH, 1.4), mDoorSlab);
-              slab.position.set(ox, finFloorY + dH / 2, 0);
-              var knob = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), h.matHandle);
-              knob.position.set(hingeRight ? (ox - ow / 2 + 3.5) : (ox + ow / 2 - 3.5), 36, 1.2 * dirZ);
-              og.add(slab, knob);
-            }
-            h.addSwingArc(og, hingeRight ? (ox + ow / 2) : (ox - ow / 2), hingeRight ? -1 : 1, dirZ, ow, finFloorY);
-          }
+          OB.buildBody(og, op, geo, {
+            mTrim3D: mTrim3D, mWinFrame: mWinFrame, mWinGlass: mWinGlass, mDoorSlab: mDoorSlab,
+            matHandle: h.matHandle, addSwingArc: h.addSwingArc, finFloorY: finFloorY,
+            wallDepth: wallDepth, sharedSwing: !!rec.sharedRec, pocketZ: -0.6
+          });
           wg.add(og);
         });
 
