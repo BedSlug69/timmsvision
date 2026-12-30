@@ -126,6 +126,9 @@
   function notifyChanged() {
     renderElectricSummary();
     if (TV.Moods && TV.Moods.refreshLamps) TV.Moods.refreshLamps();
+    if (TV.History && TV.History.commit && !(TV.History.isRestoring && TV.History.isRestoring())) {
+      TV.History.commit('Edit Electrical');
+    }
     if (TV.Projects && TV.Projects.scheduleAutoSave) {
       TV.Projects.scheduleAutoSave();
     }
@@ -1019,6 +1022,10 @@
     },
     onMove: function(cx, cy) {
       if (!dragDev) return;
+      if (dragDev.locked) {
+        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+        return;
+      }
       var rect = TV.dom.getBoundingClientRect();
       ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
@@ -1143,26 +1150,46 @@
     }).join('');
 
     var isConnecting = connectFromId === dev.id;
+    var eLocked = !!dev.locked;
+    var disE = eLocked ? ' disabled' : '';
 
     el.innerHTML =
       '<button class="close-ins" id="e-insp-close" title="Deselect">×</button>' +
-      '<h4>⚡ ' + escHtml(dev.label) + '</h4>' +
+      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-right:20px;">' +
+        '<h4 style="margin:0;">⚡ ' + escHtml(dev.label) + '</h4>' +
+        (eLocked ? '<span class="locked-pill">🔒 Locked</span>' : '') +
+      '</div>' +
       '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">' +
         (hostRoomI && suiteRoomsI.length >= 2 ? ('<strong style="color:#7dd3fc;">' + escHtml(hostRoomI.name) + '</strong> • ') : '') +
         'Pos: X ' + Math.round(dev.x) + '" / Z ' + Math.round(dev.z) + '"' +
       '</div>' +
-      '<div class="door-cfg-row"><label>Label</label><input type="text" class="text-input" id="e-insp-label" value="' + escHtml(dev.label) + '" /></div>' +
-      roomSelHtml +
-      wallOpts +
-      '<div class="door-cfg-row"><label>Circuit</label><select class="select-input" id="e-insp-circ">' + circOpts + '</select></div>' +
-      '<div class="door-cfg-row"><label>Cable / Wire Type</label><select class="select-input" id="e-insp-gauge">' + gaugeOpts + '</select></div>' +
-      '<label class="toggle-row" style="font-size:11px;padding:3px 0;"><input type="checkbox" id="e-insp-gfci"' + (dev.gfci ? ' checked' : '') + ' />GFCI / Damp-Rated Protection</label>' +
+      '<div class="mini-row" style="margin-bottom:5px;">' +
+        '<button class="mini-btn' + (eLocked ? ' primary' : '') + '" id="e-insp-lock">' + (eLocked ? '🔓 Unlock Device' : '🔒 Lock Device') + '</button>' +
+      '</div>' +
+      '<div' + (eLocked ? ' style="opacity:0.48;pointer-events:none;"' : '') + '>' +
+        '<div class="door-cfg-row"><label>Label</label><input type="text" class="text-input" id="e-insp-label" value="' + escHtml(dev.label) + '"' + disE + ' /></div>' +
+        roomSelHtml +
+        wallOpts +
+        '<div class="door-cfg-row"><label>Circuit</label><select class="select-input" id="e-insp-circ"' + disE + '>' + circOpts + '</select></div>' +
+        '<div class="door-cfg-row"><label>Cable / Wire Type</label><select class="select-input" id="e-insp-gauge"' + disE + '>' + gaugeOpts + '</select></div>' +
+        '<label class="toggle-row" style="font-size:11px;padding:3px 0;"><input type="checkbox" id="e-insp-gfci"' + (dev.gfci ? ' checked' : '') + disE + ' />GFCI / Damp-Rated Protection</label>' +
+      '</div>' +
       '<div class="mini-row" style="margin-top:6px;">' +
-        '<button class="mini-btn' + (isConnecting ? ' primary' : '') + '" id="e-insp-conn">' + (isConnecting ? 'Click target device...' : '🔌 Wire To...') + '</button>' +
-        '<button class="mini-btn danger" id="e-insp-del" style="flex:0 0 auto;">Delete</button>' +
+        '<button class="mini-btn' + (isConnecting ? ' primary' : '') + '" id="e-insp-conn"' + disE + '>' + (isConnecting ? 'Click target device...' : '🔌 Wire To...') + '</button>' +
+        '<button class="mini-btn danger" id="e-insp-del" style="flex:0 0 auto;"' + disE + '>Delete</button>' +
       '</div>';
 
     document.getElementById('e-insp-close').onclick = function() { connectFromId = null; selectDevice(null); };
+    var eLockBtn = document.getElementById('e-insp-lock');
+    if (eLockBtn) {
+      eLockBtn.onclick = function() {
+        dev.locked = !dev.locked;
+        if (TV.History && TV.History.syncUI) TV.History.syncUI();
+        renderInspector();
+        notifyChanged();
+        if (TV.showToast) TV.showToast(dev.locked ? ('🔒 Locked ' + dev.label) : ('🔓 Unlocked ' + dev.label));
+      };
+    }
     document.getElementById('e-insp-label').onchange = function() {
       dev.label = this.value.trim() || dev.label;
       notifyChanged();
@@ -1928,10 +1955,37 @@
     };
   }
 
+  function unlockAllDevices() {
+    devices.forEach(function(d) { if (d) d.locked = false; });
+    renderInspector();
+  }
+
+  function deleteSelectedIfUnlocked() {
+    if (!selectedId) return false;
+    var d = getDeviceById(selectedId);
+    if (!d) return false;
+    if (d.locked) {
+      if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+      return true;
+    }
+    removeDevice(d.id);
+    return true;
+  }
+
   TV.Electrical = {
     addDevice: addDevice,
-    removeDevice: removeDevice,
+    removeDevice: function(id) {
+      var d = getDeviceById(id);
+      if (d && d.locked) {
+        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+        return;
+      }
+      removeDevice(id);
+    },
     selectDevice: selectDevice,
+    unlockAllDevices: unlockAllDevices,
+    refreshInspector: renderInspector,
+    deleteSelectedIfUnlocked: deleteSelectedIfUnlocked,
     autoRouteRuns: autoRouteRuns,
     autoLayoutSuiteElectrical: autoLayoutSuiteElectrical,
     detectSharedWallBoxClashes: detectSharedWallBoxClashes,

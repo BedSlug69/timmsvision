@@ -114,7 +114,7 @@
           { wall: 'left',  type: 'window', winStyle: 'single-hung', w: 35.875, h: 47.75, sillY: 36.25, offset: -48.75,  label: '3040 Single-Hung (Front)' },
           // Door Wall (+X): 24-3/4" solid jut-out + 2x 2844 SH (31-7/8" x 51-3/4" RO, sill 51-3/4" down from 84" laser) + Masonite #27600 Full-Lite Door
           { wall: 'right', type: 'window', winStyle: 'single-hung', w: 31.875, h: 51.75, sillY: 32.25, offset: -25.4375, label: '2844 Single-Hung (Back)' },
-          { wall: 'right', type: 'door',   doorStyle: 'full-lite',  w: 34,     h: 82,    sillY: 0,     offset: 13.4375,  swing: 'in', hinge: 'right', label: 'Masonite #27600 Full-Lite Door' },
+          { wall: 'right', type: 'door',   doorStyle: 'full-lite',  w: 34,     h: 82,    sillY: 0,     offset: 13.4375,  swing: 'in', hinge: 'right', alignHeaderToLaser: true, label: 'Masonite #27600 Full-Lite Door' },
           { wall: 'right', type: 'window', winStyle: 'single-hung', w: 31.875, h: 51.75, sillY: 32.25, offset: 53.0,     label: '2844 Single-Hung (Front)' }
         ],
         partitions: [],
@@ -272,6 +272,10 @@
     if (TV.CameraBookmarks && TV.CameraBookmarks.exportState) {
       proj.cameraBookmarks = TV.CameraBookmarks.exportState();
     }
+    if (proj.type === 'custom' && TV.History && TV.History.getLocks) {
+      proj.locks = TV.History.getLocks();
+      if (proj.roomSpec) proj.roomSpec.locks = proj.locks;
+    }
     proj.updatedAt = new Date().toISOString();
     activeProfile.activeProjectId = proj.id;
     activeProfile.customItems = Catalog.loadCustomItems();
@@ -375,6 +379,9 @@
       persistActiveToLocal();
     } finally {
       isApplyingProject = false;
+    }
+    if (TV.History && TV.History.resetForProject) {
+      TV.History.resetForProject(proj);
     }
     renderProjectsTab();
     if (!silent && TV.showToast) TV.showToast('Opened "' + proj.name + '"');

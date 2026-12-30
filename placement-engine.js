@@ -664,6 +664,12 @@
     return fallbackRug;
   }
 
+  function isItemLocked(item) {
+    if (!item) return false;
+    if (item.locked) return true;
+    return !!(TV.History && TV.History.isAllFurnitureLocked && TV.History.isAllFurnitureLocked());
+  }
+
   TV.pointerHooks.push({
     onDown: function(cx, cy) {
       var hitId = pickFurniture(cx, cy);
@@ -677,7 +683,7 @@
       selectItem(hitId);
       dragItem = item;
       dragMoved = false;
-      dragStartSnapshot = cloneItemsState();
+      dragStartSnapshot = isItemLocked(item) ? null : cloneItemsState();
       var planeY = item.mount === 'wall' ? (item.wallY || 54) :
                    item.mount === 'ceiling' ? (room.WALL_TOP_Y - item.h / 2) :
                    room.floorY(item.x);
@@ -691,6 +697,10 @@
     },
     onMove: function(cx, cy) {
       if (!dragItem) return;
+      if (isItemLocked(dragItem)) {
+        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+        return;
+      }
       var rect = TV.dom.getBoundingClientRect();
       ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
@@ -706,11 +716,12 @@
     },
     onUp: function() {
       if (dragItem && dragMoved && dragStartSnapshot) {
+        var movedName = dragItem.name || 'Item';
         undoStack.push(dragStartSnapshot);
         if (undoStack.length > 40) undoStack.shift();
         redoStack = [];
         updateHistoryButtons();
-        notifyChanged();
+        notifyChanged('Move ' + movedName);
       }
       dragItem = null;
       dragStartSnapshot = null;
@@ -1236,47 +1247,77 @@
       '</div>'
     ) : '');
 
+    var lockedNow = isItemLocked(item);
+    var globalLocked = !!(TV.History && TV.History.isAllFurnitureLocked && TV.History.isAllFurnitureLocked());
+    var disAttr = lockedNow ? ' disabled' : '';
+
     el.innerHTML =
       '<button class="close-ins" id="insp-close" title="Deselect">×</button>' +
-      '<h4>' + escHtml(item.name) + '</h4>' +
-      '<div style="font-size:10px;color:var(--muted);">Drag on floor to move • ' +
-        (item.mount === 'wall' ? 'Wall-mounted' : item.mount === 'ceiling' ? 'Ceiling-mounted' : (item.isRug ? 'Floor rug' : 'Floor item')) +
+      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-right:20px;">' +
+        '<h4 style="margin:0;">' + escHtml(item.name) + '</h4>' +
+        (lockedNow ? '<span class="locked-pill">🔒 Locked</span>' : '') +
+      '</div>' +
+      '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">' +
+        (lockedNow
+          ? (globalLocked ? 'All furniture locked in toolbar — click Unlock to edit' : 'Locked — click Unlock to move or edit')
+          : ('Drag on floor to move • ' + (item.mount === 'wall' ? 'Wall-mounted' : item.mount === 'ceiling' ? 'Ceiling-mounted' : (item.isRug ? 'Floor rug' : 'Floor item')))) +
+      '</div>' +
+      '<div class="mini-row" style="margin-bottom:5px;">' +
+        '<button class="mini-btn' + (lockedNow ? ' primary' : '') + '" id="insp-lock-btn">' + (lockedNow ? '🔓 Unlock Item' : '🔒 Lock Item') + '</button>' +
       '</div>' +
       warnHtml +
       '<div class="mini-row">' +
-        '<button class="mini-btn" id="insp-rot-l">⟲ -90°</button>' +
-        '<button class="mini-btn" id="insp-rot-r">⟳ +90°</button>' +
+        '<button class="mini-btn" id="insp-rot-l"' + disAttr + '>⟲ -90°</button>' +
+        '<button class="mini-btn" id="insp-rot-r"' + disAttr + '>⟳ +90°</button>' +
       '</div>' +
       '<div class="slider-row" style="margin:5px 0;">Rotate: <span id="insp-rot-val">' + Math.round(item.rotY || 0) + '°</span>' +
-        '<input type="range" id="insp-rot" min="0" max="359" value="' + Math.round(item.rotY || 0) + '" />' +
+        '<input type="range" id="insp-rot" min="0" max="359" value="' + Math.round(item.rotY || 0) + '"' + disAttr + ' />' +
       '</div>' +
       wallRow +
       '<div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;color:var(--muted);margin-top:4px;">' +
         '<span>Size (inches)</span>' +
-        '<label style="display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" id="insp-lock"' + (aspectLocked ? ' checked' : '') + ' />Lock</label>' +
+        '<label style="display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" id="insp-lock"' + (aspectLocked ? ' checked' : '') + disAttr + ' />Aspect</label>' +
       '</div>' +
       '<div class="dim-grid">' +
-        '<div class="dim-field">W"<input type="number" id="insp-w" min="2" max="160" step="0.5" value="' + Number(item.w).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
-        '<div class="dim-field">D"<input type="number" id="insp-d" min="0.25" max="140" step="0.5" value="' + Number(item.d).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
-        '<div class="dim-field">H"<input type="number" id="insp-h" min="0.25" max="90" step="0.5" value="' + Number(item.h).toFixed(1).replace(/\.0$/, '') + '" /></div>' +
+        '<div class="dim-field">W"<input type="number" id="insp-w" min="2" max="160" step="0.5" value="' + Number(item.w).toFixed(1).replace(/\.0$/, '') + '"' + disAttr + ' /></div>' +
+        '<div class="dim-field">D"<input type="number" id="insp-d" min="0.25" max="140" step="0.5" value="' + Number(item.d).toFixed(1).replace(/\.0$/, '') + '"' + disAttr + ' /></div>' +
+        '<div class="dim-field">H"<input type="number" id="insp-h" min="0.25" max="90" step="0.5" value="' + Number(item.h).toFixed(1).replace(/\.0$/, '') + '"' + disAttr + ' /></div>' +
       '</div>' +
-      rugRow +
-      custom3DCardHtml +
-      perPartHtml +
-      genericColorRow +
+      '<div' + (lockedNow ? ' style="opacity:0.48;pointer-events:none;"' : '') + '>' +
+        rugRow +
+        custom3DCardHtml +
+        perPartHtml +
+        genericColorRow +
+      '</div>' +
       '<div class="mini-row">' +
         '<button class="mini-btn" id="insp-dup">Duplicate</button>' +
-        '<button class="mini-btn danger" id="insp-del">Delete</button>' +
+        '<button class="mini-btn danger" id="insp-del"' + disAttr + '>Delete</button>' +
       '</div>' +
       '<div class="mini-row">' +
-        '<button class="mini-btn" id="insp-undo"' + (undoStack.length ? '' : ' disabled') + '>Undo</button>' +
-        '<button class="mini-btn" id="insp-redo"' + (redoStack.length ? '' : ' disabled') + '>Redo</button>' +
+        '<button class="mini-btn" id="insp-undo"' + ((TV.room && TV.room.isCustomRoom && TV.History ? TV.History.canUndo() : undoStack.length > 0) ? '' : ' disabled') + '>Undo</button>' +
+        '<button class="mini-btn" id="insp-redo"' + ((TV.room && TV.room.isCustomRoom && TV.History ? TV.History.canRedo() : redoStack.length > 0) ? '' : ' disabled') + '>Redo</button>' +
       '</div>';
 
     document.getElementById('insp-close').onclick = function() { selectItem(null); };
-    document.getElementById('insp-rot-l').onclick = function() { rotateSelected(-90); };
-    document.getElementById('insp-rot-r').onclick = function() { rotateSelected(90); };
+    var lockBtn = document.getElementById('insp-lock-btn');
+    if (lockBtn) {
+      lockBtn.onclick = function() {
+        if (lockedNow && globalLocked && !item.locked) {
+          if (TV.History && TV.History.setGlobalLocks) TV.History.setGlobalLocks({ allFurniture: false }, 'Unlock All Furniture');
+          if (TV.showToast) TV.showToast('🔓 Unlocked furniture');
+          return;
+        }
+        item.locked = !item.locked;
+        if (TV.History && TV.History.syncUI) TV.History.syncUI();
+        renderInspector();
+        notifyChanged((item.locked ? 'Lock ' : 'Unlock ') + item.name);
+        if (TV.showToast) TV.showToast(item.locked ? ('🔒 Locked ' + item.name) : ('🔓 Unlocked ' + item.name));
+      };
+    }
+    document.getElementById('insp-rot-l').onclick = function() { if (isItemLocked(item)) { TV.History && TV.History.notifyLockedToast(); return; } rotateSelected(-90); };
+    document.getElementById('insp-rot-r').onclick = function() { if (isItemLocked(item)) { TV.History && TV.History.notifyLockedToast(); return; } rotateSelected(90); };
     document.getElementById('insp-rot').oninput = function() {
+      if (isItemLocked(item)) return;
       var v = parseInt(this.value, 10) || 0;
       if (prefs.angleSnap > 0) v = snapValue(v, prefs.angleSnap);
       item.rotY = ((v % 360) + 360) % 360;
@@ -1285,6 +1326,9 @@
       syncItemTransform(item);
       updateSelectionHelper();
       rebuildDoorSwings();
+    };
+    document.getElementById('insp-rot').onchange = function() {
+      if (!isItemLocked(item)) notifyChanged('Rotate ' + item.name);
     };
 
     var wy = document.getElementById('insp-wy');
@@ -1554,9 +1598,16 @@
     });
 
     document.getElementById('insp-dup').onclick = function() { duplicateItem(item.id); };
-    document.getElementById('insp-del').onclick = function() { removeItem(item.id); };
-    document.getElementById('insp-undo').onclick = undo;
-    document.getElementById('insp-redo').onclick = redo;
+    document.getElementById('insp-del').onclick = function() {
+      if (isItemLocked(item)) { TV.History && TV.History.notifyLockedToast(); return; }
+      removeItem(item.id);
+    };
+    document.getElementById('insp-undo').onclick = function() {
+      if (TV.room && TV.room.isCustomRoom && TV.History) TV.History.undo(); else undo();
+    };
+    document.getElementById('insp-redo').onclick = function() {
+      if (TV.room && TV.room.isCustomRoom && TV.History) TV.History.redo(); else redo();
+    };
   }
 
   function matchAllHardware(metalKey) {
@@ -1862,7 +1913,10 @@
   }
 
   var changeListeners = [];
-  function notifyChanged() {
+  function notifyChanged(historyLabel) {
+    if (TV.History && TV.History.commit && !(TV.History.isRestoring && TV.History.isRestoring())) {
+      TV.History.commit(historyLabel || 'Edit Furniture');
+    }
     for (var i = 0; i < changeListeners.length; i++) {
       try { changeListeners[i](); } catch (e) {}
     }
@@ -1892,12 +1946,39 @@
   rebuildDoorSwings();
   if (TV.onFramingChange) TV.onFramingChange(rebuildDoorSwings);
 
+  function unlockAllItems() {
+    items.forEach(function(it) { if (it) it.locked = false; });
+    renderInspector();
+  }
+
+  function deleteSelectedIfUnlocked() {
+    if (!selectedId) return false;
+    var item = getItemById(selectedId);
+    if (!item) return false;
+    if (isItemLocked(item)) {
+      if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+      return true;
+    }
+    removeItem(item.id);
+    return true;
+  }
+
   TV.Planner = {
     addItem: addItem,
-    moveItem: function(idOrMatch, opts) { var res = moveItem(idOrMatch, opts); if (res) notifyChanged(); return res; },
-    removeItem: removeItem,
+    moveItem: function(idOrMatch, opts) { var res = moveItem(idOrMatch, opts); if (res) notifyChanged('Move Item'); return res; },
+    removeItem: function(id) {
+      var it = getItemById(id);
+      if (it && isItemLocked(it)) {
+        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+        return;
+      }
+      removeItem(id);
+    },
     duplicateItem: duplicateItem,
     matchAllHardware: matchAllHardware,
+    unlockAllItems: unlockAllItems,
+    refreshInspector: renderInspector,
+    deleteSelectedIfUnlocked: deleteSelectedIfUnlocked,
     clearAll: clearAll,
     selectItem: selectItem,
     reclampAll: function() {

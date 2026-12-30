@@ -855,17 +855,18 @@
     }
 
     var isHalf = wallH < 60;
-    var topPlateH = isHalf ? 1.5 : (isPostFrame ? 5.5 : 3.0);
+    var topPlateH = isHalf ? 1.5 : (isPostFrame ? 5.0 : 3.0);
     var studBotY = isPostFrame ? (st + 0.25) : st; // PT plate + 1/4" blue sill seal in post-frame mode
-    var studTopY = Math.max(studBotY + 1, wallH - topPlateH);
+    var studTopY = Math.max(studBotY + 1, wallH - topPlateH); // 92 - 5.0 = 87.0" -> exact 3.0" slot (84"->87") for double flat 2x4 header!
     var fullStudH = studTopY - studBotY;
 
-    // Top Plate or Existing Porch Overhead Roof Beam
+    // Top Plate or Existing Porch Overhead Roof Beam (87" -> 92", resting flush atop double flat 2x4 headers!)
     if (isHalf) {
       addBox(wallLen, 1.5, studD, 0, wallH - 0.75, matTopPlate);
     } else if (isPostFrame) {
-      // Existing continuous 4x6 overhead porch roof beam
-      addBox(wallLen + 3.5, 5.5, Math.max(3.5, studD), 0, wallH - 2.75, matBeam);
+      // Existing continuous 4x6 overhead porch roof beam spanning cleanly onto shared 4x4 corner posts
+      var beamExt = Math.abs(centerZ) * 2 + studD;
+      addBox(wallLen + beamExt, topPlateH, Math.max(3.5, studD), 0, wallH - topPlateH / 2, matBeam);
     } else {
       addBox(wallLen, 1.46, studD, 0, wallH - 0.75, matTopPlate);
       addBox(wallLen, 1.46, studD, 0, wallH - 2.25, matTopPlate);
@@ -912,6 +913,7 @@
 
     // Post-Frame Interior 4x4 Bay Posts between adjacent openings
     var blockedZones = [];
+    var postFaces = []; // Track [leftFace, rightFace] of interior 4x4 posts so jack/filler studs fit cleanly with zero overlap!
     if (isPostFrame && openings.length >= 2) {
       var sortedOps = openings.slice().sort(function(a, b) { return a.x0 - b.x0; });
       for (var pi = 0; pi < sortedOps.length - 1; pi++) {
@@ -921,6 +923,7 @@
           var postCx = (gapL + gapR) / 2;
           addBox(3.5, wallH - topPlateH, 3.5, postCx, (wallH - topPlateH) / 2, matPost);
           blockedZones.push([postCx - 2.5, postCx + 2.5]);
+          postFaces.push([postCx - 1.75, postCx + 1.75]);
         }
       }
     }
@@ -982,32 +985,49 @@
         return;
       }
 
-      // Header: Double Flat 2x4 (two crisp stacked flat 1.5" layers) in Post-Frame mode, or Standard Double 2x6
+      // Header: Double Flat 2x4 (two crisp stacked flat 1.5" layers = 3.0" flush @ 84" -> 87") in Post-Frame mode, or Standard Double 2x6
+      var hdrBotUse = (isPostFrame && op.alignHeaderToLaser) ? Math.min(studTopY - 3.0, Math.max(op.y1, 84)) : hdrBot;
+      var hdrHUse = isPostFrame ? Math.min(3.0, Math.max(1.5, studTopY - hdrBotUse)) : hdrH;
+      var hdrTopUse = hdrBotUse + hdrHUse;
+
+      // Compute clean non-overlapping left/right jack/filler widths against adjacent 4x4 posts in post-frame mode
+      var leftGapW = st, rightGapW = st;
+      var hasPostLeft = false, hasPostRight = false;
       if (isPostFrame) {
-        addBox(ow + st * 2, 1.46, studD, (ox0 + ox1) / 2, hdrBot + 0.75, matHeader);
-        if (hdrH >= 2.8) addBox(ow + st * 2, 1.46, studD, (ox0 + ox1) / 2, hdrBot + 2.25, matHeader);
+        for (var pfi = 0; pfi < postFaces.length; pfi++) {
+          var pf = postFaces[pfi];
+          if (pf[1] <= ox0 + 0.2 && ox0 - pf[1] <= 4.5) { hasPostLeft = true; leftGapW = Math.max(0.4, Math.min(st, ox0 - pf[1])); }
+          if (pf[0] >= ox1 - 0.2 && pf[0] - ox1 <= 4.5) { hasPostRight = true; rightGapW = Math.max(0.4, Math.min(st, pf[0] - ox1)); }
+        }
+      }
+
+      if (isPostFrame) {
+        var hdrSpanPF = ow + leftGapW + rightGapW;
+        var hdrCxPF = (ox0 - leftGapW + ox1 + rightGapW) / 2;
+        addBox(hdrSpanPF, 1.46, studD, hdrCxPF, hdrBotUse + 0.75, matHeader);
+        if (hdrHUse >= 2.8) addBox(hdrSpanPF, 1.46, studD, hdrCxPF, hdrBotUse + 2.25, matHeader);
       } else {
         addBox(ow + st * 2, hdrH, studD, (ox0 + ox1) / 2, hdrBot + hdrH / 2, matHeader);
       }
 
-      // Left & Right Jack (Trimmer) Studs supporting header
-      var jackH = Math.max(1, hdrBot - studBotY);
-      addBox(st, jackH, studD, ox0 - st / 2, studBotY + jackH / 2, matStud);
-      addBox(st, jackH, studD, ox1 + st / 2, studBotY + jackH / 2, matStud);
+      // Left & Right Jack / Filler Studs supporting header (zero overlap with 4x4 bay posts!)
+      var jackH = Math.max(1, hdrBotUse - studBotY);
+      addBox(leftGapW, jackH, studD, ox0 - leftGapW / 2, studBotY + jackH / 2, matStud);
+      addBox(rightGapW, jackH, studD, ox1 + rightGapW / 2, studBotY + jackH / 2, matStud);
 
-      // Left & Right Full-Height King Studs
-      if (ox0 - st * 1.5 > -hl + st) {
+      // Left & Right Full-Height King Studs (skipped in post-frame mode where an existing 4x4 bay post serves as the king!)
+      if (!hasPostLeft && ox0 - st * 1.5 > -hl + st) {
         addBox(st, fullStudH, studD, ox0 - st * 1.5, studBotY + fullStudH / 2, matStud);
       }
-      if (ox1 + st * 1.5 < hl - st) {
+      if (!hasPostRight && ox1 + st * 1.5 < hl - st) {
         addBox(st, fullStudH, studD, ox1 + st * 1.5, studBotY + fullStudH / 2, matStud);
       }
 
       // Upper Cripples (above header to top plate / beam)
-      var upCripH = studTopY - hdrTop;
+      var upCripH = studTopY - hdrTopUse;
       if (upCripH > 1.0) {
         for (var ux = ox0 + studSpacing; ux < ox1 - 2; ux += studSpacing) {
-          addBox(st, upCripH, studD, ux, hdrTop + upCripH / 2, matStud);
+          addBox(st, upCripH, studD, ux, hdrTopUse + upCripH / 2, matStud);
         }
       }
 
@@ -1053,19 +1073,60 @@
     if (st.framingStyle !== 'post-frame') return;
     if (wallName === 'back') return; // House Wall stays ready for interior finish / + Add Adjacent Room
 
-    var outOsbZ = -0.08 - subT - studD - 0.25;
-    var outWrapZ = outOsbZ - 0.30;
-    var outSidZ = outWrapZ - 0.32;
-    var outTrimZ = outSidZ - 0.40;
+    var outOsbZ = -0.08 - subT - studD - 0.22;
+    var outWrapZ = outOsbZ - 0.14;
+    var outSidZ = outWrapZ - 0.24;
+    var outTrimZ = outSidZ - 0.36;
+    var hl = wallLen / 2;
+
+    // Seamless corner-miter overhangs around shared front 4x4 corner posts (ZERO corner gaps, ZERO Z-fighting!)
+    function makeExtendedWallShape(extNeg, extPos) {
+      var sh = new THREE.Shape();
+      var xMin = -hl - extNeg;
+      var xMax = hl + extPos;
+      var notches = (acceptedOpenings || []).filter(function(a) { return a.isNotch; }).sort(function(a, b) { return a.x0 - b.x0; });
+      var holes = (acceptedOpenings || []).filter(function(a) { return !a.isNotch; });
+      sh.moveTo(xMin, 0);
+      notches.forEach(function(n) {
+        var topN = (n.alignHeaderToLaser) ? Math.max(n.y1, 84) : n.y1;
+        sh.lineTo(n.x0, 0);
+        sh.lineTo(n.x0, topN);
+        sh.lineTo(n.x1, topN);
+        sh.lineTo(n.x1, 0);
+      });
+      sh.lineTo(xMax, 0);
+      sh.lineTo(xMax, wallH);
+      sh.lineTo(xMin, wallH);
+      holes.forEach(function(hr) {
+        var hp = new THREE.Path();
+        hp.moveTo(hr.x0, hr.y0);
+        hp.lineTo(hr.x1, hr.y0);
+        hp.lineTo(hr.x1, hr.y1);
+        hp.lineTo(hr.x0, hr.y1);
+        sh.holes.push(hp);
+      });
+      return sh;
+    }
+
+    var osbExt = Math.abs(outOsbZ);
+    var wrapExt = Math.abs(outWrapZ);
+    var sidExt = Math.abs(outSidZ);
+    // front (+Z, rotY=PI): both -hl and +hl are front corners; left (-X, rotY=+PI/2): -hl is front corner; right (+X, rotY=-PI/2): +hl is front corner
+    var osbNeg = (wallName === 'front') ? osbExt : (wallName === 'left' ? (osbExt - 0.05) : 0);
+    var osbPos = (wallName === 'front') ? osbExt : (wallName === 'right' ? (osbExt - 0.05) : 0);
+    var wrapNeg = (wallName === 'front') ? wrapExt : (wallName === 'left' ? (wrapExt - 0.05) : 0);
+    var wrapPos = (wallName === 'front') ? wrapExt : (wallName === 'right' ? (wrapExt - 0.05) : 0);
+    var sidNeg = (wallName === 'front') ? sidExt : (wallName === 'left' ? (sidExt - 0.05) : 0);
+    var sidPos = (wallName === 'front') ? sidExt : (wallName === 'right' ? (sidExt - 0.05) : 0);
 
     // Layer A: Exterior OSB Sheathing + Non-Woven House Wrap (cs-envelope)
     var gEnv = new THREE.Group();
     gEnv.name = 'cs-envelope';
     var osbMat = new THREE.MeshLambertMaterial({ map: getSubfloorTex('osb'), side: THREE.BackSide });
-    var osbMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), osbMat);
+    var osbMesh = new THREE.Mesh(new THREE.ShapeGeometry(makeExtendedWallShape(osbNeg, osbPos)), osbMat);
     osbMesh.position.z = outOsbZ;
     var wrapMat = new THREE.MeshLambertMaterial({ map: getHouseWrapTex(), side: THREE.BackSide });
-    var wrapMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), wrapMat);
+    var wrapMesh = new THREE.Mesh(new THREE.ShapeGeometry(makeExtendedWallShape(wrapNeg, wrapPos)), wrapMat);
     wrapMesh.position.z = outWrapZ;
     gEnv.add(osbMesh, wrapMesh);
     wallGroup.add(gEnv);
@@ -1074,7 +1135,7 @@
     var gExt = new THREE.Group();
     gExt.name = 'cs-extFinish';
     var sidMat = new THREE.MeshLambertMaterial({ color: st.extSidingColor || '#d5dce3', side: THREE.BackSide });
-    var sidMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), sidMat);
+    var sidMesh = new THREE.Mesh(new THREE.ShapeGeometry(makeExtendedWallShape(sidNeg, sidPos)), sidMat);
     sidMesh.position.z = outSidZ;
     gExt.add(sidMesh);
 
@@ -1087,19 +1148,29 @@
       gExt.add(m);
     }
 
-    // Exterior 1x4 corner boards at left & right edges of exterior wall
-    var hl = wallLen / 2;
-    addTrim(3.5, wallH, -hl + 1.75, wallH / 2);
-    addTrim(3.5, wallH, hl - 1.75, wallH / 2);
+    // Flush exterior 1x4 corner boards wrapped cleanly to the true outer mitered corners (zero gap!)
+    if (wallName === 'front') {
+      var frontCornerW = 3.5 + trimT;
+      addTrim(frontCornerW, wallH, -hl - sidExt - trimT + frontCornerW / 2, wallH / 2);
+      addTrim(frontCornerW, wallH,  hl + sidExt + trimT - frontCornerW / 2, wallH / 2);
+    } else if (wallName === 'left') {
+      addTrim(3.5, wallH, -hl - sidExt + 1.75, wallH / 2);
+      addTrim(3.5, wallH,  hl - 1.75, wallH / 2);
+    } else if (wallName === 'right') {
+      addTrim(3.5, wallH,  hl + sidExt - 1.75, wallH / 2);
+      // 24-3/4" house jut-out corner trim transition
+      addTrim(3.5, wallH, -hl + 24.75 + 1.75, wallH / 2);
+    }
 
     // Window / Door exterior casings + Picture-Frame Lower Bay Trim under every window bay
     (acceptedOpenings || []).forEach(function(op) {
       var ow = op.x1 - op.x0;
-      var oh = op.y1 - op.y0;
+      var topY = op.alignHeaderToLaser ? Math.max(op.y1, 84) : op.y1;
+      var oh = topY - op.y0;
       var cx = (op.x0 + op.x1) / 2;
-      var cy = (op.y0 + op.y1) / 2;
+      var cy = (op.y0 + topY) / 2;
       var cas = 3.0;
-      addTrim(ow + cas * 2, cas, cx, op.y1 + cas / 2);
+      addTrim(ow + cas * 2, cas, cx, topY + cas / 2);
       addTrim(cas, oh, op.x0 - cas / 2, cy);
       addTrim(cas, oh, op.x1 + cas / 2, cy);
       if (!op.isNotch && op.y0 > 8) {
@@ -1122,9 +1193,10 @@
     wallGroup.add(gExt);
   }
 
-  // ---- 2C. Shared Front 4x4 Corner Posts & Adjustable Red Laser Datum Line ----
+  // ---- 2C. Coplanar Shared Front 4x4 Corner Posts & Adjustable Red Laser Datum Line ----
   function buildPostFrameCorners(parentRoot, polyPts, wallH, roomSpec) {
-    var st = normalizeStack(roomSpec && roomSpec.constructionStack);
+    var m = getStackMetrics(roomSpec);
+    var st = m.stack;
     if (st.framingStyle !== 'post-frame' || !Array.isArray(polyPts) || polyPts.length < 4) return;
     var gPosts = new THREE.Group();
     gPosts.name = 'cs-wallFraming';
@@ -1136,17 +1208,19 @@
       if (pt[1] < minZ) minZ = pt[1];
       if (pt[1] > maxZ) maxZ = pt[1];
     });
-    // Shared front-left, front-right, and back-left exterior 4x4 corner posts (zero overlap/gaps!)
+    // Align 4x4 posts strictly to the exact wall framing centerline (frameOut = 0.08 + subT + studD/2) — zero misalignment!
+    var frameOut = 0.08 + m.substrateT + m.studD / 2;
+    var postH = Math.max(24, wallH - 5.0); // Fits tightly underneath the 5.0" overhead roof beam (87"->92")
     var corners = [
-      [minX - 1.75, maxZ + 1.75],
-      [maxX + 1.75, maxZ + 1.75],
-      [minX - 1.75, minZ + 1.75],
-      [maxX + 1.75, minZ + 24.75 + 1.75]
+      [minX - frameOut, maxZ + frameOut],
+      [maxX + frameOut, maxZ + frameOut],
+      [minX - frameOut, minZ + 1.75],
+      [maxX + frameOut, minZ + 24.75 + 1.75]
     ];
     corners.forEach(function(c) {
-      var m = new THREE.Mesh(new THREE.BoxGeometry(3.5, wallH, 3.5), matPost);
-      m.position.set(c[0], wallH / 2, c[1]);
-      gPosts.add(m);
+      var pm = new THREE.Mesh(new THREE.BoxGeometry(3.5, postH, 3.5), matPost);
+      pm.position.set(c[0], postH / 2, c[1]);
+      gPosts.add(pm);
     });
     parentRoot.add(gPosts);
   }

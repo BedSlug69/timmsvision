@@ -87,7 +87,7 @@
         w: ow,
         h: oh,
         sillY: sy,
-        headerY: sy + oh
+        headerY: op.alignHeaderToLaser ? Math.max(sy + oh, 84) : (sy + oh)
       });
     }
 

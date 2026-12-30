@@ -535,7 +535,8 @@
         var accepted = [];
         recs.forEach(function(rec) {
           var L = rec.lay;
-          var rect = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: L.sy + L.oh, isNotch: L.sy <= 0.01, type: rec.op.type };
+          var topYM = rec.op.alignHeaderToLaser ? Math.min(r.h - 4, Math.max(L.sy + L.oh, 84)) : (L.sy + L.oh);
+          var rect = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: topYM, isNotch: L.sy <= 0.01, type: rec.op.type, alignHeaderToLaser: !!rec.op.alignHeaderToLaser };
           var clash = accepted.some(function(a) {
             return rect.x0 < a.x1 + 0.5 && rect.x1 > a.x0 - 0.5 && rect.y0 < a.y1 + 0.5 && rect.y1 > a.y0 - 0.5;
           });
@@ -606,7 +607,7 @@
         recs.forEach(function(rec) {
           var op = rec.op;
           var L = rec.lay;
-          var ow = L.ow, oh = L.oh, sy = L.sy, ox = L.ox;
+          var ow = L.ow, oh = op.alignHeaderToLaser ? Math.min(r.h - 4, Math.max(L.oh, 84)) : L.oh, sy = L.sy, ox = L.ox;
           var cy = sy + oh / 2;
           var cas = 2.6;
           var og = new THREE.Group();

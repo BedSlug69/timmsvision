@@ -153,11 +153,14 @@
     return specView;
   }
 
-  function commitSpec(spec, rerender) {
+  function commitSpec(spec, rerender, historyLabel) {
     if (!TV.updateCustomRoomSpec) return;
     var toSave = mergeActiveViewIntoFull(spec);
     TV.updateCustomRoomSpec(toSave);
     if (TV.Planner && TV.Planner.reclampAll) TV.Planner.reclampAll();
+    if (TV.History && TV.History.commit && !(TV.History.isRestoring && TV.History.isRestoring())) {
+      TV.History.commit(historyLabel || 'Edit Room');
+    }
     if (rerender) renderEditor();
     syncEditSelectionVisuals();
   }
@@ -1588,6 +1591,16 @@
     return null;
   }
 
+  function isOpeningLocked(op) {
+    if (!op) return false;
+    if (op.locked) return true;
+    return !!(TV.History && TV.History.isAllOpeningsLocked && TV.History.isAllOpeningsLocked());
+  }
+
+  function isPartitionLocked(pt) {
+    return !!(pt && pt.locked);
+  }
+
   function renderFloatingRoomInspector() {
     var el = document.getElementById('room-edit-inspector');
     if (!el) return;
@@ -1604,9 +1617,9 @@
       if (!op) { clearSelection(); return; }
       var wMeta = getWallMeta(op.wall);
       var wallLen = wMeta ? wMeta.len : ((op.wall === 'left' || op.wall === 'right') ? spec.d : spec.w);
-      var ow = Math.round(Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36));
-      var oh = Math.round(Number(op.h) || (op.type === 'window' ? 48 : 80));
-      var sy = Math.round(Number(op.sillY !== undefined ? op.sillY : 32));
+      var ow = Math.round((Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'door' ? 32 : 36)) * 8) / 8;
+      var oh = Math.round((Number(op.h) || (op.type === 'window' ? 48 : 80)) * 8) / 8;
+      var sy = Math.round((Number(op.sillY !== undefined ? op.sillY : 32)) * 8) / 8;
       var maxOff = Math.max(0, Math.floor(wallLen / 2 - ow / 2 - 4));
       var curOff = Math.max(-maxOff, Math.min(maxOff, Math.round(Number(op.offset) || 0)));
       var isWin = op.type === 'window';
@@ -1614,51 +1627,74 @@
       var swingDir = op.swing === 'out' ? 'out' : 'in';
       var hingeSide = op.hinge === 'right' ? 'right' : 'left';
       var titleMap = { window: 'Window', door: 'Door', 'pocket-door': 'Pocket Door', 'french-door': 'French Door', archway: 'Archway' };
+      var opLocked = isOpeningLocked(op);
+      var allOpLocked = !!(TV.History && TV.History.isAllOpeningsLocked && TV.History.isAllOpeningsLocked());
+      var disOp = opLocked ? ' disabled' : '';
 
       el.innerHTML =
         '<button class="close-ins" id="rei-close" title="Deselect">×</button>' +
-        '<h4>' + escHtml(titleMap[op.type] || 'Opening') + ' #' + (editSel.idx + 1) + '</h4>' +
-        '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">Drag along wall in 3D or fine-tune below</div>' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-right:20px;">' +
+          '<h4 style="margin:0;">' + escHtml(op.label || ((titleMap[op.type] || 'Opening') + ' #' + (editSel.idx + 1))) + '</h4>' +
+          (opLocked ? '<span class="locked-pill">🔒 Locked</span>' : '') +
+        '</div>' +
+        '<div style="font-size:10px;color:var(--muted);margin-bottom:5px;">' +
+          (opLocked ? (allOpLocked ? 'All openings locked in toolbar — click Unlock to edit' : 'Locked — click Unlock to move or edit') : 'Drag along wall in 3D or fine-tune below') +
+        '</div>' +
+        '<div class="mini-row" style="margin-bottom:5px;">' +
+          '<button class="mini-btn' + (opLocked ? ' primary' : '') + '" id="rei-lock-btn">' + (opLocked ? '🔓 Unlock Opening' : '🔒 Lock Opening') + '</button>' +
+        '</div>' +
         '<div style="display:flex;gap:4px;margin-bottom:5px;">' +
-          '<select class="select-input" id="rei-op-type" style="flex:1;padding:3px 5px;font-size:11px;">' +
+          '<select class="select-input" id="rei-op-type" style="flex:1;padding:3px 5px;font-size:11px;"' + disOp + '>' +
             '<option value="window"' + (op.type === 'window' ? ' selected' : '') + '>Window</option>' +
             '<option value="door"' + (op.type === 'door' ? ' selected' : '') + '>Door</option>' +
             '<option value="pocket-door"' + (op.type === 'pocket-door' ? ' selected' : '') + '>Pocket Door</option>' +
             '<option value="french-door"' + (op.type === 'french-door' ? ' selected' : '') + '>French Door</option>' +
             '<option value="archway"' + (op.type === 'archway' ? ' selected' : '') + '>Archway</option>' +
           '</select>' +
-          '<select class="select-input" id="rei-op-wall" style="flex:1;padding:3px 5px;font-size:11px;">' +
+          '<select class="select-input" id="rei-op-wall" style="flex:1;padding:3px 5px;font-size:11px;"' + disOp + '>' +
             wallOptionsHtml(op.wall, isL) +
           '</select>' +
         '</div>' +
         '<div class="slider-row" style="margin:5px 0;">Slide Along Wall: <span id="rei-off-val">' + curOff + '"</span>' +
-          '<input type="range" id="rei-off" min="' + (-maxOff) + '" max="' + maxOff + '" step="1" value="' + curOff + '" />' +
+          '<input type="range" id="rei-off" min="' + (-maxOff) + '" max="' + maxOff + '" step="1" value="' + curOff + '"' + disOp + ' />' +
         '</div>' +
         '<div class="dim-grid" style="grid-template-columns:repeat(' + (isWin ? 3 : 2) + ',1fr);">' +
-          '<div class="dim-field">Width"<input type="number" id="rei-ow" min="18" max="144" step="1" value="' + ow + '" /></div>' +
-          '<div class="dim-field">Height"<input type="number" id="rei-oh" min="24" max="' + Math.round(spec.h - 6) + '" step="1" value="' + oh + '" /></div>' +
-          (isWin ? '<div class="dim-field">Sill"<input type="number" id="rei-sill" min="12" max="72" step="1" value="' + sy + '" /></div>' : '') +
+          '<div class="dim-field">Width"<input type="number" id="rei-ow" min="18" max="144" step="0.125" value="' + ow + '"' + disOp + ' /></div>' +
+          '<div class="dim-field">Height"<input type="number" id="rei-oh" min="24" max="' + Math.round(spec.h - 4) + '" step="0.125" value="' + oh + '"' + disOp + ' /></div>' +
+          (isWin ? '<div class="dim-field">Sill"<input type="number" id="rei-sill" min="12" max="72" step="0.25" value="' + sy + '"' + disOp + ' /></div>' : '') +
         '</div>' +
         (isDoor
           ? '<div style="font-size:10px;color:var(--muted);margin-top:4px;">Door Swing Direction</div>' +
             '<div class="seg-row">' +
-              '<button id="rei-sw-in" class="' + (swingDir === 'in' ? 'active' : '') + '">Inswing (Room)</button>' +
-              '<button id="rei-sw-out" class="' + (swingDir === 'out' ? 'active' : '') + '">Outswing</button>' +
+              '<button id="rei-sw-in" class="' + (swingDir === 'in' ? 'active' : '') + '"' + disOp + '>Inswing (Room)</button>' +
+              '<button id="rei-sw-out" class="' + (swingDir === 'out' ? 'active' : '') + '"' + disOp + '>Outswing</button>' +
             '</div>' +
             (op.type === 'door'
               ? '<div style="font-size:10px;color:var(--muted);margin-top:4px;">Hinge Side</div>' +
                 '<div class="seg-row">' +
-                  '<button id="rei-hg-l" class="' + (hingeSide === 'left' ? 'active' : '') + '">Left Hinge</button>' +
-                  '<button id="rei-hg-r" class="' + (hingeSide === 'right' ? 'active' : '') + '">Right Hinge</button>' +
+                  '<button id="rei-hg-l" class="' + (hingeSide === 'left' ? 'active' : '') + '"' + disOp + '>Left Hinge</button>' +
+                  '<button id="rei-hg-r" class="' + (hingeSide === 'right' ? 'active' : '') + '"' + disOp + '>Right Hinge</button>' +
                 '</div>'
               : '')
           : '') +
         '<div class="mini-row" style="margin-top:6px;">' +
-          '<button class="mini-btn danger" id="rei-del">Delete Opening</button>' +
+          '<button class="mini-btn danger" id="rei-del"' + disOp + '>Delete Opening</button>' +
         '</div>';
 
       el.classList.add('show');
       document.getElementById('rei-close').onclick = clearSelection;
+      document.getElementById('rei-lock-btn').onclick = function() {
+        if (opLocked && allOpLocked && !op.locked) {
+          if (TV.History && TV.History.setGlobalLocks) TV.History.setGlobalLocks({ allOpenings: false }, 'Unlock All Openings');
+          if (TV.showToast) TV.showToast('🔓 Unlocked all openings');
+          return;
+        }
+        var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
+        s.openings[editSel.idx].locked = !s.openings[editSel.idx].locked;
+        commitSpec(s, true, (s.openings[editSel.idx].locked ? 'Lock ' : 'Unlock ') + (titleMap[op.type] || 'Opening'));
+        if (TV.History && TV.History.syncUI) TV.History.syncUI();
+        if (TV.showToast) TV.showToast(s.openings[editSel.idx].locked ? '🔒 Locked opening' : '🔓 Unlocked opening');
+      };
       document.getElementById('rei-op-type').onchange = function() {
         var s = getSpec(); if (!s || !s.openings[editSel.idx]) return;
         s.openings[editSel.idx].type = this.value;
@@ -1948,6 +1984,10 @@
         if (dragState.kind === 'opening') {
           var op = spec.openings[dragState.idx];
           if (!op) return;
+          if (isOpeningLocked(op)) {
+            if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+            return;
+          }
           var curAlong = pt3.clone().sub(dragState.origin).dot(dragState.tangent);
           var ow = Number(op.w) || 36;
           var maxOff = Math.max(0, dragState.wallLen / 2 - ow / 2 - 4);
@@ -1966,6 +2006,10 @@
         } else {
           var pt = spec.partitions[dragState.idx];
           if (!pt) return;
+          if (isPartitionLocked(pt)) {
+            if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+            return;
+          }
           var dx = pt3.x - dragState.startX;
           var dz = pt3.z - dragState.startZ;
           var hw = spec.w / 2, hd = spec.d / 2;
@@ -1994,8 +2038,9 @@
       },
       onUp: function() {
         if (dragState && dragState.moved) {
+          var lbl = dragState.kind === 'opening' ? 'Move Opening' : 'Move Partition';
           var s = getSpec();
-          if (s) commitSpec(s, true);
+          if (s) commitSpec(s, true, lbl);
         }
         dragState = null;
       },
@@ -2013,11 +2058,62 @@
   }
   renderEditor();
 
+  function unlockAllOpeningsAndPartitions() {
+    var full = getFullSpec();
+    if (!full) return;
+    var rooms = (TV.MultiRoom && TV.MultiRoom.isMultiRoom(full)) ? TV.MultiRoom.normalizeRooms(full) : [full];
+    rooms.forEach(function(r) {
+      (r.openings || []).forEach(function(op) { if (op) op.locked = false; });
+      (r.partitions || []).forEach(function(pt) { if (pt) pt.locked = false; });
+    });
+    if (TV.MultiRoom && TV.MultiRoom.isMultiRoom(full)) {
+      full.rooms = rooms;
+      TV.MultiRoom.syncRootToSpec(full);
+    }
+    if (TV.updateCustomRoomSpec) TV.updateCustomRoomSpec(full);
+    renderEditor();
+    syncEditSelectionVisuals();
+  }
+
+  function deleteSelectedIfUnlocked() {
+    if (!editSel) return false;
+    var s = getSpec();
+    if (!s) return false;
+    if (editSel.kind === 'opening') {
+      var op = s.openings[editSel.idx];
+      if (!op) return false;
+      if (isOpeningLocked(op)) {
+        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+        return true;
+      }
+      s.openings.splice(editSel.idx, 1);
+      editSel = null;
+      commitSpec(s, true, 'Delete Opening');
+      return true;
+    }
+    if (editSel.kind === 'partition') {
+      var pt = s.partitions[editSel.idx];
+      if (!pt) return false;
+      if (isPartitionLocked(pt)) {
+        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+        return true;
+      }
+      s.partitions.splice(editSel.idx, 1);
+      editSel = null;
+      commitSpec(s, true, 'Delete Partition');
+      return true;
+    }
+    return false;
+  }
+
   TV.RoomEditor = {
     render: renderEditor,
     selectOpening: function(idx) { selectRoomEdit('opening', idx); },
     selectPartition: function(idx) { selectRoomEdit('partition', idx); },
     clearSelection: clearSelection,
+    syncSelection: syncEditSelectionVisuals,
+    unlockAllOpeningsAndPartitions: unlockAllOpeningsAndPartitions,
+    deleteSelectedIfUnlocked: deleteSelectedIfUnlocked,
     getSelection: function() { return editSel ? Object.assign({}, editSel) : null; }
   };
 })();

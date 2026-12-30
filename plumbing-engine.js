@@ -948,6 +948,9 @@
   }
 
   function notifyChanged() {
+    if (TV.History && TV.History.commit && !(TV.History.isRestoring && TV.History.isRestoring())) {
+      TV.History.commit('Edit Plumbing / Radiant');
+    }
     if (TV.Projects && TV.Projects.scheduleAutoSave) TV.Projects.scheduleAutoSave();
   }
 

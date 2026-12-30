@@ -482,6 +482,37 @@
   }
   #tv-toast.show { opacity: 1; }
 
+  /* Undo / Redo & Quick Lock Toolbar Group */
+  #hist-lock-group {
+    display: none; align-items: center; gap: 3px; pointer-events: auto;
+    background: rgba(15, 23, 42, 0.88); border: 1px solid var(--btn-border);
+    border-radius: 7px; padding: 2px 3px; backdrop-filter: blur(8px);
+  }
+  .hl-btn {
+    background: transparent; color: var(--text); border: 1px solid transparent;
+    border-radius: 5px; padding: 4px 7px; font-size: 12px; font-weight: 700;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 3px; line-height: 1;
+  }
+  .hl-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+  .hl-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .hl-btn.active { border-color: #f59e0b; color: #fde68a; background: rgba(245, 158, 11, 0.18); }
+  .lock-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+    background: #f59e0b; color: #0f172a; font-size: 9.5px; font-weight: 800; line-height: 1;
+  }
+  .locked-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.55);
+    color: #fde68a; border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 700;
+  }
+  #lock-popover {
+    display: none; position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%);
+    z-index: 62; width: min(280px, 92vw); background: rgba(15, 23, 42, 0.97);
+    border: 1px solid var(--panel-border); border-radius: 10px; padding: 10px 11px;
+    color: var(--text); box-shadow: 0 14px 36px rgba(0,0,0,0.55); backdrop-filter: blur(10px);
+  }
+  #lock-popover.show { display: block; }
   /* Universal Download App & Feedback buttons */
   .hud-top-actions {
     display: flex; align-items: center; justify-content: flex-end; gap: 6px;
@@ -602,6 +633,8 @@
     #feedback-btn { padding: 6px 9px; font-size: 11px; }
     #inspector, #furn-inspector, #elec-inspector, #room-edit-inspector, #measure-hud { width: 230px; }
     #cam-views-popover { bottom: calc(106px + env(safe-area-inset-bottom, 0px)); right: 10px; width: 255px; }
+    #lock-popover { bottom: calc(106px + env(safe-area-inset-bottom, 0px)); }
+    .hl-btn { padding: 4px 6px; font-size: 11px; }
     .wiz-grid, .wiz-tpl-grid { grid-template-columns: 1fr; }
   }
 </style>
@@ -797,7 +830,13 @@
   <div class="modal-backdrop" id="install-modal"></div>
 
   <div id="cam-views-popover"></div>
+  <div id="lock-popover"></div>
   <div id="bottom-bar">
+    <div id="hist-lock-group" title="Undo, Redo &amp; Object Locking">
+      <button class="hl-btn" id="btn-hist-undo" disabled title="Undo (Ctrl+Z)">↶</button>
+      <button class="hl-btn" id="btn-hist-redo" disabled title="Redo (Ctrl+Y)">↷</button>
+      <button class="hl-btn" id="btn-lock-menu" title="Lock Openings &amp; Furniture">🔒<span class="lock-badge" id="lock-count-badge" style="display:none;">0</span></button>
+    </div>
     <button class="cam-btn" data-cam="hero">3/4 Hero</button>
     <button class="cam-btn" data-cam="toward">Toward House</button>
     <button class="cam-btn" data-cam="inside">Inside Out</button>
@@ -3177,7 +3216,8 @@
         var accepted = [];
         (opsByWall[ws.name] || []).forEach(function(rec) {
           var L = rec.lay;
-          var r = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: L.sy + L.oh, isNotch: L.sy <= 0.01, type: rec.op.type };
+          var topY = rec.op.alignHeaderToLaser ? Math.min(ch - 4, Math.max(L.sy + L.oh, 84)) : (L.sy + L.oh);
+          var r = { x0: L.ox - L.ow / 2, x1: L.ox + L.ow / 2, y0: L.sy, y1: topY, isNotch: L.sy <= 0.01, type: rec.op.type, alignHeaderToLaser: !!rec.op.alignHeaderToLaser };
           var clash = accepted.some(function(a) {
             return r.x0 < a.x1 + 1 && r.x1 > a.x0 - 1 && r.y0 < a.y1 + 1 && r.y1 > a.y0 - 1;
           });
@@ -3250,7 +3290,7 @@
         opsByWall[wName].forEach(function(rec) {
           var op = rec.op;
           var L = rec.lay;
-          var ow = L.ow, oh = L.oh, sy = L.sy, ox = L.ox;
+          var ow = L.ow, oh = op.alignHeaderToLaser ? Math.min(ch - 4, Math.max(L.oh, 84)) : L.oh, sy = L.sy, ox = L.ox;
           var cy = sy + oh / 2;
           var cas = 2.6;
           var og = new THREE.Group();
@@ -3944,6 +3984,7 @@
 <script src="./plumbing-engine.js"></script>
 <script src="./auth-ui.js"></script>
 <script src="./feedback-ui.js"></script>
+<script src="./history-manager.js"></script>
 <script src="./lighting-moods.js"></script>
 <script src="./measure-tool.js"></script>
 <script src="./takeoff-engine.js"></script>
