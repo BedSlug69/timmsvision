@@ -416,12 +416,16 @@
     var zipVal = (activeProf && activeProf.zipCode) || '';
     var jurisVal = (activeProf && activeProf.jurisdiction) || '';
     var isInstalled = TV.Install && TV.Install.isInstalled && TV.Install.isInstalled();
-    var isAdmin = currentUser && currentUser.role === 'admin';
+    var isAdmin = (currentUser && currentUser.role === 'admin') || (isLocalStatic && Boolean(window.__TV_LOCAL_ADMIN_PREVIEW__));
+    var activeAdminTab = 'users';
 
-    function renderAccountUI(adminUsers, joinUrl) {
+    function renderAccountUI(adminUsers, joinUrl, unreadFb) {
       var userName = (currentUser && currentUser.name) || (activeProf && activeProf.name) || 'My Space';
       var userEmail = (currentUser && currentUser.email) || (isLocalStatic ? 'Local preview mode' : '');
       var userColor = (activeProf && activeProf.color) || (currentUser && currentUser.color) || '#38bdf8';
+      var fbUnread = typeof unreadFb === 'number'
+        ? unreadFb
+        : (TV.Feedback && TV.Feedback.getUnreadCount ? TV.Feedback.getUnreadCount() : 0);
 
       var adminSection = '';
       if (isAdmin) {
@@ -463,21 +467,30 @@
 
         adminSection =
           '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--panel-border);">' +
-            '<div class="section-title">👑 Admin Account Manager (' + list.length + ' Users)</div>' +
-            '<div class="mini-row" style="margin-bottom:8px;">' +
-              '<button class="mini-btn primary" id="adm-copy-join">📨 Copy Reusable Join Link</button>' +
+            '<div class="auth-tabs" id="adm-section-tabs" style="margin-bottom:10px;">' +
+              '<button type="button" class="auth-tab' + (activeAdminTab === 'users' ? ' active' : '') + '" data-admtab="users">👑 Users (' + list.length + ')</button>' +
+              '<button type="button" class="auth-tab' + (activeAdminTab === 'feedback' ? ' active' : '') + '" data-admtab="feedback" style="display:inline-flex;align-items:center;justify-content:center;gap:5px;">' +
+                '📬 Feedback Inbox' +
+                '<span class="fb-unread-badge" id="adm-fb-tab-badge" style="' + (fbUnread > 0 ? 'display:inline-flex;' : 'display:none;') + '">' + fbUnread + '</span>' +
+              '</button>' +
             '</div>' +
-            '<div id="adm-last-link" style="display:none;margin-bottom:8px;" class="inst-tip"></div>' +
-            '<div id="adm-users-list" style="max-height:220px;overflow-y:auto;">' + (userRows || '<div style="font-size:11px;color:var(--muted);">Loading users...</div>') + '</div>' +
-            '<div class="section-title" style="margin-top:10px;">+ Add Person (Generates One-Time Setup Link)</div>' +
-            '<div class="mini-row">' +
-              '<input type="text" class="text-input" id="adm-new-name" placeholder="Name (e.g. Ryan)..." />' +
-              '<input type="color" id="adm-new-color" value="' + PROFILE_COLORS[list.length % PROFILE_COLORS.length] + '" style="width:34px;height:30px;border:1px solid var(--btn-border);border-radius:5px;background:none;cursor:pointer;" />' +
+            '<div id="adm-pane-users" style="display:' + (activeAdminTab === 'users' ? 'block' : 'none') + ';">' +
+              '<div class="mini-row" style="margin-bottom:8px;">' +
+                '<button class="mini-btn primary" id="adm-copy-join">📨 Copy Reusable Join Link</button>' +
+              '</div>' +
+              '<div id="adm-last-link" style="display:none;margin-bottom:8px;" class="inst-tip"></div>' +
+              '<div id="adm-users-list" style="max-height:220px;overflow-y:auto;">' + (userRows || '<div style="font-size:11px;color:var(--muted);">Loading users...</div>') + '</div>' +
+              '<div class="section-title" style="margin-top:10px;">+ Add Person (Generates One-Time Setup Link)</div>' +
+              '<div class="mini-row">' +
+                '<input type="text" class="text-input" id="adm-new-name" placeholder="Name (e.g. Ryan)..." />' +
+                '<input type="color" id="adm-new-color" value="' + PROFILE_COLORS[list.length % PROFILE_COLORS.length] + '" style="width:34px;height:30px;border:1px solid var(--btn-border);border-radius:5px;background:none;cursor:pointer;" />' +
+              '</div>' +
+              '<div class="mini-row" style="margin-top:5px;">' +
+                '<input type="email" class="text-input" id="adm-new-email" placeholder="Optional email (they can enter it themselves)" />' +
+                '<button class="mini-btn primary" id="adm-add-btn" style="flex:0 0 auto;">+ Add</button>' +
+              '</div>' +
             '</div>' +
-            '<div class="mini-row" style="margin-top:5px;">' +
-              '<input type="email" class="text-input" id="adm-new-email" placeholder="Optional email (they can enter it themselves)" />' +
-              '<button class="mini-btn primary" id="adm-add-btn" style="flex:0 0 auto;">+ Add</button>' +
-            '</div>' +
+            '<div id="adm-pane-feedback" style="display:' + (activeAdminTab === 'feedback' ? 'block' : 'none') + ';"></div>' +
           '</div>';
       }
 
@@ -515,6 +528,7 @@
             : '') +
           '<div class="mini-row">' +
             '<button class="mini-btn" id="btn-acct-sync">↻ Sync Now</button>' +
+            '<button class="mini-btn" id="btn-acct-feedback">💬 Send Feedback</button>' +
             (!isInstalled ? '<button class="mini-btn" id="btn-acct-install">📲 Download App</button>' : '') +
           '</div>' +
           adminSection +
@@ -522,6 +536,14 @@
 
       modal.classList.add('show');
       document.getElementById('acct-close').onclick = function() { modal.classList.remove('show'); };
+
+      var fbAcctBtn = document.getElementById('btn-acct-feedback');
+      if (fbAcctBtn && TV.Feedback && TV.Feedback.openModal) {
+        fbAcctBtn.onclick = function() {
+          modal.classList.remove('show');
+          TV.Feedback.openModal('suggestion');
+        };
+      }
 
       var zipBtn = document.getElementById('btn-save-zip');
       if (zipBtn) {
@@ -576,6 +598,28 @@
       }
 
       if (isAdmin) {
+        var admTabs = document.getElementById('adm-section-tabs');
+        var paneUsers = document.getElementById('adm-pane-users');
+        var paneFb = document.getElementById('adm-pane-feedback');
+        if (admTabs) {
+          admTabs.onclick = function(e) {
+            var b = e.target.closest('button[data-admtab]');
+            if (!b) return;
+            activeAdminTab = b.getAttribute('data-admtab');
+            admTabs.querySelectorAll('.auth-tab').forEach(function(t) {
+              t.classList.toggle('active', t === b);
+            });
+            if (paneUsers) paneUsers.style.display = activeAdminTab === 'users' ? 'block' : 'none';
+            if (paneFb) paneFb.style.display = activeAdminTab === 'feedback' ? 'block' : 'none';
+            if (activeAdminTab === 'feedback' && paneFb && TV.Feedback && TV.Feedback.renderAdminInbox) {
+              TV.Feedback.renderAdminInbox(paneFb);
+            }
+          };
+        }
+        if (activeAdminTab === 'feedback' && paneFb && TV.Feedback && TV.Feedback.renderAdminInbox) {
+          TV.Feedback.renderAdminInbox(paneFb);
+        }
+
         var lastLinkEl = document.getElementById('adm-last-link');
         function showGeneratedLink(label, url) {
           copyToClipboard(url, 'Copied ' + label + '!', label + ':');
@@ -653,7 +697,10 @@
       renderAccountUI(null, '');
       apiFetch('/api/admin/users', { method: 'GET' }).then(function(res) {
         if (res.ok && res.data && res.data.ok) {
-          renderAccountUI(res.data.users, res.data.joinUrl);
+          if (TV.Feedback && TV.Feedback.setUnreadCount && typeof res.data.unreadFeedbackCount === 'number') {
+            TV.Feedback.setUnreadCount(res.data.unreadFeedbackCount);
+          }
+          renderAccountUI(res.data.users, res.data.joinUrl, res.data.unreadFeedbackCount);
         }
       }).catch(function() {});
     } else {

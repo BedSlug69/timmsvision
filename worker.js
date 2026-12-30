@@ -419,6 +419,11 @@ async function handleAuthMe(req, env) {
     : [{ id: auth.user.id, name: auth.user.name, color: auth.user.color || '#38bdf8' }];
 
   const freshTok = await createSessionToken(env, auth.user);
+  let unreadFeedbackCount = 0;
+  if (auth.role === 'admin') {
+    const fbList = await loadFeedback(kv);
+    unreadFeedbackCount = fbList.filter((f) => f && f.status === 'new').length;
+  }
   return respond(
     200,
     {
@@ -427,7 +432,8 @@ async function handleAuthMe(req, env) {
       user: sanitizeUser(auth.user),
       role: auth.role,
       profile: prof,
-      profiles: visible
+      profiles: visible,
+      ...(auth.role === 'admin' ? { unreadFeedbackCount } : {})
     },
     { 'Set-Cookie': buildSessionCookieHeader(freshTok) }
   );
@@ -469,6 +475,11 @@ async function handleAuthLogin(req, env) {
   const visible = user.role === 'admin'
     ? users.map((u) => ({ id: u.id, name: u.name, color: u.color || '#38bdf8' }))
     : [{ id: user.id, name: user.name, color: user.color || '#38bdf8' }];
+  let unreadFeedbackCount = 0;
+  if (user.role === 'admin') {
+    const fbList = await loadFeedback(kv);
+    unreadFeedbackCount = fbList.filter((f) => f && f.status === 'new').length;
+  }
 
   return respond(
     200,
@@ -477,7 +488,8 @@ async function handleAuthLogin(req, env) {
       user: sanitizeUser(user),
       role: user.role === 'admin' ? 'admin' : 'member',
       profile: prof,
-      profiles: visible
+      profiles: visible,
+      ...(user.role === 'admin' ? { unreadFeedbackCount } : {})
     },
     { 'Set-Cookie': buildSessionCookieHeader(token) }
   );
@@ -741,11 +753,14 @@ async function handleAdminUsers(req, env) {
 
   if (req.method === 'GET') {
     const joinCode = await getReusableJoinCode(env);
+    const fbList = await loadFeedback(kv);
+    const unreadFeedbackCount = fbList.filter((f) => f && f.status === 'new').length;
     return respond(200, {
       ok: true,
       users: auth.users.map(sanitizeUser),
       joinCode,
-      joinUrl: `${origin}/?join=${encodeURIComponent(joinCode)}`
+      joinUrl: `${origin}/?join=${encodeURIComponent(joinCode)}`,
+      unreadFeedbackCount
     });
   }
 
@@ -1857,6 +1872,127 @@ async function handleProjectRenders(req, env, rawProjId, rawRenderId) {
   }
 }
 
+// ---- User Feedback Submission (/api/feedback) & Admin-Only Inbox (/api/admin/feedback) ----
+const FEEDBACK_KEY = 'feedback/items.json';
+const FEEDBACK_TYPES = ['suggestion', 'bug', 'question', 'praise'];
+const FEEDBACK_STATUSES = ['new', 'reviewed', 'resolved'];
+
+async function loadFeedback(kv) {
+  try {
+    const list = await kv.get(FEEDBACK_KEY, 'json');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveFeedback(kv, items) {
+  const trimmed = Array.isArray(items) ? items.slice(0, 250) : [];
+  await kv.put(FEEDBACK_KEY, JSON.stringify(trimmed));
+  return trimmed;
+}
+
+async function handleFeedbackSubmit(req, env) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: auth.error || 'Sign in required.' });
+
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+  const type = FEEDBACK_TYPES.includes(String(body.type || '').toLowerCase())
+    ? String(body.type).toLowerCase()
+    : 'suggestion';
+  const message = String(body.message || '').trim().slice(0, 2000);
+  if (message.length < 4) {
+    return respond(400, { ok: false, error: 'Please write a short note (at least 4 characters).' });
+  }
+
+  const rawCtx = body.pageContext && typeof body.pageContext === 'object' ? body.pageContext : null;
+  const pageContext = rawCtx ? {
+    projectName: String(rawCtx.projectName || '').trim().slice(0, 80),
+    projectType: String(rawCtx.projectType || '').trim().slice(0, 32),
+    tab: String(rawCtx.tab || '').trim().slice(0, 32),
+    viewport: String(rawCtx.viewport || '').trim().slice(0, 32),
+    appVersion: String(rawCtx.appVersion || '').trim().slice(0, 24)
+  } : null;
+
+  const item = {
+    id: 'fb-' + Date.now().toString(36) + '-' + randomHex(4),
+    userId: auth.user.id,
+    userName: auth.user.name || auth.user.id,
+    userEmail: auth.user.email || '',
+    userColor: auth.user.color || '#38bdf8',
+    type,
+    message,
+    pageContext,
+    status: 'new',
+    createdAt: new Date().toISOString()
+  };
+
+  const kv = env.TIMMS_VISION_KV;
+  const existing = await loadFeedback(kv);
+  existing.unshift(item);
+  await saveFeedback(kv, existing);
+
+  return respond(
+    200,
+    { ok: true, id: item.id, item },
+    auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null
+  );
+}
+
+async function handleAdminFeedback(req, env) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: auth.error || 'Sign in required.' });
+  if (auth.role !== 'admin') return respond(403, { ok: false, error: 'Admin access required.' });
+
+  const kv = env.TIMMS_VISION_KV;
+  const refreshHdr = auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null;
+
+  if (req.method === 'GET') {
+    const items = await loadFeedback(kv);
+    const unreadCount = items.filter((f) => f && f.status === 'new').length;
+    return respond(200, { ok: true, items, unreadCount }, refreshHdr);
+  }
+
+  if (req.method !== 'POST') return respond(405, { ok: false, error: 'Method not allowed' });
+  let body; try { body = await req.json(); } catch { return respond(400, { ok: false, error: 'Invalid JSON body' }); }
+
+  const action = String(body.action || 'list');
+  let items = await loadFeedback(kv);
+
+  if (action === 'set_status') {
+    const id = String(body.id || '').trim();
+    const status = FEEDBACK_STATUSES.includes(String(body.status || '')) ? String(body.status) : null;
+    if (!id || !status) return respond(400, { ok: false, error: 'Valid feedback id and status required.' });
+    const target = items.find((f) => f && f.id === id);
+    if (!target) return respond(404, { ok: false, error: 'Feedback item not found.' });
+    target.status = status;
+    target.updatedAt = new Date().toISOString();
+    items = await saveFeedback(kv, items);
+  } else if (action === 'mark_all_read') {
+    const now = new Date().toISOString();
+    let changed = false;
+    for (const f of items) {
+      if (f && f.status === 'new') { f.status = 'reviewed'; f.updatedAt = now; changed = true; }
+    }
+    if (changed) items = await saveFeedback(kv, items);
+  } else if (action === 'delete') {
+    const id = String(body.id || '').trim();
+    if (!id) return respond(400, { ok: false, error: 'Feedback id required.' });
+    const next = items.filter((f) => f && f.id !== id);
+    if (next.length === items.length) return respond(404, { ok: false, error: 'Feedback item not found.' });
+    items = await saveFeedback(kv, next);
+  } else if (action === 'clear_resolved') {
+    items = await saveFeedback(kv, items.filter((f) => f && f.status !== 'resolved'));
+  }
+
+  const unreadCount = items.filter((f) => f && f.status === 'new').length;
+  return respond(200, { ok: true, items, unreadCount }, refreshHdr);
+}
+
 // ---- Main Worker Fetch Entrypoint ----
 export default {
   async fetch(request, env) {
@@ -1872,6 +2008,8 @@ export default {
     if (p === '/api/auth/bootstrap-admin') return handleBootstrapAdmin(request, env);
     if (p === '/api/auth/change-password') return handleChangePassword(request, env);
     if (p === '/api/admin/users') return handleAdminUsers(request, env);
+    if (p === '/api/admin/feedback') return handleAdminFeedback(request, env);
+    if (p === '/api/feedback') return handleFeedbackSubmit(request, env);
 
     // App data & AI endpoints (session-cookie protected)
     const renderMatch = p.match(/^\/api\/projects\/([^/]+)\/renders(?:\/([^/]+))?$/);
