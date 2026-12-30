@@ -54,7 +54,7 @@
     var now = new Date().toISOString();
     return {
       id: 'porch-default',
-      name: 'My Porch (Default)',
+      name: 'My Porch (Legacy Ref)',
       type: 'porch',
       roomDims: { w: 161.5, d: 141.75, h: 92 },
       stage: 'framing',
@@ -76,16 +76,106 @@
     };
   }
 
+  // Native Unified-Engine My Porch 2.0 Project (exact American Craftsman 50 Series ROs + Post-Frame Infill + 84" Laser Datum)
+  function buildPorch2Project(nowOverride, customId) {
+    var now = nowOverride || new Date().toISOString();
+    return {
+      id: customId || 'my-porch-v2',
+      name: 'My Porch 2.0',
+      type: 'custom',
+      isPorchV2: true,
+      roomDims: { w: 161.5, d: 141.75, h: 92 },
+      roomSpec: {
+        w: 161.5, d: 141.75, h: 92,
+        rootRoomName: 'My Porch 2.0',
+        shape: 'rectangle',
+        cutout: null,
+        wallMaterial: 'beadboard',
+        wallColor: '#f4f1ea',
+        trimColor: '#ffffff',
+        trimFinishes: {
+          trimColor: '#ffffff', trimStyle: 'painted',
+          doorColor: '#f8fafc', doorStyle: 'painted',
+          windowFrameColor: '#ffffff', windowFrameStyle: 'painted', windowFramePreset: 'white'
+        },
+        floorType: 'plywood',
+        floorColor: '#9a683a',
+        accentWall: null,
+        openings: [
+          // House Wall (-Z): 48-3/8" solid + 65-1/2" 9-pane French Double Doors + 47-5/8" solid
+          { wall: 'back',  type: 'french-door', style: '9-pane', w: 65.5,   h: 81,    sillY: 0,     offset: 0.375,   swing: 'in',  hinge: 'left',  label: '9-Pane French Doors' },
+          // Main Wall (+Z): 3x American Craftsman 50 Series 4040 Sliders (48-1/2" x 47-1/2" RO, sill 47-1/2" down from 84" laser)
+          { wall: 'front', type: 'window', winStyle: 'slider',      w: 48.5,   h: 47.5,  sillY: 36.5,  offset: -53.5,   label: '4040 Slider (Left)' },
+          { wall: 'front', type: 'window', winStyle: 'slider',      w: 48.5,   h: 47.5,  sillY: 36.5,  offset: 0,       label: '4040 Slider (Center)' },
+          { wall: 'front', type: 'window', winStyle: 'slider',      w: 48.5,   h: 47.5,  sillY: 36.5,  offset: 53.5,    label: '4040 Slider (Right)' },
+          // Smaller / Side Wall (-X): 3x American Craftsman 50 Series 3040 Single-Hungs (35-7/8" x 47-3/4" RO, sill 47-3/4" down from 84" laser)
+          { wall: 'left',  type: 'window', winStyle: 'single-hung', w: 35.875, h: 47.75, sillY: 36.25, offset: 45.375,  label: '3040 Single-Hung (Back)' },
+          { wall: 'left',  type: 'window', winStyle: 'single-hung', w: 35.875, h: 47.75, sillY: 36.25, offset: -1.875,  label: '3040 Single-Hung (Center)' },
+          { wall: 'left',  type: 'window', winStyle: 'single-hung', w: 35.875, h: 47.75, sillY: 36.25, offset: -48.75,  label: '3040 Single-Hung (Front)' },
+          // Door Wall (+X): 24-3/4" solid jut-out + 2x 2844 SH (31-7/8" x 51-3/4" RO, sill 51-3/4" down from 84" laser) + Masonite #27600 Full-Lite Door
+          { wall: 'right', type: 'window', winStyle: 'single-hung', w: 31.875, h: 51.75, sillY: 32.25, offset: -25.4375, label: '2844 Single-Hung (Back)' },
+          { wall: 'right', type: 'door',   doorStyle: 'full-lite',  w: 34,     h: 82,    sillY: 0,     offset: 13.4375,  swing: 'in', hinge: 'right', label: 'Masonite #27600 Full-Lite Door' },
+          { wall: 'right', type: 'window', winStyle: 'single-hung', w: 31.875, h: 51.75, sillY: 32.25, offset: 53.0,     label: '2844 Single-Hung (Front)' }
+        ],
+        partitions: [],
+        zones: [],
+        constructionStack: {
+          framingStyle: 'post-frame',
+          joistSize: '2x8',
+          joistSpacing: 16,
+          joistDir: 'ew',
+          subfloor: 'deck-plywood',
+          underlayment: 'none',
+          studSize: '2x4',
+          studSpacing: 16,
+          wallSubstrate: 'drywall-12',
+          wallSubstrateOverrides: {},
+          laserDatum: { enabled: true, heightY: 84 },
+          extSidingColor: '#d5dce3',
+          extTrimColor: '#f8fafc',
+          stage: 'finished',
+          xrayOpacity: 0.28
+        }
+      },
+      stage: 'finished',
+      lightingMood: 'daylight',
+      doorSwings: { french: 'inswing', masonite: 'inswing' },
+      items: [],
+      electrical: {
+        showOverlay: true,
+        devices: [
+          { id: 'p2-sw-1',  roomId: 'room-1', type: 'switch-1g',       wall: 'house',   mount: 'wall',    x: -44,    z: -70.875, y: 48, affHeight: 48, label: 'Porch Entry Switch',       circuit: 'C2: 15A Lighting (14/2)',              gauge: '14/2', gfci: false, wr: false },
+          { id: 'p2-gf-1',  roomId: 'room-1', type: 'gfci-20a',        wall: 'house',   mount: 'wall',    x: 56,     z: -70.875, y: 18, affHeight: 18, label: 'House Wall GFCI (20A)',    circuit: 'C4: Exterior / Porch 20A GFCI (12/2)', gauge: '12/2', gfci: true,  wr: true  },
+          { id: 'p2-gf-2',  roomId: 'room-1', type: 'gfci-20a',        wall: 'main',    mount: 'wall',    x: 0,      z: 70.875,  y: 18, affHeight: 18, label: 'Main Wall Knee GFCI',      circuit: 'C4: Exterior / Porch 20A GFCI (12/2)', gauge: '12/2', gfci: true,  wr: true  },
+          { id: 'p2-gf-3',  roomId: 'room-1', type: 'gfci-20a',        wall: 'smaller', mount: 'wall',    x: -80.75, z: 0,       y: 18, affHeight: 18, label: 'Smaller Wall Knee GFCI',   circuit: 'C4: Exterior / Porch 20A GFCI (12/2)', gauge: '12/2', gfci: true,  wr: true  },
+          { id: 'p2-gf-4',  roomId: 'room-1', type: 'gfci-20a',        wall: 'door',    mount: 'wall',    x: 80.75,  z: -56,     y: 18, affHeight: 18, label: 'Door Wall Jut-Out GFCI',   circuit: 'C4: Exterior / Porch 20A GFCI (12/2)', gauge: '12/2', gfci: true,  wr: true  },
+          { id: 'p2-sc-1',  roomId: 'room-1', type: 'wall-sconce',     wall: 'door',    mount: 'wall',    x: 80.75,  z: -6,      y: 68, affHeight: 68, label: 'Door Entry Sconce',        circuit: 'C2: 15A Lighting (14/2)',              gauge: '14/2', gfci: false, wr: true  },
+          { id: 'p2-fan-1', roomId: 'room-1', type: 'ceiling-fan-box', wall: 'ceiling', mount: 'ceiling', x: 0,      z: 0,       y: 91, affHeight: 91, label: 'Porch Ceiling Fan / Light', circuit: 'C2: 15A Lighting (14/2)',              gauge: '14/3', gfci: false, wr: true  }
+        ],
+        runs: [
+          { id: 'p2-r1', fromId: 'p2-gf-1', toId: 'p2-gf-4', gauge: '12/2', circuit: 'C4: Exterior / Porch 20A GFCI (12/2)' },
+          { id: 'p2-r2', fromId: 'p2-gf-4', toId: 'p2-gf-2', gauge: '12/2', circuit: 'C4: Exterior / Porch 20A GFCI (12/2)' },
+          { id: 'p2-r3', fromId: 'p2-gf-2', toId: 'p2-gf-3', gauge: '12/2', circuit: 'C4: Exterior / Porch 20A GFCI (12/2)' },
+          { id: 'p2-r4', fromId: 'p2-sw-1', toId: 'p2-fan-1', gauge: '14/3', circuit: 'C2: 15A Lighting (14/2)' },
+          { id: 'p2-r5', fromId: 'p2-fan-1', toId: 'p2-sc-1', gauge: '14/2', circuit: 'C2: 15A Lighting (14/2)' }
+        ]
+      },
+      createdAt: now,
+      updatedAt: now
+    };
+  }
+
   function makeInitialProfile(meta) {
-    var proj = defaultPorchProject();
+    var legacy = defaultPorchProject();
+    var p2 = buildPorch2Project();
     return {
       id: meta.id,
       name: meta.name,
       color: meta.color || '#38bdf8',
       zipCode: String(meta.zipCode || '').replace(/\D/g, '').slice(0, 5),
       jurisdiction: String(meta.jurisdiction || '').trim().slice(0, 80),
-      activeProjectId: proj.id,
-      projects: [proj],
+      activeProjectId: legacy.id,
+      projects: [p2, legacy],
       customItems: [],
       updatedAt: new Date().toISOString()
     };
@@ -302,7 +392,18 @@
   function activateProfileObject(prof, silent) {
     if (!prof || typeof prof !== 'object') return;
     if (!Array.isArray(prof.projects) || !prof.projects.length) {
-      prof.projects = [defaultPorchProject()];
+      prof.projects = [buildPorch2Project(), defaultPorchProject()];
+    }
+    // Preserve legacy porch-default 100% untouched, just upgrade its display label to "My Porch (Legacy Ref)"
+    prof.projects.forEach(function(p) {
+      if (p && p.id === 'porch-default' && (!p.name || p.name === 'My Porch (Default)' || p.name === 'My Porch')) {
+        p.name = 'My Porch (Legacy Ref)';
+      }
+    });
+    // Auto-provision native "My Porch 2.0" (distinct KV ID 'my-porch-v2') once if missing (never overwrites porch-default)
+    var hasPorch2 = prof.projects.some(function(p) { return p && (p.id === 'my-porch-v2' || p.isPorchV2); });
+    if (!hasPorch2) {
+      prof.projects.unshift(buildPorch2Project());
     }
     activeProfile = prof;
     if (userRole === 'admin') {
@@ -1219,9 +1320,45 @@
     return proj;
   }
 
+  function copyFurnitureFromLegacyPorch() {
+    if (!activeProfile || !Array.isArray(activeProfile.projects)) return 0;
+    var cur = getActiveProject();
+    if (!cur || cur.id === 'porch-default') return 0;
+    var legacy = activeProfile.projects.filter(function(p) { return p && p.id === 'porch-default'; })[0];
+    if (!legacy || !Array.isArray(legacy.items) || !legacy.items.length) {
+      if (TV.showToast) TV.showToast('No placed furniture found in My Porch (Legacy Ref) to copy.');
+      return 0;
+    }
+    var added = 0;
+    legacy.items.forEach(function(src) {
+      if (!src) return;
+      var clone = JSON.parse(JSON.stringify(src));
+      delete clone.id;
+      clone.roomId = 'room-1';
+      if (Planner && Planner.addItem) {
+        Planner.addItem(clone);
+        added++;
+      }
+    });
+    if (added > 0) {
+      scheduleAutoSave();
+      if (TV.showToast) TV.showToast('Copied ' + added + ' item' + (added === 1 ? '' : 's') + ' from My Porch (Legacy Ref)!');
+    }
+    return added;
+  }
+
+  function getLegacyPorchItemCount() {
+    if (!activeProfile || !Array.isArray(activeProfile.projects)) return 0;
+    var legacy = activeProfile.projects.filter(function(p) { return p && p.id === 'porch-default'; })[0];
+    return (legacy && Array.isArray(legacy.items)) ? legacy.items.length : 0;
+  }
+
   TV.Projects = {
     openProfileModal: openProfileModal,
     switchProfile: switchProfile,
+    buildPorch2Project: buildPorch2Project,
+    copyFurnitureFromLegacyPorch: copyFurnitureFromLegacyPorch,
+    getLegacyPorchItemCount: getLegacyPorchItemCount,
     createGeneratedRoomProject: createGeneratedRoomProject,
     createProjectFromObject: createProjectFromObject,
     syncNow: function() { return syncProfileToCloud(true); },

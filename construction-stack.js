@@ -14,10 +14,16 @@
   };
 
   var SUBFLOOR_SPECS = {
-    'osb':       { label: '3/4" T&G OSB',            short: '3/4" T&G OSB',       t: 0.75 },
-    'advantech': { label: '3/4" Advantech Subfloor', short: '3/4" ADVANTECH',     t: 0.75 },
-    'cdx':       { label: '3/4" CDX Plywood',        short: '3/4" CDX PLYWOOD',   t: 0.75 },
-    'deck':      { label: '5/4 Deck Boards',         short: '5/4 DECK BOARDS',    t: 1.00 }
+    'osb':          { label: '3/4" T&G OSB',                               short: '3/4" T&G OSB',        t: 0.75 },
+    'advantech':    { label: '3/4" Advantech Subfloor',                    short: '3/4" ADVANTECH',      t: 0.75 },
+    'cdx':          { label: '3/4" CDX Plywood',                           short: '3/4" CDX PLYWOOD',    t: 0.75 },
+    'deck':         { label: '5/4 Deck Boards',                            short: '5/4 DECK BOARDS',     t: 1.00 },
+    'deck-plywood': { label: '5/4 Deck Boards + 3/4" Staggered Plywood',   short: 'DECK + 3/4" PLY',     t: 1.75 }
+  };
+
+  var FRAMING_STYLES = {
+    'standard':   { label: 'Standard Stick-Frame' },
+    'post-frame': { label: 'Porch / Post-Frame Infill' }
   };
 
   var UNDERLAY_SPECS = {
@@ -53,27 +59,28 @@
     framing: {
       label: 'Rough Framing',
       xray: false,
-      layers: { joists: true, subfloor: false, underlayment: false, finishedFloor: false, wallFraming: true, wallSubstrate: false, wallFinish: false }
+      layers: { joists: true, subfloor: false, underlayment: false, finishedFloor: false, wallFraming: true, wallSubstrate: false, wallFinish: false, envelope: false, extFinish: false }
     },
     dryin: {
-      label: 'Subfloor & Dry-In',
+      label: 'Subfloor & Dry-In / Wrap',
       xray: false,
-      layers: { joists: true, subfloor: true, underlayment: true, finishedFloor: false, wallFraming: true, wallSubstrate: true, wallFinish: false }
+      layers: { joists: true, subfloor: true, underlayment: true, finishedFloor: false, wallFraming: true, wallSubstrate: true, wallFinish: false, envelope: true, extFinish: false }
     },
     xray: {
       label: 'X-Ray',
       xray: true,
-      layers: { joists: true, subfloor: true, underlayment: true, finishedFloor: true, wallFraming: true, wallSubstrate: true, wallFinish: true }
+      layers: { joists: true, subfloor: true, underlayment: true, finishedFloor: true, wallFraming: true, wallSubstrate: true, wallFinish: true, envelope: true, extFinish: true }
     },
     finished: {
       label: 'Finished',
       xray: false,
-      layers: { joists: false, subfloor: true, underlayment: false, finishedFloor: true, wallFraming: false, wallSubstrate: false, wallFinish: true }
+      layers: { joists: false, subfloor: true, underlayment: false, finishedFloor: true, wallFraming: false, wallSubstrate: false, wallFinish: true, envelope: false, extFinish: true }
     }
   };
 
   function defaultStack() {
     return {
+      framingStyle: 'standard',
       joistSize: '2x10',
       joistSpacing: 16,
       joistDir: 'ew',
@@ -83,6 +90,9 @@
       studSpacing: 16,
       wallSubstrate: 'drywall-12',
       wallSubstrateOverrides: {},
+      laserDatum: { enabled: false, heightY: 84 },
+      extSidingColor: '#d5dce3',
+      extTrimColor: '#f8fafc',
       stage: 'finished',
       xrayOpacity: 0.28,
       layers: Object.assign({}, STAGE_PRESETS.finished.layers)
@@ -92,6 +102,7 @@
   function normalizeStack(raw) {
     var base = defaultStack();
     if (!raw || typeof raw !== 'object') return base;
+    if (FRAMING_STYLES[raw.framingStyle]) base.framingStyle = raw.framingStyle;
     if (JOIST_SPECS[raw.joistSize]) base.joistSize = raw.joistSize;
     base.joistSpacing = Number(raw.joistSpacing) === 24 ? 24 : 16;
     base.joistDir = raw.joistDir === 'ns' ? 'ns' : 'ew';
@@ -108,6 +119,15 @@
       });
       base.wallSubstrateOverrides = cleanOv;
     }
+    if (raw.laserDatum && typeof raw.laserDatum === 'object') {
+      var ly = Number(raw.laserDatum.heightY);
+      base.laserDatum = {
+        enabled: !!raw.laserDatum.enabled,
+        heightY: (!isNaN(ly) && ly >= 24 && ly <= 132) ? Math.round(ly * 4) / 4 : 84
+      };
+    }
+    if (/^#[0-9a-fA-F]{6}$/.test(String(raw.extSidingColor || ''))) base.extSidingColor = String(raw.extSidingColor);
+    if (/^#[0-9a-fA-F]{6}$/.test(String(raw.extTrimColor || ''))) base.extTrimColor = String(raw.extTrimColor);
     if (STAGE_PRESETS[raw.stage]) base.stage = raw.stage;
     var xo = Number(raw.xrayOpacity);
     if (!isNaN(xo)) base.xrayOpacity = Math.max(0.10, Math.min(0.65, xo));
@@ -185,7 +205,12 @@
       SUBFLOOR_SPECS[st.subfloor].short
     ];
     if (UNDERLAY_SPECS[st.underlayment].short) parts.push(UNDERLAY_SPECS[st.underlayment].short);
-    parts.push(st.studSize.toUpperCase().replace('X', '×') + ' STUDS @ ' + st.studSpacing + '" OC');
+    if (st.framingStyle === 'post-frame') {
+      parts.push('POST-FRAME INFILL (4×4 POSTS • DBL FLAT 2×4 HDR • 1× 2×4 SILL)');
+    } else {
+      parts.push(st.studSize.toUpperCase().replace('X', '×') + ' STUDS @ ' + st.studSpacing + '" OC');
+    }
+    if (st.laserDatum && st.laserDatum.enabled) parts.push(st.laserDatum.heightY + '" LASER DATUM');
     return parts.join(' | ');
   }
 
@@ -275,6 +300,26 @@
         ctx.strokeStyle = 'rgba(70,45,20,0.45)';
         ctx.lineWidth = 2;
         ctx.strokeRect(1, 1, W - 2, H - 2);
+      } else if (type === 'deck-plywood') {
+        // Staggered 4x8 Plywood top layer over 5/4 deck boards
+        ctx.fillStyle = '#d4b483';
+        ctx.fillRect(0, 0, W, H);
+        for (var gx2 = 0; gx2 < W; gx2 += 4) {
+          ctx.fillStyle = (gx2 % 8 === 0) ? 'rgba(110,70,30,0.08)' : 'rgba(245,220,180,0.07)';
+          ctx.fillRect(gx2, 0, 2, H);
+        }
+        ctx.strokeStyle = 'rgba(42,28,14,0.58)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, W - 2, H - 2);
+        ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, H * 0.5); ctx.lineTo(W / 2, H * 0.5); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(W / 2, H * 0.25); ctx.lineTo(W, H * 0.25); ctx.stroke();
+        ctx.fillStyle = 'rgba(40,24,10,0.38)';
+        for (var sy2 = 16; sy2 < H; sy2 += 36) {
+          ctx.beginPath(); ctx.arc(8, sy2, 1.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(W / 2 - 8, sy2, 1.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(W / 2 + 8, sy2, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
       } else {
         // 5/4 Deck Boards
         ctx.fillStyle = '#a37143';
@@ -287,6 +332,24 @@
           ctx.fillRect(px, 0, 2, H);
         }
       }
+    }, 1 / 48, 1 / 48);
+  }
+
+  function getHouseWrapTex() {
+    return getCachedTex('house_wrap_nw', function(ctx, W, H) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, W, H);
+      // Subtle non-woven fiber texture
+      ctx.fillStyle = 'rgba(148,163,184,0.12)';
+      for (var y = 0; y < H; y += 8) ctx.fillRect(0, y, W, 1);
+      // Subtle watermark lettering + vertical red/blue seam tape strip
+      ctx.fillStyle = 'rgba(30,64,175,0.22)';
+      ctx.font = '700 13px sans-serif';
+      ctx.fillText('NON-WOVEN HOUSE WRAP', 18, 62);
+      ctx.fillText('WEATHER BARRIER • WRB', 32, 148);
+      ctx.fillText('TIMMS VISION ENVELOPE', 18, 224);
+      ctx.fillStyle = 'rgba(239,68,68,0.28)';
+      ctx.fillRect(W - 8, 0, 8, H);
     }, 1 / 48, 1 / 48);
   }
 
@@ -632,7 +695,13 @@
       return mesh;
     }
 
-    addSlab(gSubfloor, 0, m.subfloorT, new THREE.MeshLambertMaterial({ map: getSubfloorTex(m.subfloorKey) }), true);
+    if (m.subfloorKey === 'deck-plywood') {
+      // Lower 5/4 deck boards + upper 3/4" staggered plywood subfloor
+      addSlab(gSubfloor, -0.75, 1.0, new THREE.MeshLambertMaterial({ map: getSubfloorTex('deck') }), false);
+      addSlab(gSubfloor, 0, 0.75, new THREE.MeshLambertMaterial({ map: getSubfloorTex('deck-plywood') }), true);
+    } else {
+      addSlab(gSubfloor, 0, m.subfloorT, new THREE.MeshLambertMaterial({ map: getSubfloorTex(m.subfloorKey) }), true);
+    }
 
     if (m.underlayT > 0.001) {
       var matUnder = new THREE.MeshLambertMaterial({
@@ -731,8 +800,13 @@
     }
 
     // Layer 2: Subfloor (top at y = 0, bottom at y = -subfloorT)
-    var matSub = new THREE.MeshLambertMaterial({ map: getSubfloorTex(st.subfloor) });
-    addFloorSlab(gSubfloor, 0, m.subfloorT, matSub, true);
+    if (st.subfloor === 'deck-plywood') {
+      addFloorSlab(gSubfloor, -0.75, 1.0, new THREE.MeshLambertMaterial({ map: getSubfloorTex('deck') }), false);
+      addFloorSlab(gSubfloor, 0, 0.75, new THREE.MeshLambertMaterial({ map: getSubfloorTex('deck-plywood') }), true);
+    } else {
+      var matSub = new THREE.MeshLambertMaterial({ map: getSubfloorTex(st.subfloor) });
+      addFloorSlab(gSubfloor, 0, m.subfloorT, matSub, true);
+    }
 
     // Layer 3: Underlayment / Wet Prep (top at y = underTopY, bottom at y = 0)
     if (m.underlayT > 0.001) {
@@ -761,12 +835,17 @@
 
   // ---- 2. Build Procedural Wall Stud Framing (Outer Walls & Interior Partitions) ----
   // openings: array of { x0, x1, y0, y1, isNotch } in wall local coords where x in [-len/2, +len/2], y in [0, h]
-  function buildWallFramingMembers(targetGroup, wallLen, wallH, openings, studD, studSpacing, centerZ) {
+  function buildWallFramingMembers(targetGroup, wallLen, wallH, openings, studD, studSpacing, centerZ, framingStyle) {
     var hl = wallLen / 2;
     var st = 1.5; // 1.5" lumber thickness
-    var matPlate = new THREE.MeshLambertMaterial({ color: 0xc99c5e });
+    var isPostFrame = framingStyle === 'post-frame';
+    var matPlate = new THREE.MeshLambertMaterial({ color: isPostFrame ? 0x6d8f5e : 0xc99c5e });
+    var matTopPlate = new THREE.MeshLambertMaterial({ color: 0xc99c5e });
+    var matSeal = new THREE.MeshLambertMaterial({ color: 0x2563eb });
     var matStud = new THREE.MeshLambertMaterial({ color: 0xdcb374 });
-    var matHeader = new THREE.MeshLambertMaterial({ color: 0xb68446 });
+    var matHeader = new THREE.MeshLambertMaterial({ color: isPostFrame ? 0xe5c590 : 0xb68446 });
+    var matPost = new THREE.MeshLambertMaterial({ color: 0xa0724c });
+    var matBeam = new THREE.MeshLambertMaterial({ color: 0x8f613c });
 
     function addBox(w, h, d, cx, cy, mat) {
       if (w <= 0.25 || h <= 0.25 || d <= 0.25) return;
@@ -776,20 +855,23 @@
     }
 
     var isHalf = wallH < 60;
-    var topPlateH = isHalf ? 1.5 : 3.0; // Double top plate on full walls, single on half-walls
-    var studBotY = st;                  // 1.5"
+    var topPlateH = isHalf ? 1.5 : (isPostFrame ? 5.5 : 3.0);
+    var studBotY = isPostFrame ? (st + 0.25) : st; // PT plate + 1/4" blue sill seal in post-frame mode
     var studTopY = Math.max(studBotY + 1, wallH - topPlateH);
     var fullStudH = studTopY - studBotY;
 
-    // Double top plate (two 1.5" layers with a crisp seam)
+    // Top Plate or Existing Porch Overhead Roof Beam
     if (isHalf) {
-      addBox(wallLen, 1.5, studD, 0, wallH - 0.75, matPlate);
+      addBox(wallLen, 1.5, studD, 0, wallH - 0.75, matTopPlate);
+    } else if (isPostFrame) {
+      // Existing continuous 4x6 overhead porch roof beam
+      addBox(wallLen + 3.5, 5.5, Math.max(3.5, studD), 0, wallH - 2.75, matBeam);
     } else {
-      addBox(wallLen, 1.46, studD, 0, wallH - 0.75, matPlate);
-      addBox(wallLen, 1.46, studD, 0, wallH - 2.25, matPlate);
+      addBox(wallLen, 1.46, studD, 0, wallH - 0.75, matTopPlate);
+      addBox(wallLen, 1.46, studD, 0, wallH - 2.25, matTopPlate);
     }
 
-    // Bottom plate segments (interrupted cleanly at doorway/archway notches — and full 2x pocket cavity for pocket doors!)
+    // Bottom plate segments (PT + blue sill seal in post-frame mode; interrupted cleanly at doorways)
     var notches = openings.filter(function(o) { return o.isNotch; }).map(function(o) {
       if (o.type === 'pocket-door') {
         var owP = o.x1 - o.x0;
@@ -803,19 +885,47 @@
     var cursor = -hl;
     notches.forEach(function(n) {
       var segW = n.x0 - cursor;
-      if (segW > 0.5) addBox(segW, st, studD, cursor + segW / 2, st / 2, matPlate);
+      if (segW > 0.5) {
+        if (isPostFrame) {
+          addBox(segW, 0.25, studD, cursor + segW / 2, 0.125, matSeal);
+          addBox(segW, st, studD, cursor + segW / 2, 0.25 + st / 2, matPlate);
+        } else {
+          addBox(segW, st, studD, cursor + segW / 2, st / 2, matPlate);
+        }
+      }
       cursor = Math.max(cursor, n.x1);
     });
     if (hl - cursor > 0.5) {
-      addBox(hl - cursor, st, studD, cursor + (hl - cursor) / 2, st / 2, matPlate);
+      if (isPostFrame) {
+        addBox(hl - cursor, 0.25, studD, cursor + (hl - cursor) / 2, 0.125, matSeal);
+        addBox(hl - cursor, st, studD, cursor + (hl - cursor) / 2, 0.25 + st / 2, matPlate);
+      } else {
+        addBox(hl - cursor, st, studD, cursor + (hl - cursor) / 2, st / 2, matPlate);
+      }
     }
 
-    // End / Corner Studs
-    addBox(st, fullStudH, studD, -hl + st / 2, studBotY + fullStudH / 2, matStud);
-    addBox(st, fullStudH, studD, hl - st / 2, studBotY + fullStudH / 2, matStud);
+    // End / Corner Studs (in post-frame mode, exterior corners use dedicated shared 4x4 posts)
+    if (!isPostFrame) {
+      addBox(st, fullStudH, studD, -hl + st / 2, studBotY + fullStudH / 2, matStud);
+      addBox(st, fullStudH, studD, hl - st / 2, studBotY + fullStudH / 2, matStud);
+    }
 
-    // Openings: King Studs, Jack Studs, Double Headers, Pocket-Door Split-Jambs & 2x Headers, Window Sills & Cripples
+    // Post-Frame Interior 4x4 Bay Posts between adjacent openings
     var blockedZones = [];
+    if (isPostFrame && openings.length >= 2) {
+      var sortedOps = openings.slice().sort(function(a, b) { return a.x0 - b.x0; });
+      for (var pi = 0; pi < sortedOps.length - 1; pi++) {
+        var gapL = sortedOps[pi].x1;
+        var gapR = sortedOps[pi + 1].x0;
+        if (gapR - gapL >= 3.2) {
+          var postCx = (gapL + gapR) / 2;
+          addBox(3.5, wallH - topPlateH, 3.5, postCx, (wallH - topPlateH) / 2, matPost);
+          blockedZones.push([postCx - 2.5, postCx + 2.5]);
+        }
+      }
+    }
+
+    // Openings: King Studs, Jack Studs, Headers (Double Flat 2x4 in Post-Frame, Double 2x6 in Standard), Sills & Cripples
     var matSplitSteel = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.35 });
     openings.forEach(function(op) {
       var ox0 = Math.max(-hl + 3, op.x0);
@@ -824,51 +934,44 @@
       if (ow < 6) return;
 
       var hdrBot = Math.min(studTopY - 1.5, op.y1);
-      var hdrH = Math.min(5.5, Math.max(1.5, studTopY - hdrBot));
+      var hdrH = isPostFrame
+        ? Math.min(3.0, Math.max(1.5, studTopY - hdrBot)) // Double flat 2x4 header (two 1.5" flat plates = 3.0")
+        : Math.min(5.5, Math.max(1.5, studTopY - hdrBot));
       var hdrTop = hdrBot + hdrH;
 
       if (op.type === 'pocket-door') {
-        // Real-world Pocket Door Structural Framing: extended 2x-width header + open sliding pocket cavity + split-jamb studs
         var slideLeft = (ox0 - ow) >= (-hl + 3);
         var roMin = slideLeft ? Math.max(-hl + 3, ox0 - ow) : ox0;
         var roMax = slideLeft ? ox1 : Math.min(hl - 3, ox1 + ow);
         var totalRoW = roMax - roMin;
 
-        // Extended 2x-width double header spanning clear doorway + pocket cavity
         addBox(totalRoW + st * 2, hdrH, studD, (roMin + roMax) / 2, hdrBot + hdrH / 2, matHeader);
-        // Aluminum overhead pocket track rail right underneath header
         var trackMesh = new THREE.Mesh(new THREE.BoxGeometry(totalRoW, 1.0, Math.min(1.8, studD * 0.6)), matSplitSteel);
         trackMesh.position.set((roMin + roMax) / 2, hdrBot - 0.5, centerZ);
         targetGroup.add(trackMesh);
 
-        // Far-end & strike-side Jack + King studs
-        var jackH = Math.max(1, hdrBot - studBotY);
-        addBox(st, jackH, studD, roMin - st / 2, studBotY + jackH / 2, matStud);
-        addBox(st, jackH, studD, roMax + st / 2, studBotY + jackH / 2, matStud);
+        var jackHP = Math.max(1, hdrBot - studBotY);
+        addBox(st, jackHP, studD, roMin - st / 2, studBotY + jackHP / 2, matStud);
+        addBox(st, jackHP, studD, roMax + st / 2, studBotY + jackHP / 2, matStud);
         if (roMin - st * 1.5 > -hl + st) addBox(st, fullStudH, studD, roMin - st * 1.5, studBotY + fullStudH / 2, matStud);
         if (roMax + st * 1.5 < hl - st)  addBox(st, fullStudH, studD, roMax + st * 1.5, studBotY + fullStudH / 2, matStud);
 
-        // Split-jamb pocket cage studs (two slim front/back framing uprights leaving a 1.8" hollow center pocket!)
         var pocketStart = slideLeft ? roMin : ox1;
         var pocketEnd = slideLeft ? ox0 : roMax;
         var pocketSpan = pocketEnd - pocketStart;
         var splitD = Math.max(0.55, (studD - 1.9) / 2);
         var splitOffZ = (studD - splitD) / 2;
         if (pocketSpan > 6) {
-          var splitXs = [
-            slideLeft ? (ox0 - 0.75) : (ox1 + 0.75),
-            pocketStart + pocketSpan * 0.5
-          ];
+          var splitXs = [slideLeft ? (ox0 - 0.75) : (ox1 + 0.75), pocketStart + pocketSpan * 0.5];
           splitXs.forEach(function(spx) {
-            var fSplit = new THREE.Mesh(new THREE.BoxGeometry(1.1, jackH, splitD), matSplitSteel);
-            fSplit.position.set(spx, studBotY + jackH / 2, centerZ + splitOffZ);
-            var bSplit = new THREE.Mesh(new THREE.BoxGeometry(1.1, jackH, splitD), matSplitSteel);
-            bSplit.position.set(spx, studBotY + jackH / 2, centerZ - splitOffZ);
+            var fSplit = new THREE.Mesh(new THREE.BoxGeometry(1.1, jackHP, splitD), matSplitSteel);
+            fSplit.position.set(spx, studBotY + jackHP / 2, centerZ + splitOffZ);
+            var bSplit = new THREE.Mesh(new THREE.BoxGeometry(1.1, jackHP, splitD), matSplitSteel);
+            bSplit.position.set(spx, studBotY + jackHP / 2, centerZ - splitOffZ);
             targetGroup.add(fSplit, bSplit);
           });
         }
 
-        // Upper cripples across entire extended 2x header
         var upCripHP = studTopY - hdrTop;
         if (upCripHP > 1.0) {
           for (var uxp = roMin + studSpacing; uxp < roMax - 2; uxp += studSpacing) {
@@ -879,8 +982,13 @@
         return;
       }
 
-      // Standard Double 2x6 Header spanning across opening + both jack studs
-      addBox(ow + st * 2, hdrH, studD, (ox0 + ox1) / 2, hdrBot + hdrH / 2, matHeader);
+      // Header: Double Flat 2x4 (two crisp stacked flat 1.5" layers) in Post-Frame mode, or Standard Double 2x6
+      if (isPostFrame) {
+        addBox(ow + st * 2, 1.46, studD, (ox0 + ox1) / 2, hdrBot + 0.75, matHeader);
+        if (hdrH >= 2.8) addBox(ow + st * 2, 1.46, studD, (ox0 + ox1) / 2, hdrBot + 2.25, matHeader);
+      } else {
+        addBox(ow + st * 2, hdrH, studD, (ox0 + ox1) / 2, hdrBot + hdrH / 2, matHeader);
+      }
 
       // Left & Right Jack (Trimmer) Studs supporting header
       var jackH = Math.max(1, hdrBot - studBotY);
@@ -895,7 +1003,7 @@
         addBox(st, fullStudH, studD, ox1 + st * 1.5, studBotY + fullStudH / 2, matStud);
       }
 
-      // Upper Cripples (above header to top plate)
+      // Upper Cripples (above header to top plate / beam)
       var upCripH = studTopY - hdrTop;
       if (upCripH > 1.0) {
         for (var ux = ox0 + studSpacing; ux < ox1 - 2; ux += studSpacing) {
@@ -903,15 +1011,23 @@
         }
       }
 
-      // Window Sill + Lower Cripples (if not a floor-level notch)
+      // Window Sill (Single Flat 2x4 = 1.5") + Lower Cripples (16" OC cleanly yielding 2 interior cripples under ~48" 4040 bays!)
       if (!op.isNotch && op.y0 > studBotY + 2) {
         var sillTop = op.y0;
-        var sillBot = Math.max(studBotY, sillTop - st);
-        addBox(ow, sillTop - sillBot, studD, (ox0 + ox1) / 2, (sillTop + sillBot) / 2, matPlate);
+        var sillBot = Math.max(studBotY, sillTop - st); // Single flat 2x4 rough sill (1.5")
+        addBox(ow, sillTop - sillBot, studD, (ox0 + ox1) / 2, (sillTop + sillBot) / 2, matHeader);
         var loCripH = sillBot - studBotY;
         if (loCripH > 1.0) {
-          for (var lx = ox0 + studSpacing; lx < ox1 - 2; lx += studSpacing) {
-            addBox(st, loCripH, studD, lx, studBotY + loCripH / 2, matStud);
+          if (isPostFrame) {
+            var nCrip = Math.max(1, Math.floor((ow - 4) / (studSpacing || 16)));
+            for (var ci = 1; ci <= nCrip; ci++) {
+              var cx = ox0 + (ow * ci) / (nCrip + 1);
+              addBox(st, loCripH, studD, cx, studBotY + loCripH / 2, matStud);
+            }
+          } else {
+            for (var lx = ox0 + studSpacing; lx < ox1 - 2; lx += studSpacing) {
+              addBox(st, loCripH, studD, lx, studBotY + loCripH / 2, matStud);
+            }
           }
         }
       }
@@ -919,7 +1035,7 @@
       blockedZones.push([ox0 - st * 2 - 1.0, ox1 + st * 2 + 1.0]);
     });
 
-    // Regular Field Studs at studSpacing OC (skipping opening + king/jack zones)
+    // Regular Field Studs at studSpacing OC (skipping opening + king/jack + 4x4 post zones)
     for (var sx = -hl + studSpacing; sx < hl - st * 1.5; sx += studSpacing) {
       var blocked = false;
       for (var bi = 0; bi < blockedZones.length; bi++) {
@@ -929,6 +1045,138 @@
         addBox(st, fullStudH, studD, sx, studBotY + fullStudH / 2, matStud);
       }
     }
+  }
+
+  // ---- 2B. Build Exterior Sheathing + Non-Woven House Wrap + Flat Hardboard Siding + Picture-Frame Lower Bay Trim ----
+  function addExteriorEnvelopeLayers(wallGroup, wallName, wallLen, wallH, wShape, acceptedOpenings, roomSpec, studD, subT) {
+    var st = normalizeStack(roomSpec && roomSpec.constructionStack);
+    if (st.framingStyle !== 'post-frame') return;
+    if (wallName === 'back') return; // House Wall stays ready for interior finish / + Add Adjacent Room
+
+    var outOsbZ = -0.08 - subT - studD - 0.25;
+    var outWrapZ = outOsbZ - 0.30;
+    var outSidZ = outWrapZ - 0.32;
+    var outTrimZ = outSidZ - 0.40;
+
+    // Layer A: Exterior OSB Sheathing + Non-Woven House Wrap (cs-envelope)
+    var gEnv = new THREE.Group();
+    gEnv.name = 'cs-envelope';
+    var osbMat = new THREE.MeshLambertMaterial({ map: getSubfloorTex('osb'), side: THREE.BackSide });
+    var osbMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), osbMat);
+    osbMesh.position.z = outOsbZ;
+    var wrapMat = new THREE.MeshLambertMaterial({ map: getHouseWrapTex(), side: THREE.BackSide });
+    var wrapMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), wrapMat);
+    wrapMesh.position.z = outWrapZ;
+    gEnv.add(osbMesh, wrapMesh);
+    wallGroup.add(gEnv);
+
+    // Layer B: Exterior Flat Hardboard Siding + 3" Casing + Picture-Frame Lower Bay Trim (cs-extFinish)
+    var gExt = new THREE.Group();
+    gExt.name = 'cs-extFinish';
+    var sidMat = new THREE.MeshLambertMaterial({ color: st.extSidingColor || '#d5dce3', side: THREE.BackSide });
+    var sidMesh = new THREE.Mesh(new THREE.ShapeGeometry(wShape), sidMat);
+    sidMesh.position.z = outSidZ;
+    gExt.add(sidMesh);
+
+    var trimMat = new THREE.MeshLambertMaterial({ color: st.extTrimColor || '#f8fafc' });
+    var trimT = 0.65;
+    function addTrim(w, h, cx, cy) {
+      if (w <= 0.5 || h <= 0.5) return;
+      var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, trimT), trimMat);
+      m.position.set(cx, cy, outTrimZ);
+      gExt.add(m);
+    }
+
+    // Exterior 1x4 corner boards at left & right edges of exterior wall
+    var hl = wallLen / 2;
+    addTrim(3.5, wallH, -hl + 1.75, wallH / 2);
+    addTrim(3.5, wallH, hl - 1.75, wallH / 2);
+
+    // Window / Door exterior casings + Picture-Frame Lower Bay Trim under every window bay
+    (acceptedOpenings || []).forEach(function(op) {
+      var ow = op.x1 - op.x0;
+      var oh = op.y1 - op.y0;
+      var cx = (op.x0 + op.x1) / 2;
+      var cy = (op.y0 + op.y1) / 2;
+      var cas = 3.0;
+      addTrim(ow + cas * 2, cas, cx, op.y1 + cas / 2);
+      addTrim(cas, oh, op.x0 - cas / 2, cy);
+      addTrim(cas, oh, op.x1 + cas / 2, cy);
+      if (!op.isNotch && op.y0 > 8) {
+        addTrim(ow + cas * 2, cas, cx, op.y0 - cas / 2);
+        // Picture-Frame Trim recessed inside lower knee wall bay
+        var pfBot = 3.5;
+        var pfTop = op.y0 - cas - 2.5;
+        var pfH = pfTop - pfBot;
+        var pfW = Math.max(12, ow - 2.0);
+        if (pfH >= 8) {
+          var pfBar = 2.0;
+          var pfY = pfBot + pfH / 2;
+          addTrim(pfW, pfBar, cx, pfTop - pfBar / 2);
+          addTrim(pfW, pfBar, cx, pfBot + pfBar / 2);
+          addTrim(pfBar, pfH - pfBar * 2, cx - pfW / 2 + pfBar / 2, pfY);
+          addTrim(pfBar, pfH - pfBar * 2, cx + pfW / 2 - pfBar / 2, pfY);
+        }
+      }
+    });
+    wallGroup.add(gExt);
+  }
+
+  // ---- 2C. Shared Front 4x4 Corner Posts & Adjustable Red Laser Datum Line ----
+  function buildPostFrameCorners(parentRoot, polyPts, wallH, roomSpec) {
+    var st = normalizeStack(roomSpec && roomSpec.constructionStack);
+    if (st.framingStyle !== 'post-frame' || !Array.isArray(polyPts) || polyPts.length < 4) return;
+    var gPosts = new THREE.Group();
+    gPosts.name = 'cs-wallFraming';
+    var matPost = new THREE.MeshLambertMaterial({ color: 0xa0724c });
+    var minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    polyPts.forEach(function(pt) {
+      if (pt[0] < minX) minX = pt[0];
+      if (pt[0] > maxX) maxX = pt[0];
+      if (pt[1] < minZ) minZ = pt[1];
+      if (pt[1] > maxZ) maxZ = pt[1];
+    });
+    // Shared front-left, front-right, and back-left exterior 4x4 corner posts (zero overlap/gaps!)
+    var corners = [
+      [minX - 1.75, maxZ + 1.75],
+      [maxX + 1.75, maxZ + 1.75],
+      [minX - 1.75, minZ + 1.75],
+      [maxX + 1.75, minZ + 24.75 + 1.75]
+    ];
+    corners.forEach(function(c) {
+      var m = new THREE.Mesh(new THREE.BoxGeometry(3.5, wallH, 3.5), matPost);
+      m.position.set(c[0], wallH / 2, c[1]);
+      gPosts.add(m);
+    });
+    parentRoot.add(gPosts);
+  }
+
+  function buildLaserDatumLine(parentRoot, polysList, roomSpec) {
+    var st = normalizeStack(roomSpec && roomSpec.constructionStack);
+    if (!st.laserDatum || !st.laserDatum.enabled) return;
+    var ly = Number(st.laserDatum.heightY) || 84;
+    var gLaser = new THREE.Group();
+    gLaser.name = 'cs-laserDatum';
+    gLaser.userData.noPick = true;
+    var lMat = new THREE.LineBasicMaterial({ color: 0xef4444 });
+    (polysList || []).forEach(function(poly) {
+      if (!Array.isArray(poly) || poly.length < 3) return;
+      var inPts = poly.map(function(pt) { return new THREE.Vector3(pt[0], ly, pt[1]); });
+      inPts.push(inPts[0].clone());
+      gLaser.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(inPts), lMat));
+      // Slight outer offset trace so the red laser is equally crisp from exterior angles
+      var cx = 0, cz = 0;
+      poly.forEach(function(pt) { cx += pt[0]; cz += pt[1]; });
+      cx /= poly.length; cz /= poly.length;
+      var outPts = poly.map(function(pt) {
+        var dx = pt[0] - cx, dz = pt[1] - cz;
+        var len = Math.hypot(dx, dz) || 1;
+        return new THREE.Vector3(pt[0] + (dx / len) * 5.2, ly, pt[1] + (dz / len) * 5.2);
+      });
+      outPts.push(outPts[0].clone());
+      gLaser.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(outPts), lMat));
+    });
+    parentRoot.add(gLaser);
   }
 
   // ---- 3. Build Outer Wall Framing + Substrate Layers inside a Wall Group ----
@@ -952,8 +1200,12 @@
     var gFrame = new THREE.Group();
     gFrame.name = 'cs-wallFraming';
     var frameCenterZ = -0.08 - subT - m.studD / 2;
-    buildWallFramingMembers(gFrame, wallLen, wallH, acceptedOpenings, m.studD, st.studSpacing, frameCenterZ);
+    var wallStyle = (st.framingStyle === 'post-frame' && wallName !== 'back') ? 'post-frame' : 'standard';
+    buildWallFramingMembers(gFrame, wallLen, wallH, acceptedOpenings, m.studD, st.studSpacing, frameCenterZ, wallStyle);
     wallGroup.add(gFrame);
+
+    // Optional Post-Frame Exterior Envelope (OSB + Non-Woven House Wrap) & Hardboard Siding + Picture-Frame Trim
+    addExteriorEnvelopeLayers(wallGroup, wallName, wallLen, wallH, wShape, acceptedOpenings, roomSpec, m.studD, subT);
   }
 
   // ---- 3B. Multi-Room Wall Substrate + Exterior-Only Framing (Zero Double Framing on Shared Walls!) ----
@@ -997,10 +1249,14 @@
           });
         }
       });
-      buildWallFramingMembers(segGrp, segLen, wallH, localOps, m.studD, st.studSpacing, frameCenterZ);
+      var wallStyleMR = (st.framingStyle === 'post-frame' && roomObj && roomObj.id === 'room-1' && wallName !== 'back') ? 'post-frame' : 'standard';
+      buildWallFramingMembers(segGrp, segLen, wallH, localOps, m.studD, st.studSpacing, frameCenterZ, wallStyleMR);
       gFrame.add(segGrp);
     });
     wallGroup.add(gFrame);
+    if (st.framingStyle === 'post-frame' && roomObj && roomObj.id === 'room-1' && wallName !== 'back' && (!sharedLocalIntervals || !sharedLocalIntervals.length)) {
+      addExteriorEnvelopeLayers(wallGroup, wallName, wallLen, wallH, wShape, acceptedOpenings, suiteSpec, m.studD, subT);
+    }
   }
 
   // ---- 3C. Build Single Deduplicated Stud Wall Inside a Welded Shared Wall Cavity ----
@@ -1077,7 +1333,9 @@
     'cs-underlayment': true,
     'cs-finishedFloor': true,
     'cs-wallSubstrate': true,
-    'cs-wallFinish': true
+    'cs-wallFinish': true,
+    'cs-envelope': true,
+    'cs-extFinish': true
   };
 
   var LAYER_NAME_TO_KEY = {
@@ -1087,7 +1345,9 @@
     'cs-finishedFloor': 'finishedFloor',
     'cs-wallFraming': 'wallFraming',
     'cs-wallSubstrate': 'wallSubstrate',
-    'cs-wallFinish': 'wallFinish'
+    'cs-wallFinish': 'wallFinish',
+    'cs-envelope': 'envelope',
+    'cs-extFinish': 'extFinish'
   };
 
   function setGroupOpacity(grp, isXray, opacityVal) {
@@ -1115,6 +1375,10 @@
     var xOp = st.xrayOpacity;
 
     customRoomGroup.traverse(function(obj) {
+      if (obj.name === 'cs-laserDatum') {
+        obj.visible = !!(st.laserDatum && st.laserDatum.enabled);
+        return;
+      }
       var lKey = LAYER_NAME_TO_KEY[obj.name];
       if (!lKey) return;
       obj.visible = !!st.layers[lKey];
@@ -1124,13 +1388,14 @@
     });
   }
 
-  // ---- 6. v25 Photorealistic Render Guard (Snaps Custom Room to Opaque Finished & Restores) ----
+  // ---- 6. v25 Photorealistic Render Guard (Snaps Custom Room to Opaque Finished & Hides Laser Datum) ----
   var savedRenderStack = null;
 
   function applyRenderFinishedOverride(customRoomGroup, liveSpec) {
     if (!customRoomGroup) return false;
     savedRenderStack = normalizeStack(liveSpec && liveSpec.constructionStack);
     var finishedState = applyStagePreset(savedRenderStack, 'finished');
+    finishedState.laserDatum = { enabled: false, heightY: savedRenderStack.laserDatum ? savedRenderStack.laserDatum.heightY : 84 };
     applyLayerState(customRoomGroup, finishedState);
     return true;
   }
@@ -1142,6 +1407,7 @@
   }
 
   TV.ConstructionStack = {
+    FRAMING_STYLES: FRAMING_STYLES,
     JOIST_SPECS: JOIST_SPECS,
     SUBFLOOR_SPECS: SUBFLOOR_SPECS,
     UNDERLAY_SPECS: UNDERLAY_SPECS,
@@ -1165,6 +1431,8 @@
     addRoomWallSubstrateAndExteriorFraming: addRoomWallSubstrateAndExteriorFraming,
     buildSharedWallFraming: buildSharedWallFraming,
     addPartitionLayers: addPartitionLayers,
+    buildPostFrameCorners: buildPostFrameCorners,
+    buildLaserDatumLine: buildLaserDatumLine,
     applyLayerState: applyLayerState,
     applyRenderFinishedOverride: applyRenderFinishedOverride,
     restoreAfterRender: restoreAfterRender

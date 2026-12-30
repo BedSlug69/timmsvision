@@ -12,11 +12,20 @@
   };
 
   function fmtFtIn(inches) {
-    var v = Math.round(Number(inches || 0) * 4) / 4;
+    var v = Math.round(Number(inches || 0) * 8) / 8;
     var ft = Math.floor(v / 12);
-    var rem = Math.round((v - ft * 12) * 4) / 4;
+    var rem = Math.round((v - ft * 12) * 8) / 8;
     if (rem === 12) { ft += 1; rem = 0; }
-    return ft + "'-" + rem + '" (' + (v % 1 === 0 ? v : v.toFixed(1)) + '")';
+    return ft + "'-" + fmtFracIn(rem) + ' (' + fmtFracIn(v) + ')';
+  }
+
+  function fmtFracIn(inches) {
+    var r = Math.round(Number(inches || 0) * 8) / 8;
+    var whole = Math.floor(r);
+    var frac = Math.round((r - whole) * 8);
+    if (frac === 8) { whole += 1; frac = 0; }
+    var map = { 1: '1/8', 2: '1/4', 3: '3/8', 4: '1/2', 5: '5/8', 6: '3/4', 7: '7/8' };
+    return frac ? (whole + '-' + map[frac] + '"') : (whole + '"');
   }
 
   function getRoomsList() {
@@ -69,6 +78,9 @@
       if (out.some(function(ex) { return Math.abs(ex.uCtr - clampedU) < 4; })) return;
       out.push({
         type: op.type || 'window',
+        winStyle: op.winStyle || 'grid',
+        doorStyle: op.doorStyle || 'slab',
+        label: op.label || '',
         u0: clampedU - ow / 2,
         u1: clampedU + ow / 2,
         uCtr: clampedU,
@@ -253,10 +265,16 @@
       ctx.strokeRect(x0, yTop, wPx, hPx);
 
       if (op.type === 'window') {
-        // Window center mullions + glass sheen lines
+        // Window mullions matching actual style (4040 slider vertical divider, 3040/2844 single-hung horizontal rail, or 4-pane grid)
         ctx.beginPath();
-        ctx.moveTo(x0, (yTop + yBot) / 2); ctx.lineTo(x1, (yTop + yBot) / 2);
-        ctx.moveTo((x0 + x1) / 2, yTop); ctx.lineTo((x0 + x1) / 2, yBot);
+        if (op.winStyle === 'slider') {
+          ctx.moveTo((x0 + x1) / 2, yTop); ctx.lineTo((x0 + x1) / 2, yBot);
+        } else if (op.winStyle === 'single-hung') {
+          ctx.moveTo(x0, (yTop + yBot) / 2); ctx.lineTo(x1, (yTop + yBot) / 2);
+        } else {
+          ctx.moveTo(x0, (yTop + yBot) / 2); ctx.lineTo(x1, (yTop + yBot) / 2);
+          ctx.moveTo((x0 + x1) / 2, yTop); ctx.lineTo((x0 + x1) / 2, yBot);
+        }
         ctx.stroke();
         ctx.strokeStyle = dark ? 'rgba(186,230,253,0.35)' : 'rgba(2,132,199,0.28)';
         ctx.lineWidth = 1;
@@ -264,13 +282,39 @@
         ctx.moveTo(x0 + wPx * 0.18, yTop + hPx * 0.34); ctx.lineTo(x0 + wPx * 0.36, yTop + hPx * 0.16);
         ctx.moveTo(x0 + wPx * 0.62, yBot - hPx * 0.18); ctx.lineTo(x0 + wPx * 0.80, yBot - hPx * 0.36);
         ctx.stroke();
-      } else if (op.type === 'door' || op.type === 'french-door') {
-        // Door recessed panel lines + handle dot
-        var inset = Math.max(4, wPx * 0.14);
+      } else if (op.type === 'french-door') {
+        // 9-Pane (3x3) French Double Doors elevation
+        var midX = (x0 + x1) / 2;
+        ctx.strokeStyle = pal.door;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(midX, yTop); ctx.lineTo(midX, yBot); ctx.stroke();
         ctx.strokeStyle = pal.muted;
+        ctx.lineWidth = 0.9;
+        for (var lf = 0; lf < 2; lf++) {
+          var lx0 = lf === 0 ? x0 : midX;
+          var lw = wPx / 2;
+          var gTop = yTop + hPx * 0.06, gBot = yBot - hPx * 0.10, gH = gBot - gTop;
+          for (var c = 1; c <= 2; c++) {
+            ctx.beginPath(); ctx.moveTo(lx0 + (lw * c) / 3, gTop); ctx.lineTo(lx0 + (lw * c) / 3, gBot); ctx.stroke();
+          }
+          for (var rw = 1; rw <= 2; rw++) {
+            ctx.beginPath(); ctx.moveTo(lx0 + 2, gTop + (gH * rw) / 3); ctx.lineTo(lx0 + lw - 2, gTop + (gH * rw) / 3); ctx.stroke();
+          }
+        }
+        ctx.fillStyle = pal.door;
+        ctx.beginPath(); ctx.arc(midX - 5, toY(37), 3, 0, Math.PI * 2); ctx.fill();
+      } else if (op.type === 'door') {
+        var inset = Math.max(4, wPx * 0.14);
+        ctx.strokeStyle = op.doorStyle === 'full-lite' ? pal.win : pal.muted;
         ctx.lineWidth = 1;
-        ctx.strokeRect(x0 + inset, yTop + inset, wPx - inset * 2, hPx * 0.42);
-        ctx.strokeRect(x0 + inset, yTop + hPx * 0.52, wPx - inset * 2, hPx * 0.38);
+        if (op.doorStyle === 'full-lite') {
+          ctx.fillStyle = dark ? 'rgba(56,189,248,0.14)' : 'rgba(186,230,253,0.32)';
+          ctx.fillRect(x0 + inset, yTop + inset, wPx - inset * 2, hPx - inset * 2.2);
+          ctx.strokeRect(x0 + inset, yTop + inset, wPx - inset * 2, hPx - inset * 2.2);
+        } else {
+          ctx.strokeRect(x0 + inset, yTop + inset, wPx - inset * 2, hPx * 0.42);
+          ctx.strokeRect(x0 + inset, yTop + hPx * 0.52, wPx - inset * 2, hPx * 0.38);
+        }
         ctx.fillStyle = pal.door;
         ctx.beginPath();
         ctx.arc(x1 - Math.max(5, wPx * 0.14), toY(36), 3, 0, Math.PI * 2);
@@ -284,16 +328,28 @@
         ctx.strokeRect(x0, yTop, leafW, hPx);
       }
 
-      // Opening Dimension & Height Callouts (Width, Header AFF, Sill AFF)
+      // Opening Dimension & Height Callouts (Width, Header AFF, Sill AFF + Sill-Drop from Red Laser Datum!)
+      var specAll = (TV.getRoomSpec && TV.getRoomSpec()) || {};
+      var lDat = specAll.constructionStack && specAll.constructionStack.laserDatum;
+      var hasLaser = !!(lDat && lDat.enabled && Number(lDat.heightY) > 0);
+      var laserH = hasLaser ? Number(lDat.heightY) : 84;
+
       ctx.fillStyle = op.type === 'window' ? pal.win : pal.door;
-      ctx.font = (compact ? '700 9px' : '700 11px') + ' "Segoe UI", sans-serif';
+      ctx.font = (compact ? '700 8.5px' : '700 10.5px') + ' "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      var opTag = (op.type === 'pocket-door' ? 'POCKET ' : op.type === 'french-door' ? 'FRENCH ' : op.type.toUpperCase() + ' ') + Math.round(op.w) + '"×' + Math.round(op.h) + '"';
-      ctx.fillText(opTag + ' • HDR ' + Math.round(op.headerY) + '" AFF', (x0 + x1) / 2, yTop - casPx - 3);
+      var opTag = (op.type === 'pocket-door' ? 'POCKET ' : op.type === 'french-door' ? '9-PANE FRENCH ' : op.type.toUpperCase() + ' ') + fmtFracIn(op.w) + '×' + fmtFracIn(op.h);
+      ctx.fillText(opTag + ' • HDR ' + fmtFracIn(op.headerY), (x0 + x1) / 2, yTop - casPx - 3);
       if (op.type === 'window') {
         ctx.textBaseline = 'top';
-        ctx.fillText('SILL ' + Math.round(op.sillY) + '" AFF', (x0 + x1) / 2, yBot + casPx + 3);
+        ctx.fillText('SILL ' + fmtFracIn(op.sillY) + ' AFF', (x0 + x1) / 2, yBot + casPx + 3);
+        if (hasLaser) {
+          var dropFromLaser = Math.max(0, laserH - op.sillY);
+          ctx.fillStyle = '#ef4444';
+          ctx.font = (compact ? '700 8.5px' : '700 10.5px') + ' "Segoe UI", sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(fmtFracIn(dropFromLaser) + ' ↓ from ' + fmtFracIn(laserH) + ' Laser', (x0 + x1) / 2, (yTop + yBot) / 2 + (compact ? 10 : 14));
+        }
       }
     });
 
@@ -600,10 +656,32 @@
       });
     }
 
-    // ---- 4. Crisp Wall Perimeter Outline, 0" AFF Datum Line & Dimension Chains ----
+    // ---- 4. Crisp Wall Perimeter Outline, 0" AFF Datum Line, Optional Red Laser Datum & Dimension Chains ----
     ctx.strokeStyle = pal.wall;
     ctx.lineWidth = 2.6;
     ctx.strokeRect(ox, ceilPy, drawW, drawH);
+
+    // Optional Dashed Red Laser Datum Line across entire wall elevation (e.g., 84" LASER DATUM)
+    var fullSpecLaser = (TV.getRoomSpec && TV.getRoomSpec()) || {};
+    var laserCfg = fullSpecLaser.constructionStack && fullSpecLaser.constructionStack.laserDatum;
+    if (laserCfg && laserCfg.enabled && Number(laserCfg.heightY) > 0 && Number(laserCfg.heightY) < wallH) {
+      var lPy = toY(Number(laserCfg.heightY));
+      ctx.save();
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = compact ? 1.8 : 2.2;
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ox - 16, lPy);
+      ctx.lineTo(ox + drawW + 16, lPy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ef4444';
+      ctx.font = (compact ? '700 8.5px' : '700 10.5px') + ' "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fmtFracIn(laserCfg.heightY) + ' LASER', ox + drawW + 20, lPy);
+      ctx.restore();
+    }
 
     // Bold 0" AFF Finished Floor Datum extending slightly beyond wall
     ctx.strokeStyle = pal.dim;

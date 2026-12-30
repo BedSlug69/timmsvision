@@ -112,9 +112,9 @@
         });
       }
 
-      // Hide selection BoxHelpers, Grids, Axes, and custom-room floor swing-arc overlays (userData.noPick)
+      // Hide selection BoxHelpers, Grids, Axes, Laser Datum traces, and custom-room floor swing-arc overlays (userData.noPick)
       scene.traverse(function(obj) {
-        if (obj.type === 'BoxHelper' || obj.type === 'GridHelper' || obj.type === 'AxesHelper') {
+        if (obj.type === 'BoxHelper' || obj.type === 'GridHelper' || obj.type === 'AxesHelper' || obj.name === 'cs-laserDatum') {
           setVisTemp(obj, false);
         } else if (obj.userData && obj.userData.noPick) {
           setVisTemp(obj, false);

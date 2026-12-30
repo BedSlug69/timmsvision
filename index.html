@@ -3290,12 +3290,25 @@
             var gl = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), mWinGlass);
             gl.position.set(ox, cy, 0.0);
             og.add(gl);
-            var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
-            mH.position.set(ox, cy, 0.1);
-            og.add(mH);
-            var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
-            mV.position.set(ox, cy, 0.1);
-            og.add(mV);
+            var wSt = op.winStyle || 'grid';
+            if (wSt === 'slider') {
+              // Horizontal slider window (4040): crisp vertical center meeting stile
+              var mVs = new THREE.Mesh(new THREE.BoxGeometry(1.25, oh - wfT * 2, 0.9), mWinFrame);
+              mVs.position.set(ox, cy, 0.12);
+              og.add(mVs);
+            } else if (wSt === 'single-hung') {
+              // Single-hung window (3040 / 2844): crisp horizontal center meeting rail
+              var mHs = new THREE.Mesh(new THREE.BoxGeometry(ow - wfT * 2, 1.25, 0.9), mWinFrame);
+              mHs.position.set(ox, cy, 0.12);
+              og.add(mHs);
+            } else {
+              var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
+              mH.position.set(ox, cy, 0.1);
+              og.add(mH);
+              var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
+              mV.position.set(ox, cy, 0.1);
+              og.add(mV);
+            }
           } else if (op.type === 'pocket-door') {
             var pdH2 = Math.max(20, oh - finFloorY - 0.5);
             var visW2 = ow * 0.46;
@@ -3305,26 +3318,57 @@
             edgePull2.position.set(ox - ow / 2 + visW2 - 0.5, 36, -0.4);
             og.add(pSlab2, edgePull2);
           } else if (op.type === 'french-door') {
-            var fdGl = new THREE.Mesh(new THREE.PlaneGeometry(ow - 4, oh - 8), mWinGlass);
-            fdGl.position.set(ox, 6 + (oh - 8) / 2, 0.0);
-            og.add(fdGl);
-            var fdBot = new THREE.Mesh(new THREE.BoxGeometry(ow, 6.5, 1.4), mWinFrame);
-            fdBot.position.set(ox, 3.25, 0.0);
-            og.add(fdBot);
-            var fdMid = new THREE.Mesh(new THREE.BoxGeometry(2.2, oh, 1.6), mWinFrame);
-            fdMid.position.set(ox, cy, 0.0);
-            og.add(fdMid);
-            var fdHandle = new THREE.Mesh(new THREE.BoxGeometry(1.0, 4.0, 3.2), matHandle);
+            // 9-Pane (3x3) French Double Doors with crisp stiles, rails, clear double-sided glass & muntin grid
+            var leafW = ow / 2;
+            var fStile = 3.0, fRailB = 6.5, fRailT = 3.2;
+            for (var fSide = 0; fSide < 2; fSide++) {
+              var lx = ox + (fSide === 0 ? -leafW / 2 : leafW / 2);
+              var glW = Math.max(6, leafW - fStile * 2 - 0.4);
+              var glH = Math.max(12, oh - fRailB - fRailT);
+              var glY = fRailB + glH / 2;
+              var rb = new THREE.Mesh(new THREE.BoxGeometry(leafW - 0.4, fRailB, 1.6), mWinFrame); rb.position.set(lx, fRailB / 2, 0);
+              var rt = new THREE.Mesh(new THREE.BoxGeometry(leafW - 0.4, fRailT, 1.6), mWinFrame); rt.position.set(lx, oh - fRailT / 2, 0);
+              var slL = new THREE.Mesh(new THREE.BoxGeometry(fStile, glH, 1.6), mWinFrame); slL.position.set(lx - leafW / 2 + fStile / 2 + 0.2, glY, 0);
+              var slR = new THREE.Mesh(new THREE.BoxGeometry(fStile, glH, 1.6), mWinFrame); slR.position.set(lx + leafW / 2 - fStile / 2 - 0.2, glY, 0);
+              var fgl = new THREE.Mesh(new THREE.PlaneGeometry(glW, glH), mWinGlass); fgl.position.set(lx, glY, 0);
+              og.add(rb, rt, slL, slR, fgl);
+              // 3x3 muntin grid (9 panes per leaf)
+              for (var mv = 1; mv <= 2; mv++) {
+                var mvBar = new THREE.Mesh(new THREE.BoxGeometry(0.7, glH, 0.9), mWinFrame);
+                mvBar.position.set(lx - glW / 2 + (glW * mv) / 3, glY, 0);
+                og.add(mvBar);
+              }
+              for (var mh = 1; mh <= 2; mh++) {
+                var mhBar = new THREE.Mesh(new THREE.BoxGeometry(glW, 0.7, 0.9), mWinFrame);
+                mhBar.position.set(lx, fRailB + (glH * mh) / 3, 0);
+                og.add(mhBar);
+              }
+            }
+            var fdHandle = new THREE.Mesh(new THREE.BoxGeometry(1.0, 4.2, 3.2), matHandle);
             fdHandle.position.set(ox - 2.6, 37, 0.0);
             og.add(fdHandle);
             addSwingArc(og, ox - ow / 2, 1, dirZ, ow / 2, finFloorY);
             addSwingArc(og, ox + ow / 2, -1, dirZ, ow / 2, finFloorY);
           } else if (op.type === 'door') {
             var dH = Math.max(20, oh - finFloorY - 0.3);
-            var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, dH, 1.4), mDoorFace);
-            slab.position.set(ox, finFloorY + dH / 2, 0.0);
-            og.add(slab);
             var hingeRight = op.hinge === 'right';
+            if (op.doorStyle === 'full-lite') {
+              // Full-Lite Clear-Glass Exterior Door (Masonite #27600 style)
+              var flStile = 4.0, flBot = 8.0, flTop = 5.0;
+              var flGlW = Math.max(8, ow - flStile * 2 - 0.4);
+              var flGlH = Math.max(18, dH - flBot - flTop);
+              var flGlY = finFloorY + flBot + flGlH / 2;
+              var dBot = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flBot, 1.6), mDoorFace); dBot.position.set(ox, finFloorY + flBot / 2, 0);
+              var dTop = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flTop, 1.6), mDoorFace); dTop.position.set(ox, finFloorY + dH - flTop / 2, 0);
+              var dSL = new THREE.Mesh(new THREE.BoxGeometry(flStile, flGlH, 1.6), mDoorFace); dSL.position.set(ox - ow / 2 + flStile / 2 + 0.2, flGlY, 0);
+              var dSR = new THREE.Mesh(new THREE.BoxGeometry(flStile, flGlH, 1.6), mDoorFace); dSR.position.set(ox + ow / 2 - flStile / 2 - 0.2, flGlY, 0);
+              var dGl = new THREE.Mesh(new THREE.PlaneGeometry(flGlW, flGlH), mWinGlass); dGl.position.set(ox, flGlY, 0);
+              og.add(dBot, dTop, dSL, dSR, dGl);
+            } else {
+              var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, dH, 1.4), mDoorFace);
+              slab.position.set(ox, finFloorY + dH / 2, 0.0);
+              og.add(slab);
+            }
             var knob = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), matHandle);
             knob.position.set(hingeRight ? (ox - ow / 2 + 3.5) : (ox + ow / 2 - 3.5), 36, 1.2 * dirZ);
             og.add(knob);
@@ -3471,6 +3515,10 @@
       var rimPts = polyPts.map(function(pt) { return new THREE.Vector3(pt[0], ch, pt[1]); });
       if (rimPts.length) rimPts.push(rimPts[0].clone());
       groups.customRoom.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rimPts), new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+
+      // Shared 4x4 Post-Frame Corners (when Framing Style === 'post-frame') & Adjustable Red Laser Datum Line
+      if (CS && CS.buildPostFrameCorners) CS.buildPostFrameCorners(groups.customRoom, polyPts, ch, rs);
+      if (CS && CS.buildLaserDatumLine) CS.buildLaserDatumLine(groups.customRoom, [polyPts], rs);
 
       // Apply Build-Stage / X-Ray / Individual Layer visibility & opacity
       if (CS && CS.applyLayerState) {

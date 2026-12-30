@@ -6,6 +6,7 @@
 
   var TRADES = [
     'Framing & Sheet Goods',
+    'Exterior Envelope & Window Install',
     'Finishes & Tile',
     'Electrical',
     'Plumbing & Radiant',
@@ -19,9 +20,20 @@
     'wall-studs': 4.85,
     'wall-plates': 5.40,
     'wall-headers': 18.00,
+    'wall-sills': 6.50,
     'subfloor-sheets': 48.00,
     'wall-substrate-def': 17.50,
     'wall-substrate-wet': 42.00,
+    'env-osb-sheathing': 19.50,
+    'env-house-wrap': 155.00,
+    'env-seam-tape': 14.50,
+    'env-cap-nails': 22.00,
+    'env-flashing-4': 24.00,
+    'env-flashing-6': 32.00,
+    'env-shims': 6.50,
+    'env-quad-max': 11.50,
+    'env-blue-foam': 8.50,
+    'env-roofing-nails': 16.00,
     'finished-floor': 6.50,
     'wall-finish-main': 2.25,
     'wall-finish-accent': 4.75,
@@ -456,11 +468,171 @@
     addLine('wall-plates', 'Framing & Sheet Goods', 'Bottom & Double Top Plates (8\' sticks)',
       sLbl + ' (' + plateLfNet + ' LF net' + swNote + ')',
       Math.ceil(plateLfNet / 8), plateSticksOrd, 'sticks', 5.40, 'suite', isMulti ? 'Whole Suite' : roomsList[0].name);
+    var isPostFrame = st.framingStyle === 'post-frame';
     if (headerCount > 0) {
       var pckNote = pocketHeaderCount > 0 ? (' incl. ' + pocketHeaderCount + ' × 2W pocket-door header' + (pocketHeaderCount === 1 ? '' : 's')) : '';
-      addLine('wall-headers', 'Framing & Sheet Goods', 'Door & Window Headers (Double 2×6)',
+      addLine('wall-headers', 'Framing & Sheet Goods',
+        isPostFrame ? 'Window & Door Headers (Double Flat 2×4)' : 'Door & Window Headers (Double 2×6)',
         headerCount + ' openings (' + headerLfNet + ' LF net' + pckNote + ')',
-        headerCount, Math.ceil(headerCount * wasteMult), 'headers', 18, 'suite', isMulti ? 'Whole Suite' : roomsList[0].name);
+        headerCount, Math.ceil(headerCount * wasteMult), 'headers', isPostFrame ? 11.50 : 18, 'suite', isMulti ? 'Whole Suite' : roomsList[0].name);
+    }
+
+    // ---- Trade 1B: Framing Cut List (Exact Board Lengths & Counts per Opening & Wall) ----
+    function fmtCutFrac(val) {
+      var r = Math.round(Number(val || 0) * 8) / 8;
+      var whole = Math.floor(r);
+      var frac = Math.round((r - whole) * 8);
+      if (frac === 8) { whole += 1; frac = 0; }
+      var map = { 1: '1/8', 2: '1/4', 3: '3/8', 4: '1/2', 5: '5/8', 6: '3/4', 7: '7/8' };
+      return frac ? (whole + '-' + map[frac] + '"') : (whole + '"');
+    }
+    var cutList = [];
+    var extWindowCount = 0;
+    var extDoorCount = 0;
+    var extWindowPerimIn = 0;
+    var extWallSqFt = 0;
+    var sillBoardsCount = 0;
+    var wallTitleMap = { back: 'Back / House Wall (-Z)', front: 'Front / Main Wall (+Z)', left: 'Left / Smaller Wall (-X)', right: 'Right / Door Wall (+X)' };
+
+    roomsList.forEach(function(r) {
+      var rh = Number(r.h) || 96;
+      var topPlateH = isPostFrame ? 5.5 : 3.0;
+      var studBotY = isPostFrame ? 1.75 : 1.5;
+      var fullStudH = Math.max(24, rh - topPlateH - studBotY);
+      var pwC = MR ? MR.getRoomPolyAndWalls(r) : { walls: (room.getCustomWalls && room.getCustomWalls()) || [] };
+
+      pwC.walls.forEach(function(ws) {
+        if (isPostFrame && ws.name !== 'back') {
+          extWallSqFt += (ws.len * rh) / 144;
+        }
+        var wOps = (r.openings || []).filter(function(o) { return o && o.wall === ws.name; });
+        var wDoorCut = 0;
+        wOps.forEach(function(o) {
+          if (o.type !== 'window') wDoorCut += Number(o.w) || 32;
+        });
+        var plateLen = Math.max(12, ws.len - wDoorCut);
+        cutList.push({
+          roomId: r.id, roomName: r.name,
+          wall: wallTitleMap[ws.name] || ws.name,
+          member: (isPostFrame && ws.name !== 'back') ? 'PT Bottom Plate (2×4)' : 'Bottom + Double Top Plates',
+          qty: (isPostFrame && ws.name !== 'back') ? 1 : 3,
+          cutLen: fmtCutFrac(plateLen),
+          notes: (isPostFrame && ws.name !== 'back') ? 'Over blue sill seal between 4×4 posts' : 'Net wall length less door cutouts'
+        });
+
+        wOps.forEach(function(op) {
+          var ow = Number(op.w) || (op.type === 'french-door' ? 64 : op.type === 'window' ? 36 : 32);
+          var oh = Number(op.h) || (op.type === 'window' ? 48 : 80);
+          var sy = op.type === 'window' ? (Number(op.sillY !== undefined ? op.sillY : 32)) : 0;
+          var hdrY = sy + oh;
+          var hdrLen = ow + 3.0;
+          var jackH = Math.max(12, hdrY - studBotY);
+          var lbl = op.label || (op.type === 'window' ? ('Window ' + fmtCutFrac(ow) + '×' + fmtCutFrac(oh)) : (op.type + ' ' + fmtCutFrac(ow) + '×' + fmtCutFrac(oh)));
+
+          if (op.type === 'window') {
+            extWindowCount += 1;
+            extWindowPerimIn += (ow * 2 + oh * 2);
+            sillBoardsCount += 1;
+          } else if (ws.name !== 'back' || op.type === 'french-door') {
+            extDoorCount += 1;
+            extWindowPerimIn += (ow + oh * 2);
+          }
+
+          cutList.push({
+            roomId: r.id, roomName: r.name,
+            wall: wallTitleMap[ws.name] || ws.name,
+            member: (isPostFrame && ws.name !== 'back') ? ('Double Flat 2×4 Header — ' + lbl) : ('Header — ' + lbl),
+            qty: 2,
+            cutLen: fmtCutFrac(hdrLen),
+            notes: 'Bottom flush @ ' + fmtCutFrac(hdrY) + ' AFF'
+          });
+          cutList.push({
+            roomId: r.id, roomName: r.name,
+            wall: wallTitleMap[ws.name] || ws.name,
+            member: 'King & Jack Studs — ' + lbl,
+            qty: 4,
+            cutLen: '2× ' + fmtCutFrac(fullStudH) + ' / 2× ' + fmtCutFrac(jackH),
+            notes: '2 full kings + 2 trimmers under header'
+          });
+          if (op.type === 'window' && sy > 6) {
+            var sillBot = Math.max(studBotY, sy - 1.5);
+            var cripH = Math.max(2, sillBot - studBotY);
+            var nCrip = isPostFrame
+              ? Math.max(1, Math.floor((ow - 4) / (st.studSpacing || 16)))
+              : Math.max(1, Math.floor(ow / (st.studSpacing || 16)));
+            cutList.push({
+              roomId: r.id, roomName: r.name,
+              wall: wallTitleMap[ws.name] || ws.name,
+              member: 'Single Flat 2×4 Rough Sill — ' + lbl,
+              qty: 1,
+              cutLen: fmtCutFrac(ow),
+              notes: 'Sill top @ ' + fmtCutFrac(sy) + ' AFF' + (st.laserDatum && st.laserDatum.enabled ? (' (' + fmtCutFrac(st.laserDatum.heightY - sy) + ' ↓ from ' + st.laserDatum.heightY + '" laser)') : '')
+            });
+            cutList.push({
+              roomId: r.id, roomName: r.name,
+              wall: wallTitleMap[ws.name] || ws.name,
+              member: 'Lower Cripples (' + (st.studSpacing || 16) + '" OC) — ' + lbl,
+              qty: nCrip,
+              cutLen: fmtCutFrac(cripH),
+              notes: nCrip + ' cleanly spaced interior cripple' + (nCrip === 1 ? '' : 's') + ' under sill'
+            });
+          }
+        });
+      });
+    });
+
+    if (isPostFrame && sillBoardsCount > 0) {
+      addLine('wall-sills', 'Framing & Sheet Goods', 'Single Flat 2×4 Window Rough Sills',
+        sillBoardsCount + ' window bays (single flat 2×4 sill)',
+        sillBoardsCount, Math.ceil(sillBoardsCount * wasteMult), 'pcs', 6.50, 'suite', isMulti ? 'Whole Suite' : roomsList[0].name);
+    }
+
+    // ---- Trade 1C: Exterior Envelope & Window Install (Auto-included when exterior window framing / post-frame is present) ----
+    var totalExtOpenings = extWindowCount + extDoorCount;
+    if (isPostFrame || extWindowCount > 0) {
+      var envNetSqFt = isPostFrame
+        ? Math.max(32, +(extWallSqFt - (extWindowCount * 12)).toFixed(1))
+        : Math.max(32, +(totalNetWallSqFt * 0.5).toFixed(1));
+      var osbSheetsNet = +(envNetSqFt / 32).toFixed(1);
+      var osbSheetsOrd = Math.max(2, Math.ceil((envNetSqFt * wasteMult) / 32));
+      var wrapRolls = Math.max(1, Math.ceil((envNetSqFt * 1.15) / 900));
+      var flash4Rolls = Math.max(1, Math.ceil((extWindowPerimIn / 12) / 75));
+      var flash6Rolls = Math.max(1, Math.ceil(((extWindowCount * 4 + extDoorCount * 3) * 1.2) / 75));
+      var shimBundles = Math.max(1, Math.ceil(totalExtOpenings / 3));
+      var quadTubes = Math.max(2, Math.ceil(totalExtOpenings * 0.75));
+      var foamCans = Math.max(2, Math.ceil(totalExtOpenings * 0.5));
+      var envRoomLbl = isMulti ? 'Whole Suite' : roomsList[0].name;
+
+      addLine('env-osb-sheathing', 'Exterior Envelope & Window Install', 'Exterior Wall Sheathing (4×8 × 7/16" OSB)',
+        envNetSqFt + ' sq ft net exterior wall area',
+        osbSheetsNet, osbSheetsOrd, 'sheets', 19.50, 'suite', envRoomLbl);
+      addLine('env-house-wrap', 'Exterior Envelope & Window Install', 'Non-Woven House Wrap (9\'×100\' Roll)',
+        'Weather-resistive barrier w/ 6" overlap allowance',
+        wrapRolls, wrapRolls, 'rolls', 155.00, 'suite', envRoomLbl);
+      addLine('env-seam-tape', 'Exterior Envelope & Window Install', 'House Wrap Seam Tape',
+        'Acrylic contractor sheathing & wrap tape',
+        Math.max(1, wrapRolls * 2), Math.max(1, wrapRolls * 2), 'rolls', 14.50, 'suite', envRoomLbl);
+      addLine('env-cap-nails', 'Exterior Envelope & Window Install', '1" Plastic Cap Nails (House Wrap)',
+        '1,000-count box for securing non-woven wrap',
+        1, 1, 'box', 22.00, 'suite', envRoomLbl);
+      addLine('env-flashing-4', 'Exterior Envelope & Window Install', '4" Butyl / Acrylic Window Flashing Tape',
+        'Jambs & head flanges for ' + totalExtOpenings + ' openings (' + Math.round(extWindowPerimIn / 12) + ' LF)',
+        flash4Rolls, flash4Rolls, 'rolls', 24.00, 'suite', envRoomLbl);
+      addLine('env-flashing-6', 'Exterior Envelope & Window Install', '6" Sill Pan Flashing Tape',
+        'Flexible sill pan wrap under ' + extWindowCount + ' window' + (extWindowCount === 1 ? '' : 's'),
+        flash6Rolls, flash6Rolls, 'rolls', 32.00, 'suite', envRoomLbl);
+      addLine('env-shims', 'Exterior Envelope & Window Install', 'Composite Shims (Waterproof)',
+        'Leveling & plumbing ' + totalExtOpenings + ' window/door frames',
+        shimBundles, shimBundles, 'bundles', 6.50, 'suite', envRoomLbl);
+      addLine('env-quad-max', 'Exterior Envelope & Window Install', 'OSI QUAD Max Exterior Sealant Caulk',
+        '10 oz tubes for exterior flanges, trim & sill beads',
+        quadTubes, quadTubes, 'tubes', 11.50, 'suite', envRoomLbl);
+      addLine('env-blue-foam', 'Exterior Envelope & Window Install', 'Minimal-Expanding Blue Window & Door Spray Foam',
+        '12 oz cans for insulating rough opening perimeter gaps',
+        foamCans, foamCans, 'cans', 8.50, 'suite', envRoomLbl);
+      addLine('env-roofing-nails', 'Exterior Envelope & Window Install', '1-1/2" Galvanized Roofing Nails (Window Flanges)',
+        '5 lb box hot-dipped galvanized flange fasteners',
+        1, 1, 'box', 16.00, 'suite', envRoomLbl);
     }
 
     var sfLbl = CS && CS.SUBFLOOR_SPECS[st.subfloor] ? CS.SUBFLOOR_SPECS[st.subfloor].label : st.subfloor;
@@ -756,7 +928,8 @@
       subtotal: subtotal,
       contingencyAmt: contingencyAmt,
       grandTotal: grandTotal,
-      finishSchedule: finishSchedule
+      finishSchedule: finishSchedule,
+      cutList: cutList
     };
   }
 
@@ -913,6 +1086,27 @@
             '</div>'
           );
         }).join('');
+      } else if (activeModalTab === 'cutlist') {
+        var filteredCuts = activeRoomFilter === 'all'
+          ? (data.cutList || [])
+          : (data.cutList || []).filter(function(c) { return c.roomId === activeRoomFilter; });
+        bodyHtml = roomFilterHtml +
+          '<table style="width:100%;border-collapse:collapse;font-size:11px;">' +
+            '<thead><tr style="border-bottom:1px solid var(--panel-border);color:var(--muted);text-align:left;">' +
+              (data.isMulti ? '<th style="padding:5px;">Room</th>' : '') +
+              '<th style="padding:5px;">Wall</th><th style="padding:5px;">Framing Member</th><th style="padding:5px;text-align:right;">Qty</th><th style="padding:5px;text-align:right;">Cut Length</th><th style="padding:5px;">Notes</th>' +
+            '</tr></thead><tbody>' +
+            filteredCuts.map(function(c) {
+              return '<tr style="border-bottom:1px solid rgba(148,163,184,0.12);">' +
+                (data.isMulti ? '<td style="padding:5px;color:#7dd3fc;font-weight:600;white-space:nowrap;">' + escHtml(c.roomName) + '</td>' : '') +
+                '<td style="padding:5px;color:var(--accent);font-weight:600;white-space:nowrap;">' + escHtml(c.wall) + '</td>' +
+                '<td style="padding:5px;font-weight:600;">' + escHtml(c.member) + '</td>' +
+                '<td style="padding:5px;text-align:right;font-weight:700;color:#86efac;white-space:nowrap;">' + c.qty + '</td>' +
+                '<td style="padding:5px;text-align:right;font-weight:700;color:#fde68a;white-space:nowrap;">' + escHtml(c.cutLen) + '</td>' +
+                '<td style="padding:5px;color:var(--muted);font-size:10px;">' + escHtml(c.notes) + '</td>' +
+              '</tr>';
+            }).join('') +
+          '</tbody></table>';
       } else if (activeModalTab === 'schedule') {
         bodyHtml = roomFilterHtml +
           '<table style="width:100%;border-collapse:collapse;font-size:11.5px;">' +
@@ -1006,6 +1200,7 @@
           '</div>' +
           '<div class="floor-mode-row" style="margin-bottom:10px;">' +
             '<button id="tk-tab-takeoff"' + (activeModalTab === 'takeoff' ? ' class="active"' : '') + '>📦 Material Takeoff (' + data.lines.length + ')</button>' +
+            '<button id="tk-tab-cutlist"' + (activeModalTab === 'cutlist' ? ' class="active"' : '') + '>🪚 Framing Cut List (' + (data.cutList ? data.cutList.length : 0) + ')</button>' +
             '<button id="tk-tab-schedule"' + (activeModalTab === 'schedule' ? ' class="active"' : '') + '>🎨 Finish Schedule (' + data.finishSchedule.length + ')</button>' +
             '<button id="tk-tab-budget"' + (activeModalTab === 'budget' ? ' class="active"' : '') + '>💵 Budget (' + fmtMoney(data.grandTotal) + ')</button>' +
           '</div>' +
@@ -1015,6 +1210,7 @@
       modal.classList.add('show');
       document.getElementById('tk-close').onclick = function() { modal.classList.remove('show'); };
       document.getElementById('tk-tab-takeoff').onclick = function() { activeModalTab = 'takeoff'; renderModal(); };
+      document.getElementById('tk-tab-cutlist').onclick = function() { activeModalTab = 'cutlist'; renderModal(); };
       document.getElementById('tk-tab-schedule').onclick = function() { activeModalTab = 'schedule'; renderModal(); };
       document.getElementById('tk-tab-budget').onclick = function() { activeModalTab = 'budget'; renderModal(); };
       modal.querySelectorAll('[data-tk-room]').forEach(function(btn) {

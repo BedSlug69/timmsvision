@@ -101,6 +101,18 @@
   // =========================================================================
   var TEMPLATES = [
     {
+      id: 'porch-enclosure-v2',
+      icon: '🏡',
+      name: 'Porch Enclosure (My Porch 2.0 Spec)',
+      subtitle: '161-1/2"×141-3/4" • 4040/3040/2844 AC50 ROs, 9-Pane French Doors, Post-Frame Infill & 84" Laser',
+      buildProject: function(now) {
+        if (TV.Projects && TV.Projects.buildPorch2Project) {
+          return TV.Projects.buildPorch2Project(now, 'proj-' + Date.now());
+        }
+        return null;
+      }
+    },
+    {
       id: 'primary-suite',
       icon: '🏛️',
       name: 'Primary Suite (Bath + Closet)',

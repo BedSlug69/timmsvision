@@ -45,9 +45,9 @@
       ['stone', 'Natural Slate / Flagstone'],
       ['terrazzo', 'Speckled Terrazzo']
     ]},
-    { label: 'Utility', items: [
+    { label: 'Utility & Porch', items: [
       ['concrete', 'Polished Concrete'],
-      ['plywood', 'Plywood Subfloor']
+      ['plywood', 'Staggered Plywood / Porch Flooring']
     ]}
   ];
 
@@ -65,7 +65,7 @@
     ]},
     { label: 'Wood Paneling & Millwork', items: [
       ['shiplap', 'Horizontal Shiplap Boards'],
-      ['beadboard', 'Vertical Beadboard Paneling'],
+      ['beadboard', 'Continuous Interior Beadboard'],
       ['wainscoting', 'Picture-Frame Wainscoting'],
       ['board-batten', 'Vertical Board & Batten'],
       ['wood-slat', 'Acoustic Vertical Wood Slats']
@@ -483,11 +483,27 @@
                 '<button class="mini-btn danger op-del" style="flex:0 0 auto;padding:2px 7px;" title="Remove">×</button>' +
               '</div>' +
               '<div class="dim-grid" style="grid-template-columns:repeat(' + (isWin ? 4 : 3) + ',1fr);gap:4px;">' +
-                '<label style="font-size:10px;">W"<input type="number" class="op-w" value="' + Math.round(Number(op.w) || 36) + '" min="18" max="144" step="2" /></label>' +
-                '<label style="font-size:10px;">H"<input type="number" class="op-h" value="' + Math.round(Number(op.h) || (isWin ? 48 : 80)) + '" min="24" max="120" step="2" /></label>' +
-                '<label style="font-size:10px;">Slide"<input type="number" class="op-off" value="' + Math.round(Number(op.offset) || 0) + '" min="-200" max="200" step="4" /></label>' +
-                (isWin ? '<label style="font-size:10px;">Sill"<input type="number" class="op-sill" value="' + Math.round(Number(op.sillY !== undefined ? op.sillY : 32)) + '" min="12" max="72" step="2" /></label>' : '') +
+                '<label style="font-size:10px;">W"<input type="number" class="op-w" value="' + (Math.round((Number(op.w) || 36) * 8) / 8) + '" min="18" max="144" step="0.125" /></label>' +
+                '<label style="font-size:10px;">H"<input type="number" class="op-h" value="' + (Math.round((Number(op.h) || (isWin ? 48 : 80)) * 8) / 8) + '" min="24" max="120" step="0.125" /></label>' +
+                '<label style="font-size:10px;">Slide"<input type="number" class="op-off" value="' + (Math.round((Number(op.offset) || 0) * 4) / 4) + '" min="-200" max="200" step="1" /></label>' +
+                (isWin ? '<label style="font-size:10px;">Sill"<input type="number" class="op-sill" value="' + (Math.round((Number(op.sillY !== undefined ? op.sillY : 32)) * 8) / 8) + '" min="12" max="72" step="0.25" /></label>' : '') +
               '</div>' +
+              (isWin
+                ? '<div style="margin-top:4px;display:flex;align-items:center;gap:5px;font-size:10px;color:var(--muted);"><span>Window Style:</span>' +
+                    '<select class="select-input op-wstyle" style="flex:1;padding:2px 4px;font-size:10px;">' +
+                      '<option value="grid"' + ((!op.winStyle || op.winStyle === 'grid') ? ' selected' : '') + '>4-Pane Grid</option>' +
+                      '<option value="slider"' + (op.winStyle === 'slider' ? ' selected' : '') + '>Horizontal Slider (4040)</option>' +
+                      '<option value="single-hung"' + (op.winStyle === 'single-hung' ? ' selected' : '') + '>Single-Hung (3040 / 2844)</option>' +
+                    '</select>' +
+                  '</div>'
+                : (op.type === 'door'
+                  ? '<div style="margin-top:4px;display:flex;align-items:center;gap:5px;font-size:10px;color:var(--muted);"><span>Door Style:</span>' +
+                      '<select class="select-input op-dstyle" style="flex:1;padding:2px 4px;font-size:10px;">' +
+                        '<option value="slab"' + ((!op.doorStyle || op.doorStyle === 'slab') ? ' selected' : '') + '>Solid Panel Slab</option>' +
+                        '<option value="full-lite"' + (op.doorStyle === 'full-lite' ? ' selected' : '') + '>Full-Lite Clear Glass</option>' +
+                      '</select>' +
+                    '</div>'
+                  : '')) +
             '</div>'
           );
         }).join('')
@@ -597,7 +613,7 @@
         '<div class="section-title">Build Layers &amp; X-Ray</div>' +
         '<div class="mini-row" style="gap:4px;margin-bottom:6px;flex-wrap:wrap;">' +
           '<button class="mini-btn' + (csStack.stage === 'framing' ? ' primary' : '') + '" data-cs-preset="framing" style="font-size:10.5px;padding:4px 6px;">🪵 Rough Framing</button>' +
-          '<button class="mini-btn' + (csStack.stage === 'dryin' ? ' primary' : '') + '" data-cs-preset="dryin" style="font-size:10.5px;padding:4px 6px;">📐 Dry-In</button>' +
+          '<button class="mini-btn' + (csStack.stage === 'dryin' ? ' primary' : '') + '" data-cs-preset="dryin" style="font-size:10.5px;padding:4px 6px;">📐 Dry-In / Wrap</button>' +
           '<button class="mini-btn' + (csStack.stage === 'xray' ? ' primary' : '') + '" data-cs-preset="xray" style="font-size:10.5px;padding:4px 6px;">🩻 X-Ray</button>' +
           '<button class="mini-btn' + (csStack.stage === 'finished' ? ' primary' : '') + '" data-cs-preset="finished" style="font-size:10.5px;padding:4px 6px;">🏠 Finished</button>' +
         '</div>' +
@@ -606,6 +622,15 @@
               '<input type="range" id="cs-xray-op" min="10" max="65" step="2" value="' + Math.round(csStack.xrayOpacity * 100) + '" />' +
             '</div>'
           : '') +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0;padding:5px 7px;border-radius:6px;background:rgba(239,68,68,0.10);border:1px solid rgba(239,68,68,0.32);">' +
+          '<label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:#fecaca;cursor:pointer;">' +
+            '<input type="checkbox" id="cs-laser-en"' + (csStack.laserDatum && csStack.laserDatum.enabled ? ' checked' : '') + ' />' +
+            '<span>🔴 Laser Datum Line</span>' +
+          '</label>' +
+          '<label style="display:flex;align-items:center;gap:3px;font-size:10px;color:#fca5a5;">' +
+            '<input type="number" class="text-input" id="cs-laser-y" value="' + (csStack.laserDatum ? csStack.laserDatum.heightY : 84) + '" min="24" max="132" step="0.5" style="width:52px;padding:2px 4px;font-size:10.5px;text-align:right;" />" AFF' +
+          '</label>' +
+        '</div>' +
         '<div class="cs-layer-grid">' +
           '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="joists"' + (csStack.layers.joists ? ' checked' : '') + ' /> Joists</label>' +
           '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="subfloor"' + (csStack.layers.subfloor ? ' checked' : '') + ' /> Subfloor</label>' +
@@ -614,9 +639,29 @@
           '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="wallFraming"' + (csStack.layers.wallFraming ? ' checked' : '') + ' /> Wall Framing</label>' +
           '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="wallSubstrate"' + (csStack.layers.wallSubstrate ? ' checked' : '') + ' /> Wall Substrate</label>' +
           '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="wallFinish"' + (csStack.layers.wallFinish ? ' checked' : '') + ' /> Wall Finishes</label>' +
+          (csStack.framingStyle === 'post-frame'
+            ? '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="envelope"' + (csStack.layers.envelope ? ' checked' : '') + ' /> Sheathing &amp; Wrap</label>' +
+              '<label><input type="checkbox" class="cs-layer-cb" data-cs-layer="extFinish"' + (csStack.layers.extFinish ? ' checked' : '') + ' /> Ext. Siding &amp; Trim</label>'
+            : '') +
         '</div>' +
         '<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--panel-border);">' +
-          '<div style="font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Floor Assembly Stack</div>' +
+          '<div style="font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Framing Style &amp; Floor Stack</div>' +
+          '<div class="door-cfg-row"><label>Framing Style</label>' +
+            '<select class="select-input" id="cs-framing-style">' +
+              Object.keys(CS.FRAMING_STYLES).map(function(k) {
+                return '<option value="' + k + '"' + (csStack.framingStyle === k ? ' selected' : '') + '>' + escHtml(CS.FRAMING_STYLES[k].label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          (csStack.framingStyle === 'post-frame'
+            ? '<div style="margin:4px 0 6px;padding:5px 7px;border-radius:6px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);font-size:10px;color:#bae6fd;">' +
+                '4×4 Posts + Roof Beam • Double Flat 2×4 Headers • Single Flat 2×4 Sills • 16" OC Cripples' +
+                '<div style="display:flex;gap:8px;margin-top:5px;align-items:center;">' +
+                  '<label style="display:flex;align-items:center;gap:4px;">Ext Siding <input type="color" id="cs-ext-siding" value="' + escHtml(csStack.extSidingColor || '#d5dce3') + '" style="width:24px;height:18px;border:none;background:none;cursor:pointer;" /></label>' +
+                  '<label style="display:flex;align-items:center;gap:4px;">Ext Trim <input type="color" id="cs-ext-trim" value="' + escHtml(csStack.extTrimColor || '#f8fafc') + '" style="width:24px;height:18px;border:none;background:none;cursor:pointer;" /></label>' +
+                '</div>' +
+              '</div>'
+            : '') +
           '<div class="door-cfg-row"><label>Joist Size</label>' +
             '<select class="select-input" id="cs-joist-size">' +
               Object.keys(CS.JOIST_SPECS).map(function(k) {
@@ -1064,7 +1109,45 @@
           commitSpec(s, !!rerenderAfter);
         };
       }
+      bindStackSelect('cs-framing-style', 'framingStyle', null, true);
       bindStackSelect('cs-joist-size', 'joistSize', null, true);
+      var laserEnEl = document.getElementById('cs-laser-en');
+      if (laserEnEl) {
+        laserEnEl.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack.laserDatum.enabled = !!this.checked;
+          commitSpec(s, false);
+        };
+      }
+      var laserYEl = document.getElementById('cs-laser-y');
+      if (laserYEl) {
+        laserYEl.onchange = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          var ly = Number(this.value);
+          if (!isNaN(ly)) s.constructionStack.laserDatum.heightY = Math.max(24, Math.min(132, Math.round(ly * 4) / 4));
+          commitSpec(s, false);
+        };
+      }
+      var extSidEl = document.getElementById('cs-ext-siding');
+      if (extSidEl) {
+        extSidEl.oninput = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack.extSidingColor = this.value;
+          commitSpec(s, false);
+        };
+      }
+      var extTrimEl = document.getElementById('cs-ext-trim');
+      if (extTrimEl) {
+        extTrimEl.oninput = function() {
+          var s = getSpec(); if (!s) return;
+          s.constructionStack = CS.normalizeStack(s.constructionStack);
+          s.constructionStack.extTrimColor = this.value;
+          commitSpec(s, false);
+        };
+      }
       bindStackSelect('cs-joist-oc', 'joistSpacing', Number, false);
       bindStackSelect('cs-joist-dir', 'joistDir', null, false);
       bindStackSelect('cs-subfloor', 'subfloor', null, true);
@@ -1282,6 +1365,8 @@
       var ohEl = card.querySelector('.op-h');
       var offEl = card.querySelector('.op-off');
       var sillEl = card.querySelector('.op-sill');
+      var wStEl = card.querySelector('.op-wstyle');
+      var dStEl = card.querySelector('.op-dstyle');
       var prevType = op.type;
       op.type = tEl.value;
       op.wall = wEl.value;
@@ -1289,6 +1374,8 @@
       op.h = Number(ohEl.value) || (op.type === 'window' ? 48 : 80);
       op.offset = Number(offEl.value) || 0;
       op.sillY = op.type === 'window' ? (sillEl ? Number(sillEl.value) || 32 : 32) : 0;
+      if (wStEl && op.type === 'window') op.winStyle = wStEl.value;
+      if (dStEl && op.type === 'door') op.doorStyle = dStEl.value;
       commitSpec(s, prevType !== op.type);
     };
 

@@ -1667,7 +1667,26 @@
     });
   }
 
+  function syncLegacyCopyButton() {
+    var wrap = document.getElementById('furnish-legacy-copy-wrap');
+    var btn = document.getElementById('btn-copy-legacy-furn');
+    if (!wrap || !btn) return;
+    var proj = TV.Projects && TV.Projects.getActiveProject ? TV.Projects.getActiveProject() : null;
+    var isPorch2 = !!(proj && (proj.id === 'my-porch-v2' || proj.isPorchV2));
+    var cnt = (TV.Projects && TV.Projects.getLegacyPorchItemCount) ? TV.Projects.getLegacyPorchItemCount() : 0;
+    if (isPorch2 && cnt > 0) {
+      wrap.style.display = 'block';
+      btn.textContent = '📥 Copy Furniture From Legacy Porch (' + cnt + ')';
+    } else if (isPorch2) {
+      wrap.style.display = 'block';
+      btn.textContent = '📥 Copy Furniture From Legacy Porch';
+    } else {
+      wrap.style.display = 'none';
+    }
+  }
+
   function syncPrefControls() {
+    syncLegacyCopyButton();
     var s;
     if ((s = document.getElementById('tg-snap-wall'))) s.checked = prefs.snapWall;
     if ((s = document.getElementById('tg-snap-grid'))) s.checked = prefs.snapGrid;
@@ -1691,6 +1710,9 @@
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
           '<div class="section-title" style="margin:0;">3D Catalog (Exact Inches)</div>' +
           '<button class="mini-btn primary" id="furnish-photo-btn" style="flex:0 0 auto;padding:3px 7px;font-size:10px;">📷 Photo → 3D</button>' +
+        '</div>' +
+        '<div id="furnish-legacy-copy-wrap" style="display:none;margin-bottom:7px;">' +
+          '<button class="mini-btn" id="btn-copy-legacy-furn" style="width:100%;font-size:10.5px;">📥 Copy Furniture From Legacy Porch</button>' +
         '</div>' +
         '<input type="text" class="search-input" id="furnish-search" placeholder="Search sofa, kitchen, cabinet, rug..." />' +
         '<div class="cat-pills" id="furnish-cats">' + pillsHtml + '</div>' +
@@ -1746,6 +1768,15 @@
         if (TV.switchTab) TV.switchTab('ai');
         var fi = document.getElementById('ai-file-input');
         if (fi) fi.click();
+      });
+    }
+    var legCopyBtn = document.getElementById('btn-copy-legacy-furn');
+    if (legCopyBtn) {
+      legCopyBtn.addEventListener('click', function() {
+        if (TV.Projects && TV.Projects.copyFurnitureFromLegacyPorch) {
+          TV.Projects.copyFurnitureFromLegacyPorch();
+          syncLegacyCopyButton();
+        }
       });
     }
     document.getElementById('furnish-search').addEventListener('input', function() {
@@ -1850,6 +1881,8 @@
       if (doorPrefs.masonite) prefs.masoniteSwing = doorPrefs.masonite;
       savePrefs();
       syncPrefControls();
+    } else {
+      syncLegacyCopyButton();
     }
     selectedId = null;
     rebuildAllMeshes();

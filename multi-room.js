@@ -676,11 +676,23 @@
             wfR.position.set(ox + ow / 2 - wfT / 2, cy, 0.12);
             var gl = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), mWinGlass);
             gl.position.set(ox, cy, 0);
-            var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
-            mH.position.set(ox, cy, 0.1);
-            var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
-            mV.position.set(ox, cy, 0.1);
-            og.add(sill, wfTop, wfBot, wfL, wfR, gl, mH, mV);
+            og.add(sill, wfTop, wfBot, wfL, wfR, gl);
+            var wStM = op.winStyle || 'grid';
+            if (wStM === 'slider') {
+              var mVsM = new THREE.Mesh(new THREE.BoxGeometry(1.25, oh - wfT * 2, 0.9), mWinFrame);
+              mVsM.position.set(ox, cy, 0.12);
+              og.add(mVsM);
+            } else if (wStM === 'single-hung') {
+              var mHsM = new THREE.Mesh(new THREE.BoxGeometry(ow - wfT * 2, 1.25, 0.9), mWinFrame);
+              mHsM.position.set(ox, cy, 0.12);
+              og.add(mHsM);
+            } else {
+              var mH = new THREE.Mesh(new THREE.BoxGeometry(ow, 1.1, 0.7), mWinFrame);
+              mH.position.set(ox, cy, 0.1);
+              var mV = new THREE.Mesh(new THREE.BoxGeometry(1.1, oh, 0.7), mWinFrame);
+              mV.position.set(ox, cy, 0.1);
+              og.add(mH, mV);
+            }
           } else if (op.type === 'pocket-door') {
             // Partially open sliding pocket door slab tucked 55% into the wall cavity (zero floor swing arc!)
             var pdH = Math.max(20, oh - finFloorY - 0.5);
@@ -692,17 +704,34 @@
             edgePull.position.set(ox - ow / 2 + visW - 0.5, 36, slabZ);
             og.add(pSlab, edgePull);
           } else if (op.type === 'french-door') {
-            var fdGl = new THREE.Mesh(new THREE.PlaneGeometry(ow - 4, oh - 8), mWinGlass);
-            fdGl.position.set(ox, 6 + (oh - 8) / 2, wallDepth > 0.4 ? -wallDepth / 2 : 0);
-            var fdBot = new THREE.Mesh(new THREE.BoxGeometry(ow, 6.5, 1.4), mWinFrame);
-            fdBot.position.set(ox, 3.25, wallDepth > 0.4 ? -wallDepth / 2 : 0);
-            var fdMid = new THREE.Mesh(new THREE.BoxGeometry(2.2, oh, 1.6), mWinFrame);
-            fdMid.position.set(ox, cy, wallDepth > 0.4 ? -wallDepth / 2 : 0);
-            og.add(fdGl, fdBot, fdMid);
+            var fz = wallDepth > 0.4 ? -wallDepth / 2 : 0;
+            var leafWM = ow / 2;
+            var fStM = 3.0, fRBM = 6.5, fRTM = 3.2;
+            for (var fSM = 0; fSM < 2; fSM++) {
+              var lxM = ox + (fSM === 0 ? -leafWM / 2 : leafWM / 2);
+              var glWM = Math.max(6, leafWM - fStM * 2 - 0.4);
+              var glHM = Math.max(12, oh - fRBM - fRTM);
+              var glYM = fRBM + glHM / 2;
+              var rbM = new THREE.Mesh(new THREE.BoxGeometry(leafWM - 0.4, fRBM, 1.6), mWinFrame); rbM.position.set(lxM, fRBM / 2, fz);
+              var rtM = new THREE.Mesh(new THREE.BoxGeometry(leafWM - 0.4, fRTM, 1.6), mWinFrame); rtM.position.set(lxM, oh - fRTM / 2, fz);
+              var slLM = new THREE.Mesh(new THREE.BoxGeometry(fStM, glHM, 1.6), mWinFrame); slLM.position.set(lxM - leafWM / 2 + fStM / 2 + 0.2, glYM, fz);
+              var slRM = new THREE.Mesh(new THREE.BoxGeometry(fStM, glHM, 1.6), mWinFrame); slRM.position.set(lxM + leafWM / 2 - fStM / 2 - 0.2, glYM, fz);
+              var fglM = new THREE.Mesh(new THREE.PlaneGeometry(glWM, glHM), mWinGlass); fglM.position.set(lxM, glYM, fz);
+              og.add(rbM, rtM, slLM, slRM, fglM);
+              for (var mvM = 1; mvM <= 2; mvM++) {
+                var mvBM = new THREE.Mesh(new THREE.BoxGeometry(0.7, glHM, 0.9), mWinFrame);
+                mvBM.position.set(lxM - glWM / 2 + (glWM * mvM) / 3, glYM, fz);
+                og.add(mvBM);
+              }
+              for (var mhM = 1; mhM <= 2; mhM++) {
+                var mhBM = new THREE.Mesh(new THREE.BoxGeometry(glWM, 0.7, 0.9), mWinFrame);
+                mhBM.position.set(lxM, fRBM + (glHM * mhM) / 3, fz);
+                og.add(mhBM);
+              }
+            }
             h.addSwingArc(og, ox - ow / 2, 1, dirZ, ow / 2, finFloorY);
             h.addSwingArc(og, ox + ow / 2, -1, dirZ, ow / 2, finFloorY);
           } else if (op.type === 'door') {
-            // Partially swung open (38 deg) on shared pass-through walls so users get a real clear sightline between rooms!
             var dH = Math.max(20, oh - finFloorY - 0.3);
             var hingeRight = op.hinge === 'right';
             if (rec.sharedRec) {
@@ -715,6 +744,19 @@
               kn.position.set(hingeRight ? -(ow - 4.2) : (ow - 4.2), 36 - finFloorY, 1.1);
               piv.add(sOpen, kn);
               og.add(piv);
+            } else if (op.doorStyle === 'full-lite') {
+              var flStM = 4.0, flBM = 8.0, flTM = 5.0;
+              var flGlWM = Math.max(8, ow - flStM * 2 - 0.4);
+              var flGlHM = Math.max(18, dH - flBM - flTM);
+              var flGlYM = finFloorY + flBM + flGlHM / 2;
+              var dBotM = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flBM, 1.6), mDoorSlab); dBotM.position.set(ox, finFloorY + flBM / 2, 0);
+              var dTopM = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, flTM, 1.6), mDoorSlab); dTopM.position.set(ox, finFloorY + dH - flTM / 2, 0);
+              var dSLM = new THREE.Mesh(new THREE.BoxGeometry(flStM, flGlHM, 1.6), mDoorSlab); dSLM.position.set(ox - ow / 2 + flStM / 2 + 0.2, flGlYM, 0);
+              var dSRM = new THREE.Mesh(new THREE.BoxGeometry(flStM, flGlHM, 1.6), mDoorSlab); dSRM.position.set(ox + ow / 2 - flStM / 2 - 0.2, flGlYM, 0);
+              var dGlM = new THREE.Mesh(new THREE.PlaneGeometry(flGlWM, flGlHM), mWinGlass); dGlM.position.set(ox, flGlYM, 0);
+              var knobF = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), h.matHandle);
+              knobF.position.set(hingeRight ? (ox - ow / 2 + 3.5) : (ox + ow / 2 - 3.5), 36, 1.2 * dirZ);
+              og.add(dBotM, dTopM, dSLM, dSRM, dGlM, knobF);
             } else {
               var slab = new THREE.Mesh(new THREE.BoxGeometry(ow - 0.4, dH, 1.4), mDoorSlab);
               slab.position.set(ox, finFloorY + dH / 2, 0);
@@ -781,6 +823,14 @@
     });
     if (sharedWalls.length) {
       parentGroup.add(gBridgeSub, gWallCapFin);
+    }
+
+    // Shared 4x4 Post-Frame Corners for Room 1 (when framingStyle === 'post-frame') & Suite-Wide Adjustable Red Laser Datum Line
+    if (CS && CS.buildPostFrameCorners && rooms[0] && rooms[0]._poly) {
+      CS.buildPostFrameCorners(parentGroup, rooms[0]._poly, rooms[0].h || 92, roomSpec);
+    }
+    if (CS && CS.buildLaserDatumLine) {
+      CS.buildLaserDatumLine(parentGroup, rooms.map(function(rm) { return rm._poly; }), roomSpec);
     }
 
     // Apply v27 Build Layers / X-Ray state cleanly across the suite
