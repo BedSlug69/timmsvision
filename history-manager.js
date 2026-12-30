@@ -198,8 +198,12 @@
     return count;
   }
 
+  function isReadOnlyShare() {
+    return !!(TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly());
+  }
+
   function setGlobalLocks(partial, label) {
-    if (!isCustomActive()) return;
+    if (!isCustomActive() || isReadOnlyShare()) return;
     var prev = captureSnapshot();
     if (partial.allOpenings !== undefined) lockState.allOpenings = !!partial.allOpenings;
     if (partial.allFurniture !== undefined) lockState.allFurniture = !!partial.allFurniture;
@@ -215,7 +219,7 @@
   }
 
   function unlockEverything() {
-    if (!isCustomActive()) return;
+    if (!isCustomActive() || isReadOnlyShare()) return;
     var prev = captureSnapshot();
     lockState.allOpenings = false;
     lockState.allFurniture = false;
@@ -234,7 +238,7 @@
 
   // ---- Toolbar UI & Lock Popover ----
   function syncUI() {
-    var show = isCustomActive();
+    var show = isCustomActive() && !isReadOnlyShare();
     var grp = document.getElementById('hist-lock-group');
     if (grp) grp.style.display = show ? 'inline-flex' : 'none';
 
@@ -341,7 +345,7 @@
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) {
           return;
         }
-        if (!isCustomActive()) return;
+        if (!isCustomActive() || isReadOnlyShare()) return;
         var mod = e.ctrlKey || e.metaKey;
         var key = String(e.key || '').toLowerCase();
         if (mod && key === 'z' && !e.shiftKey) {
@@ -383,8 +387,8 @@
     canRedo: function() { return redoStack.length > 0; },
     getUndoStack: function() { return undoStack.slice(); },
     getRedoStack: function() { return redoStack.slice(); },
-    isAllOpeningsLocked: function() { return !!lockState.allOpenings; },
-    isAllFurnitureLocked: function() { return !!lockState.allFurniture; },
+    isAllOpeningsLocked: function() { return isReadOnlyShare() || !!lockState.allOpenings; },
+    isAllFurnitureLocked: function() { return isReadOnlyShare() || !!lockState.allFurniture; },
     getLocks: function() { return { allOpenings: !!lockState.allOpenings, allFurniture: !!lockState.allFurniture }; },
     setGlobalLocks: setGlobalLocks,
     unlockEverything: unlockEverything,

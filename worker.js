@@ -954,6 +954,7 @@ async function handleProjects(req, env) {
           for (const oldP of prevProf.projects) {
             if (oldP && oldP.id && !nextIds.has(String(oldP.id))) {
               await cleanupProjectRenders(kv, pid, String(oldP.id));
+              await cleanupProjectShare(kv, pid, String(oldP.id));
             }
           }
         }
@@ -1974,6 +1975,291 @@ async function handleAssets(req, env, assetIdRaw) {
   return respond(405, { ok: false, error: 'Method not allowed' });
 }
 
+// ---- Revocable Read-Only Shareable Contractor Links (/api/projects/:id/share & /api/share/:token) ----
+const SHARE_PREFIX = 'share:';
+const SHARE_IDX_PREFIX = 'share_idx:';
+
+function shareIdxKey(uid, projId) {
+  return SHARE_IDX_PREFIX + slugifyId(uid) + ':' + slugifyId(projId);
+}
+
+function randomShareToken() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function cleanupProjectShare(kv, uid, projId) {
+  try {
+    const ik = shareIdxKey(uid, projId);
+    const idx = await kv.get(ik, 'json');
+    if (idx && idx.token) {
+      try { await kv.delete(SHARE_PREFIX + idx.token); } catch {}
+    }
+    try { await kv.delete(ik); } catch {}
+  } catch {}
+}
+
+function collectReferencedCustomItems(proj, allCustomItems) {
+  if (!proj || !Array.isArray(proj.items) || !Array.isArray(allCustomItems) || !allCustomItems.length) return [];
+  const used = new Set();
+  for (const it of proj.items) {
+    if (it && it.catalogId) used.add(String(it.catalogId));
+  }
+  return allCustomItems.filter((c) => c && c.id && used.has(String(c.id)));
+}
+
+function collectSharedAssetIds(proj, customItems) {
+  const ids = new Set();
+  const re = /^\/api\/assets\/([a-f0-9]{16,64})$/i;
+  function walk(node, depth) {
+    if (!node || depth > 16) return;
+    if (typeof node === 'string') {
+      const m = re.exec(node);
+      if (m) ids.add(m[1].toLowerCase());
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) walk(node[i], depth + 1);
+      return;
+    }
+    if (typeof node === 'object') {
+      const keys = Object.keys(node);
+      for (let i = 0; i < keys.length; i++) walk(node[keys[i]], depth + 1);
+    }
+  }
+  walk(proj, 0);
+  if (Array.isArray(customItems) && customItems.length) walk(customItems, 0);
+  return ids;
+}
+
+function sanitizeSharedProject(proj, includeBudget) {
+  const copy = JSON.parse(JSON.stringify(proj));
+  if (!includeBudget) {
+    if (copy.takeoff && typeof copy.takeoff === 'object') {
+      copy.takeoff = { wastePct: copy.takeoff.wastePct !== undefined ? copy.takeoff.wastePct : 10 };
+    }
+  }
+  return copy;
+}
+
+function computeShareExpiry(expiresIn) {
+  const mode = String(expiresIn || '30d').toLowerCase();
+  if (mode === 'never' || mode === 'none' || mode === '0') return null;
+  const days = mode === '7d' ? 7 : 30;
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+async function handleProjectShare(req, env, rawProjId) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  const auth = await authenticateRequest(req, env);
+  if (!auth.ok) return respond(401, { ok: false, unauthorized: true, error: auth.error || 'Sign in required.' });
+
+  const kv = env.TIMMS_VISION_KV;
+  const url = new URL(req.url);
+  const reqPid = url.searchParams.get('profileId') || '';
+  const isAdmin = auth.role === 'admin';
+  const targetUid = (isAdmin && reqPid) ? slugifyId(reqPid) : auth.profileId;
+  if (!isAdmin && reqPid && slugifyId(reqPid) !== auth.profileId) {
+    return respond(403, { ok: false, forbidden: true, error: 'You can only manage share links for your own projects.' });
+  }
+
+  const decodedProj = decodeURIComponent(rawProjId || '');
+  const projId = slugifyId(decodedProj);
+  if (!projId) return respond(400, { ok: false, error: 'Missing project ID' });
+  const extraHeaders = auth.refreshCookie ? { 'Set-Cookie': auth.refreshCookie } : null;
+  const ik = shareIdxKey(targetUid, projId);
+
+  try {
+    if (req.method === 'GET') {
+      const idx = await kv.get(ik, 'json');
+      if (!idx || !idx.token) return respond(200, { ok: true, share: null }, extraHeaders);
+      const rec = await kv.get(SHARE_PREFIX + idx.token, 'json');
+      if (!rec || (rec.expiresAt && Date.parse(rec.expiresAt) <= Date.now())) {
+        await cleanupProjectShare(kv, targetUid, projId);
+        return respond(200, { ok: true, share: null }, extraHeaders);
+      }
+      return respond(200, {
+        ok: true,
+        share: {
+          token: rec.token,
+          shareUrl: url.origin + '/?share=' + encodeURIComponent(rec.token),
+          expiresAt: rec.expiresAt || null,
+          expiresIn: rec.expiresIn || (rec.expiresAt ? '30d' : 'never'),
+          includeBudget: !!rec.includeBudget,
+          createdAt: rec.createdAt
+        }
+      }, extraHeaders);
+    }
+
+    if (req.method === 'POST') {
+      let body; try { body = await req.json(); } catch { body = {}; }
+      const prof = await kv.get('profiles/' + targetUid + '.json', 'json');
+      const proj = prof && Array.isArray(prof.projects)
+        ? prof.projects.find((p) => p && (String(p.id) === decodedProj || slugifyId(p.id) === projId))
+        : null;
+      if (!proj) return respond(404, { ok: false, error: 'Project not found. Save the project first before sharing.' }, extraHeaders);
+
+      const includeBudget = !!body.includeBudget;
+      const expiresIn = ['7d', '30d', 'never'].includes(String(body.expiresIn || '30d').toLowerCase())
+        ? String(body.expiresIn || '30d').toLowerCase()
+        : '30d';
+      const expiresAt = computeShareExpiry(expiresIn);
+      const regenerate = !!body.regenerate;
+
+      const prevIdx = await kv.get(ik, 'json');
+      let token = '';
+      let createdAt = new Date().toISOString();
+
+      if (prevIdx && prevIdx.token && !regenerate) {
+        const prevRec = await kv.get(SHARE_PREFIX + prevIdx.token, 'json');
+        if (prevRec && (!prevRec.expiresAt || Date.parse(prevRec.expiresAt) > Date.now())) {
+          token = prevRec.token;
+          createdAt = prevRec.createdAt || createdAt;
+        }
+      }
+      if (!token) {
+        if (prevIdx && prevIdx.token) {
+          try { await kv.delete(SHARE_PREFIX + prevIdx.token); } catch {}
+        }
+        token = randomShareToken();
+      }
+
+      const rec = {
+        token,
+        userId: targetUid,
+        projectId: String(proj.id),
+        createdAt,
+        updatedAt: new Date().toISOString(),
+        expiresIn,
+        expiresAt,
+        includeBudget
+      };
+      await kv.put(SHARE_PREFIX + token, JSON.stringify(rec));
+      await kv.put(ik, JSON.stringify({ token, projectId: String(proj.id), updatedAt: rec.updatedAt }));
+
+      return respond(200, {
+        ok: true,
+        share: {
+          token,
+          shareUrl: url.origin + '/?share=' + encodeURIComponent(token),
+          expiresAt,
+          expiresIn,
+          includeBudget,
+          createdAt
+        }
+      }, extraHeaders);
+    }
+
+    if (req.method === 'DELETE') {
+      await cleanupProjectShare(kv, targetUid, projId);
+      return respond(200, { ok: true, revoked: true }, extraHeaders);
+    }
+
+    return respond(405, { ok: false, error: 'Method not allowed' }, extraHeaders);
+  } catch (err) {
+    return respond(500, { ok: false, error: err && err.message ? err.message : 'Share link error' });
+  }
+}
+
+async function resolvePublicShare(kv, rawToken) {
+  const token = decodeURIComponent(rawToken || '').trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) {
+    return { ok: false, status: 404, error: 'This share link is invalid or has been revoked.' };
+  }
+  const rec = await kv.get(SHARE_PREFIX + token, 'json');
+  if (!rec || !rec.userId || !rec.projectId) {
+    return { ok: false, status: 404, error: 'This share link is invalid or has been revoked.' };
+  }
+  if (rec.expiresAt && Date.parse(rec.expiresAt) <= Date.now()) {
+    return { ok: false, status: 410, error: 'This share link has expired. Ask the homeowner for a fresh link.' };
+  }
+  const prof = await kv.get('profiles/' + slugifyId(rec.userId) + '.json', 'json');
+  if (!prof || !Array.isArray(prof.projects)) {
+    return { ok: false, status: 404, error: 'This shared project is no longer available.' };
+  }
+  const proj = prof.projects.find((p) => p && (String(p.id) === String(rec.projectId) || slugifyId(p.id) === slugifyId(rec.projectId)));
+  if (!proj) {
+    return { ok: false, status: 404, error: 'This shared project is no longer available.' };
+  }
+  return { ok: true, share: rec, profile: prof, project: proj };
+}
+
+async function handlePublicShare(req, env, rawToken, subType, subId) {
+  if (req.method === 'OPTIONS') return respond(200, { ok: true });
+  if (req.method !== 'GET') return respond(405, { ok: false, error: 'Read-only share links only allow GET requests.' });
+
+  const kv = env.TIMMS_VISION_KV;
+  try {
+    const res = await resolvePublicShare(kv, rawToken);
+    if (!res.ok) {
+      return respond(res.status, { ok: false, revoked: res.status === 404, expired: res.status === 410, error: res.error }, { 'Cache-Control': 'no-store' });
+    }
+    const rec = res.share;
+    const proj = res.project;
+    const prof = res.profile;
+    const refCustomItems = collectReferencedCustomItems(proj, prof.customItems);
+
+    if (!subType) {
+      const sanitized = sanitizeSharedProject(proj, !!rec.includeBudget);
+      const rList = (await kv.get(renderIdxKey(rec.userId, proj.id), 'json')) || [];
+      return respond(200, {
+        ok: true,
+        readOnly: true,
+        share: {
+          token: rec.token,
+          createdAt: rec.createdAt,
+          expiresAt: rec.expiresAt || null,
+          includeBudget: !!rec.includeBudget
+        },
+        ownerName: String(prof.name || 'Homeowner'),
+        project: sanitized,
+        customItems: refCustomItems,
+        renders: Array.isArray(rList) ? rList : []
+      }, { 'Cache-Control': 'no-store' });
+    }
+
+    if (subType === 'renders' && subId) {
+      const rid = slugifyId(decodeURIComponent(subId));
+      const rList = (await kv.get(renderIdxKey(rec.userId, proj.id), 'json')) || [];
+      const allowed = Array.isArray(rList) && rList.some((r) => r && slugifyId(r.id) === rid);
+      if (!allowed) return respond(404, { ok: false, error: 'Render not found in this shared project.' });
+      const blob = await kv.get(renderBlobKey(rec.userId, proj.id, rid), 'json');
+      if (!blob) return respond(404, { ok: false, error: 'Render not found.' });
+      return respond(200, { ok: true, render: blob }, { 'Cache-Control': 'private, max-age=300' });
+    }
+
+    if (subType === 'assets' && subId) {
+      const assetId = String(decodeURIComponent(subId)).toLowerCase();
+      if (!/^[a-f0-9]{16,64}$/.test(assetId)) {
+        return respond(404, { ok: false, error: 'Asset not found.' });
+      }
+      const allowedIds = collectSharedAssetIds(proj, refCustomItems);
+      if (!allowedIds.has(assetId)) {
+        return respond(404, { ok: false, error: 'Asset not referenced by this shared project.' });
+      }
+      const key = ASSET_PREFIX + slugifyId(rec.userId) + ':' + assetId;
+      const hit = await kv.getWithMetadata(key, 'arrayBuffer');
+      if (!hit || !hit.value) return respond(404, { ok: false, error: 'Asset not found.' });
+      const ct = (hit.metadata && hit.metadata.contentType) || 'image/jpeg';
+      return new Response(hit.value, {
+        status: 200,
+        headers: {
+          'Content-Type': ct,
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
+    }
+
+    return respond(404, { ok: false, error: 'Not found.' });
+  } catch (err) {
+    return respond(500, { ok: false, error: err && err.message ? err.message : 'Share fetch error' });
+  }
+}
+
 // ---- User Feedback Submission (/api/feedback) & Admin-Only Inbox (/api/admin/feedback) ----
 const FEEDBACK_KEY = 'feedback/items.json';
 const FEEDBACK_TYPES = ['suggestion', 'bug', 'question', 'praise'];
@@ -2114,8 +2400,12 @@ export default {
     if (p === '/api/feedback') return handleFeedbackSubmit(request, env);
     const assetMatch = p.match(/^\/api\/assets(?:\/([^/]+))?$/);
     if (assetMatch) return handleAssets(request, env, assetMatch[1] || null);
+    const publicShareMatch = p.match(/^\/api\/share\/([^/]+)(?:\/(renders|assets)\/([^/]+))?$/);
+    if (publicShareMatch) return handlePublicShare(request, env, publicShareMatch[1], publicShareMatch[2] || null, publicShareMatch[3] || null);
 
     // App data & AI endpoints (session-cookie protected)
+    const shareOwnerMatch = p.match(/^\/api\/projects\/([^/]+)\/share$/);
+    if (shareOwnerMatch) return handleProjectShare(request, env, shareOwnerMatch[1]);
     const renderMatch = p.match(/^\/api\/projects\/([^/]+)\/renders(?:\/([^/]+))?$/);
     if (renderMatch) return handleProjectRenders(request, env, renderMatch[1], renderMatch[2] || null);
     if (p === '/api/projects' || p === '/.netlify/functions/projects') return handleProjects(request, env);

@@ -614,6 +614,59 @@
   /* Auth Overlay & Account Badges */
   #auth-overlay { z-index: 260; background: rgba(2, 6, 23, 0.84); backdrop-filter: blur(8px); }
   #install-modal { z-index: 280; }
+  #share-modal { z-index: 265; }
+  #bid-packet-modal { z-index: 275; }
+
+  /* v39 Read-Only Contractor Share Banner & Strict Read-Only Guards */
+  #share-banner {
+    display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 95; align-items: center; justify-content: space-between; gap: 10px;
+    max-width: min(920px, calc(100vw - 24px));
+    background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(56, 189, 248, 0.55);
+    border-radius: 12px; padding: 6px 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(10px); color: #f8fafc; pointer-events: auto;
+  }
+  #share-banner .sb-left { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
+  #share-banner .sb-badge {
+    flex: 0 0 auto; font-size: 10px; font-weight: 800; letter-spacing: 0.2px;
+    background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.5);
+    color: #7dd3fc; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+  }
+  #share-banner .sb-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #share-banner .sb-meta { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  #share-banner .sb-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+  #share-banner .sb-btn {
+    background: rgba(30, 41, 59, 0.92); color: #e2e8f0; border: 1px solid var(--btn-border);
+    border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
+  }
+  #share-banner .sb-btn:hover { border-color: var(--accent); color: #fff; }
+  #share-banner .sb-btn.primary { background: rgba(14, 165, 233, 0.22); border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe; }
+  #share-banner .sb-btn.subtle { background: transparent; border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+
+  body.tv-share-readonly #feedback-btn,
+  body.tv-share-readonly #profile-pill-btn,
+  body.tv-share-readonly #btn-share-proj,
+  body.tv-share-readonly #hist-lock-group,
+  body.tv-share-readonly [data-tab="projects"],
+  body.tv-share-readonly [data-tab="furnish"],
+  body.tv-share-readonly #ai-prompt,
+  body.tv-share-readonly #ai-send-btn,
+  body.tv-share-readonly #ai-render-btn,
+  body.tv-share-readonly #ai-gen-room-btn,
+  body.tv-share-readonly #ai-dropzone,
+  body.tv-share-readonly #ai-url-input,
+  body.tv-share-readonly #ai-fetch-url-btn,
+  body.tv-share-readonly #ai-settings-btn,
+  body.tv-share-readonly #pl-autostub,
+  body.tv-share-readonly #pl-add-pipe,
+  body.tv-share-readonly #pl-clear-all,
+  body.tv-share-readonly #elec-ai-btn,
+  body.tv-share-readonly #elec-auto-suite-btn,
+  body.tv-share-readonly #elec-clear-btn { display: none !important; }
+  body.tv-share-readonly #sidebar { top: 56px; height: calc(100vh - 70px); }
+  body.tv-share-readonly #open-sb-btn { top: 58px; }
+  body.tv-share-readonly #hud-top-right { top: 58px; }
   .auth-card { width: min(410px, 100%); }
   .auth-tabs {
     display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 12px;
@@ -663,6 +716,13 @@
     #hud-hint { display: none; }
     #hud-top-right.hint-open #hud-hint { display: block; }
     #cam-views-popover, #lock-popover { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    #share-banner { top: 6px; left: 8px; right: 8px; transform: none; max-width: none; padding: 5px 7px; gap: 6px; }
+    #share-banner .sb-badge, #share-banner .sb-meta, #share-banner .sb-lbl { display: none; }
+    #share-banner .sb-title { font-size: 11px; }
+    #share-banner .sb-btn { padding: 4px 7px; font-size: 11px; }
+    body.tv-share-readonly #open-sb-btn { top: 50px; }
+    body.tv-share-readonly #hud-top-right { top: 50px; }
+    body.tv-share-readonly #sidebar { top: 50px; height: calc(100vh - 60px); }
   }
 </style>
 </head>
@@ -854,6 +914,8 @@
   <div class="modal-backdrop" id="render-modal"></div>
   <div class="modal-backdrop" id="profile-modal"></div>
   <div class="modal-backdrop" id="feedback-modal"></div>
+  <div class="modal-backdrop" id="share-modal"></div>
+  <div class="modal-backdrop" id="bid-packet-modal"></div>
   <div class="modal-backdrop" id="auth-overlay"></div>
   <div class="modal-backdrop" id="install-modal"></div>
 
@@ -880,6 +942,7 @@
       <option value="golden">🌅 Golden Hour</option>
       <option value="evening">🌙 Cozy Evening</option>
     </select>
+    <button class="cam-btn" id="btn-share-proj" style="display:none;" title="Share Read-Only Contractor Link">🔗<span class="cam-lbl"> Share</span></button>
     <button class="cam-btn highlight" id="btn-toggle-house">Hide House Wall (Z)</button>
   </div>
 </div>
@@ -3019,7 +3082,7 @@
       return rec;
     }
     function getSwatchTex(sw, mode, len, h) {
-      if (!sw || !sw.img || !/^(data:image\/|\/api\/assets\/)/.test(String(sw.img))) return null;
+      if (!sw || !sw.img || !/^(data:image\/|\/api\/(?:assets|share\/[^/]+\/assets)\/)/.test(String(sw.img))) return null;
       var scale = Math.max(4, Math.min(240, Number(sw.scale) || 24));
       var key = 's|' + strHash(sw.img) + '|' + mode + '|' + scale + '|' + Math.round(len || 0) + '|' + Math.round(h || 0);
       return cacheTex(key, function() {
@@ -3938,6 +4001,7 @@
 })();
 </script>
 <script src="./asset-store.js"></script>
+<script src="./share-mode.js"></script>
 <script src="./construction-stack.js"></script>
 <script src="./finish-library.js"></script>
 <script src="./multi-room.js"></script>
@@ -3962,6 +4026,7 @@
 <script src="./project-wizard.js"></script>
 <script src="./elevation-export.js"></script>
 <script src="./blueprint-export.js"></script>
+<script src="./bid-packet.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {

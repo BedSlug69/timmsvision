@@ -9,6 +9,7 @@
   var compareMode = false;
   var compareSelected = [];   // Up to 2 render IDs
   var lastContextKey = '';
+  var sharedToken = '';
 
   function escHtml(s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -81,6 +82,10 @@
 
   // ---- Fetch List ----
   function refreshHistory() {
+    if (sharedToken || (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly())) {
+      renderGalleryUI();
+      return Promise.resolve(renders);
+    }
     var ctx = getContext();
     var ckey = ctx.userId + '|' + ctx.projectId;
     if (ckey !== lastContextKey) {
@@ -111,6 +116,17 @@
 
   // ---- Fetch Single Full Render Pair ----
   function fetchFullRender(renderId) {
+    if (sharedToken) {
+      return fetch('/api/share/' + encodeURIComponent(sharedToken) + '/renders/' + encodeURIComponent(renderId), {
+        method: 'GET',
+        cache: 'no-store'
+      }).then(function(r) {
+        if (!r.ok) throw new Error('missing');
+        return r.json();
+      }).then(function(d) {
+        return (d && d.ok && d.render) ? d.render : null;
+      }).catch(function() { return null; });
+    }
     var ctx = getContext();
     return fetch(apiBase(ctx) + '/' + encodeURIComponent(renderId) + apiQuery(ctx), {
       method: 'GET',
@@ -132,6 +148,7 @@
 
   // ---- Save Render (Dedicated KV Key / Separate Local Blob Key — Never Main Project JSON) ----
   function saveRender(opts) {
+    if (sharedToken || (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly())) return Promise.resolve(null);
     opts = opts || {};
     var ctx = getContext();
     return Promise.all([
@@ -202,6 +219,7 @@
 
   // ---- Delete Single Render ----
   function deleteRender(renderId) {
+    if (sharedToken || (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly())) return Promise.resolve(false);
     var ctx = getContext();
     compareSelected = compareSelected.filter(function(id) { return id !== renderId; });
     return fetch(apiBase(ctx) + '/' + encodeURIComponent(renderId) + apiQuery(ctx), {
@@ -277,6 +295,7 @@
     var host = document.getElementById('ai-render-history-host');
     if (!host) return;
 
+    var isRO = !!(sharedToken || (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()));
     var cardsHtml = renders.length
       ? renders.map(function(r) {
           var selIdx = compareSelected.indexOf(r.id);
@@ -286,7 +305,7 @@
             '<div class="rh-card' + (isSel ? ' active' : '') + '" data-rid="' + escHtml(r.id) + '" style="position:relative;border:1px solid ' + (isSel ? 'var(--accent)' : 'var(--panel-border)') + ';border-radius:7px;overflow:hidden;background:rgba(15,23,42,0.65);cursor:pointer;">' +
               '<img src="' + (r.thumbDataUrl || '') + '" alt="Saved render" style="width:100%;height:74px;object-fit:cover;display:block;background:#0b1222;" />' +
               (isSel ? '<span style="position:absolute;top:4px;left:4px;background:var(--accent);color:#0f172a;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:999px;">#' + (selIdx + 1) + '</span>' : '') +
-              '<button class="rh-del" title="Delete render" style="position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:999px;border:none;background:rgba(15,23,42,0.82);color:#fca5a5;font-size:11px;cursor:pointer;line-height:1;">×</button>' +
+              (isRO ? '' : '<button class="rh-del" title="Delete render" style="position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:999px;border:none;background:rgba(15,23,42,0.82);color:#fca5a5;font-size:11px;cursor:pointer;line-height:1;">×</button>') +
               '<div style="padding:4px 5px;font-size:9.5px;color:var(--text);display:flex;justify-content:space-between;align-items:center;gap:3px;">' +
                 '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + fidIcon + ' ' + escHtml((r.moodLabel || r.mood || 'Studio').split(' ')[0]) + '</span>' +
                 '<span style="color:var(--muted);flex:0 0 auto;font-size:8.5px;">' + escHtml(formatShortTime(r.createdAt)) + '</span>' +
@@ -382,6 +401,13 @@
     deleteRender: deleteRender,
     fetchFullRender: fetchFullRender,
     cleanupLocalProject: cleanupLocalProjectRenders,
+    setSharedRenders: function(list, token) {
+      sharedToken = token || '';
+      renders = Array.isArray(list) ? list.slice() : [];
+      compareMode = false;
+      compareSelected = [];
+      renderGalleryUI();
+    },
     getList: function() { return renders.slice(); }
   };
 })();

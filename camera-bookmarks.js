@@ -77,6 +77,7 @@
       return;
     }
 
+    var isRO = !!(TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly());
     var listHtml = bookmarks.length
       ? bookmarks.map(function(bm, idx) {
           var tags = [];
@@ -88,12 +89,12 @@
                 '<strong>' + escHtml(bm.name) + '</strong>' +
                 (tags.length ? ' <span class="cb-tag">' + escHtml(tags.join(' • ')) + '</span>' : '') +
               '</button>' +
-              '<button class="mini-btn cb-overwrite" style="flex:0 0 auto;padding:2px 6px;font-size:10px;" title="Overwrite with current camera">↻</button>' +
-              '<button class="mini-btn danger cb-del" style="flex:0 0 auto;padding:2px 6px;font-size:10px;" title="Delete view">×</button>' +
+              (isRO ? '' : '<button class="mini-btn cb-overwrite" style="flex:0 0 auto;padding:2px 6px;font-size:10px;" title="Overwrite with current camera">↻</button>') +
+              (isRO ? '' : '<button class="mini-btn danger cb-del" style="flex:0 0 auto;padding:2px 6px;font-size:10px;" title="Delete view">×</button>') +
             '</div>'
           );
         }).join('')
-      : '<div style="font-size:11px;color:var(--muted);padding:4px 2px;">Save up to 6 angles for consistent Before/After renders &amp; walkthroughs.</div>';
+      : '<div style="font-size:11px;color:var(--muted);padding:4px 2px;">' + (isRO ? 'No saved camera views on this project.' : 'Save up to 6 angles for consistent Before/After renders &amp; walkthroughs.') + '</div>';
 
     var atCap = bookmarks.length >= MAX_BOOKMARKS;
     var qa = quickAngles();
@@ -109,13 +110,15 @@
         }).join('') +
       '</div>' +
       '<div class="cb-section-title">Saved Views (' + bookmarks.length + '/' + MAX_BOOKMARKS + ')</div>' +
-      '<div style="display:flex;gap:4px;margin-bottom:5px;">' +
-        '<input type="text" class="text-input" id="cb-name-inp" placeholder="e.g. Vanity Elevation..." style="flex:1;padding:4px 6px;font-size:11px;"' + (atCap ? ' disabled' : '') + ' />' +
-        '<button class="mini-btn primary" id="cb-save-btn" style="flex:0 0 auto;padding:4px 8px;font-size:11px;"' + (atCap ? ' disabled' : '') + '>+ Save</button>' +
-      '</div>' +
-      '<label class="toggle-row" style="font-size:10px;padding:0 0 6px;">' +
-        '<input type="checkbox" id="cb-inc-env"' + (includeEnv ? ' checked' : '') + ' /> Include lighting mood &amp; build stage' +
-      '</label>' +
+      (isRO ? '' : (
+        '<div style="display:flex;gap:4px;margin-bottom:5px;">' +
+          '<input type="text" class="text-input" id="cb-name-inp" placeholder="e.g. Vanity Elevation..." style="flex:1;padding:4px 6px;font-size:11px;"' + (atCap ? ' disabled' : '') + ' />' +
+          '<button class="mini-btn primary" id="cb-save-btn" style="flex:0 0 auto;padding:4px 8px;font-size:11px;"' + (atCap ? ' disabled' : '') + '>+ Save</button>' +
+        '</div>' +
+        '<label class="toggle-row" style="font-size:10px;padding:0 0 6px;">' +
+          '<input type="checkbox" id="cb-inc-env"' + (includeEnv ? ' checked' : '') + ' /> Include lighting mood &amp; build stage' +
+        '</label>'
+      )) +
       '<div id="cb-list">' + listHtml + '</div>';
 
     pop.classList.add('show');
@@ -134,9 +137,12 @@
         if (window.innerWidth <= 640) { isOpen = false; renderPopover(); }
       };
     }
-    document.getElementById('cb-inc-env').onchange = function() {
-      includeEnv = this.checked;
-    };
+    var incEnvCb = document.getElementById('cb-inc-env');
+    if (incEnvCb) {
+      incEnvCb.onchange = function() {
+        includeEnv = this.checked;
+      };
+    }
     var saveBtn = document.getElementById('cb-save-btn');
     var nameInp = document.getElementById('cb-name-inp');
     if (saveBtn) {

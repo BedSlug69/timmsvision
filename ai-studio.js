@@ -59,6 +59,13 @@
   }
 
   function verifyServerPasscode(isUserAction) {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) {
+      serverUnlocked = false;
+      serverNeedsPasscode = false;
+      setUnlockBoxVisible(false);
+      updateStatusBadge();
+      return Promise.resolve({ unlocked: false, readOnly: true });
+    }
     if (settings.apiKey) {
       serverUnlocked = true;
       serverNeedsPasscode = false;
@@ -590,6 +597,7 @@
   }
 
   function compressAndAnalyzeImport(pObj, rawDataUrl) {
+    if (TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('AI Furniture Importer')) return;
     compressPhotoDataUrl512(rawDataUrl, function(compressedUrl, sampleHex) {
       if (pendingImport !== pObj) return;
       pObj.imageDataUrl = compressedUrl;
@@ -1005,6 +1013,7 @@
 
   // ---- Fetch Product URL via Worker /api/fetch-link (with JSON-LD & blocked-retailer fallback) ----
   function fetchProductInfo(url) {
+    if (TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('Product link import')) return Promise.resolve(null);
     return fetch('/api/fetch-link', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1225,6 +1234,7 @@
           });
       }
 
+      if (TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('AI Design Studio')) return Promise.resolve();
       // Path 2: Try Netlify Function (auto-uses server GEMINI_API_KEY if configured & passcode/invite valid)
       return fetch('/api/ai-studio', {
         method: 'POST',
@@ -1563,6 +1573,7 @@
       model: settings.model
     };
 
+    if (TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('AI Room Generator')) return Promise.resolve({ ok: false });
     return fetch('/api/ai/generate-room', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1613,6 +1624,7 @@
   }
 
   function handleConceptRender() {
+    if (TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('AI Concept Render')) return;
     if (isBusy) return;
     var promptEl = document.getElementById('ai-prompt');
     var stylePrompt = promptEl ? promptEl.value.trim() : '';

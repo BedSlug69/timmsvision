@@ -915,6 +915,7 @@
             '<button class="mini-btn' + (currentTheme === 'blueprint' ? ' primary' : '') + '" id="bp-dark">Classic Blueprint Navy</button>' +
             '<button class="mini-btn primary" id="bp-dl">⬇ Download PNG</button>' +
             '<button class="mini-btn" id="bp-print">🖨 ' + (activeView === 'elevations' ? 'Print / Save Elevation PDF' : 'Print / Save PDF') + '</button>' +
+            (isCustom ? '<button class="mini-btn primary" id="bp-bid-packet">📑 Full Bid Packet (PDF)</button>' : '') +
           '</div>' +
           subControlsHtml +
           '<div style="border:1px solid var(--panel-border);border-radius:8px;overflow:hidden;background:#0f172a;">' +
@@ -959,6 +960,11 @@
           : ('timms-vision-' + safeName + '-blueprint.png');
         a.click();
         if (TV.showToast) TV.showToast(activeView === 'elevations' ? 'Downloaded 2D Wall Elevations PNG' : 'Downloaded 2D Blueprint PNG');
+      };
+      var bidBtn = document.getElementById('bp-bid-packet');
+      if (bidBtn) bidBtn.onclick = function() {
+        modal.classList.remove('show');
+        if (TV.BidPacket && TV.BidPacket.openModal) TV.BidPacket.openModal();
       };
       document.getElementById('bp-print').onclick = function() {
         var w = window.open('', '_blank', 'width=1024,height=780');

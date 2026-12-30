@@ -308,6 +308,7 @@
 
   function autoStubPlacedFixtures(silent) {
     if (!room.isCustomRoom) return 0;
+    if (!silent && TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('Plumbing edits')) return 0;
     var info = getStackInfo();
     var items = (TV.Planner && TV.Planner.getItems) ? TV.Planner.getItems() : [];
     var prevMap = {};

@@ -511,7 +511,7 @@
   function buildRug(w, d, h, c, isRound) {
     var g = new THREE.Group();
     var mat;
-    if (c && c.swatch && c.swatch.img && /^(data:image\/|\/api\/assets\/)/.test(String(c.swatch.img))) {
+    if (c && c.swatch && c.swatch.img && /^(data:image\/|\/api\/(?:assets|share\/[^/]+\/assets)\/)/.test(String(c.swatch.img))) {
       var rImg = new Image();
       var rTex = new THREE.Texture(rImg);
       if (c.swatch.fit === 'tile') {
@@ -2191,7 +2191,10 @@
   }
 
   // ---- Custom Items Storage ("My Custom Items") ----
+  var sharedCustomItemsOverride = null;
+
   function loadCustomItems() {
+    if (Array.isArray(sharedCustomItemsOverride)) return sharedCustomItemsOverride;
     try {
       var raw = localStorage.getItem(CUSTOM_STORAGE_KEY);
       var arr = raw ? JSON.parse(raw) : [];
@@ -2202,6 +2205,7 @@
   }
 
   function saveCustomItems(list) {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) return false;
     try {
       localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(list));
       return true;
@@ -2319,6 +2323,7 @@
     buildBlueprint: buildBlueprint,
     disposeGroup: disposeGroup,
     loadCustomItems: loadCustomItems,
+    setSharedCustomItems: function(list) { sharedCustomItemsOverride = Array.isArray(list) ? list : null; },
     setCustomItems: function(list) { saveCustomItems(Array.isArray(list) ? list : []); },
     addCustomItem: addCustomItem,
     removeCustomItem: removeCustomItem,

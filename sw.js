@@ -1,4 +1,4 @@
-const CACHE_NAME = 'timms-vision-v39';
+const CACHE_NAME = 'timms-vision-v40';
 const ASSETS = [
   './',
   './index.html',
@@ -19,6 +19,7 @@ const ASSETS = [
   './install-app.js',
   './electrical-engine.js',
   './plumbing-engine.js',
+  './share-mode.js',
   './auth-ui.js',
   './feedback-ui.js',
   './history-manager.js',
@@ -30,7 +31,8 @@ const ASSETS = [
   './takeoff-engine.js',
   './camera-bookmarks.js',
   './elevation-export.js',
-  './blueprint-export.js'
+  './blueprint-export.js',
+  './bid-packet.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,11 +57,12 @@ self.addEventListener('fetch', (event) => {
   } catch (e) {
     return;
   }
-  // Always bypass cache for Netlify Functions, API endpoints, and cross-origin calls
+  // Always bypass cache for API endpoints, ?share= navigations, and cross-origin calls
   if (
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/.netlify/functions/')
+    url.pathname.startsWith('/.netlify/functions/') ||
+    url.searchParams.has('share')
   ) {
     return;
   }

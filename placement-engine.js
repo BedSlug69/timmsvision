@@ -755,6 +755,7 @@
   // ---- Add / Move / Remove / Clear / Undo / Redo ----
   function addItem(opts) {
     opts = opts || {};
+    if (!opts.skipUndo && TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('Placing items')) return null;
     var def = opts.customDef || Catalog.getDef(opts.catalogId);
     if (!def) return null;
 

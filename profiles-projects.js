@@ -183,6 +183,7 @@
   }
 
   function persistActiveToLocal() {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) return;
     if (!activeProfile) return;
     var st = loadLocalStore();
     if (userRole === 'admin') {
@@ -269,6 +270,7 @@
   }
 
   function syncProfileToCloud(showNotify) {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) return Promise.resolve();
     if (!activeProfile) return Promise.resolve();
     snapshotCurrentProjectIntoProfile();
     // v38: Offload any remaining inline data:image swatches / reference photos to dedicated KV asset keys before saving
@@ -309,6 +311,7 @@
   }
 
   function scheduleAutoSave() {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) return;
     if (isApplyingProject || !activeProfile) return;
     snapshotCurrentProjectIntoProfile();
     renderProjectsTab();
@@ -518,6 +521,7 @@
           '<div class="proj-meta">' + escHtml(dimStr) + ' • ' + count + ' item' + (count === 1 ? '' : 's') + (isAct ? ' • <strong>Active</strong>' : '') + '</div>' +
           '<div class="mini-row">' +
             (isAct ? '<button class="mini-btn primary" data-act="save">Save</button>' : '<button class="mini-btn primary" data-act="open">Open</button>') +
+            (proj.type === 'custom' ? '<button class="mini-btn" data-act="share" title="Share Read-Only Contractor Link">🔗 Share</button>' : '') +
             '<button class="mini-btn" data-act="clone">Clone</button>' +
             '<button class="mini-btn" data-act="rename">Rename</button>' +
             (activeProfile.projects.length > 1 ? '<button class="mini-btn danger" data-act="delete" style="flex:0 0 auto;">×</button>' : '') +
@@ -586,7 +590,8 @@
       '<div class="section">' +
         '<div class="section-title">Export &amp; Backup</div>' +
         '<div class="mini-row" style="margin-bottom:6px;">' +
-          '<button class="mini-btn primary" id="btn-export-bp-proj">📐 Export 2D Blueprint (PNG / PDF)</button>' +
+          '<button class="mini-btn primary" id="btn-export-bp-proj">📐 2D Blueprint</button>' +
+          (curProj && curProj.type === 'custom' ? '<button class="mini-btn primary" id="btn-export-bid-proj">📑 Bid Packet PDF</button>' : '') +
         '</div>' +
         '<div class="mini-row">' +
           '<button class="mini-btn" id="btn-exp-prof">Export Profile</button>' +
@@ -771,6 +776,8 @@
 
       if (act === 'save') {
         syncProfileToCloud(true);
+      } else if (act === 'share') {
+        if (TV.Share && TV.Share.openShareModal) TV.Share.openShareModal(target.id);
       } else if (act === 'open') {
         snapshotCurrentProjectIntoProfile();
         applyProjectToScene(target, false);
@@ -812,6 +819,10 @@
     var projBpBtn = document.getElementById('btn-export-bp-proj');
     if (projBpBtn) projBpBtn.onclick = function() {
       if (TV.Blueprint && TV.Blueprint.openModal) TV.Blueprint.openModal();
+    };
+    var projBidBtn = document.getElementById('btn-export-bid-proj');
+    if (projBidBtn) projBidBtn.onclick = function() {
+      if (TV.BidPacket && TV.BidPacket.openModal) TV.BidPacket.openModal();
     };
     document.getElementById('btn-exp-prof').onclick = function() {
       snapshotCurrentProjectIntoProfile();
@@ -868,40 +879,71 @@
     Planner.onChange(scheduleAutoSave);
   }
 
-  // Boot: load safe local space first, then hydrate strictly from HttpOnly session auth (auth-ui.js)
-  var initStore = loadLocalStore();
-  profileIndex = initStore.index;
-  var savedPid = '';
-  try { savedPid = localStorage.getItem(ACTIVE_PROFILE_KEY) || ''; } catch (e) {}
-  if (!savedPid || !profileIndex.some(function(p) { return p.id === savedPid; })) {
-    savedPid = profileIndex[0].id;
-  }
-  var initialProf = initStore.profiles[savedPid] || makeInitialProfile(profileIndex[0]);
-  activateProfileObject(initialProf, true);
+  // Boot: if ?share=<token> is present, skip local profile load and boot Read-Only Share Mode directly
+  if (TV.Share && TV.Share.isShareUrl && TV.Share.isShareUrl()) {
+    cloudMode = 'locked';
+    userRole = 'guest';
+    if (TV.Auth && TV.Auth.boot) TV.Auth.boot();
+  } else {
+    // Boot: load safe local space first, then hydrate strictly from HttpOnly session auth (auth-ui.js)
+    var initStore = loadLocalStore();
+    profileIndex = initStore.index;
+    var savedPid = '';
+    try { savedPid = localStorage.getItem(ACTIVE_PROFILE_KEY) || ''; } catch (e) {}
+    if (!savedPid || !profileIndex.some(function(p) { return p.id === savedPid; })) {
+      savedPid = profileIndex[0].id;
+    }
+    var initialProf = initStore.profiles[savedPid] || makeInitialProfile(profileIndex[0]);
+    activateProfileObject(initialProf, true);
 
-  if (TV.Auth && TV.Auth.onAuthChange) {
-    TV.Auth.onAuthChange(function(ev) {
-      if (ev && ev.authenticated && ev.data && ev.data.profile) {
-        cloudMode = 'cloud';
-        userRole = ev.data.role || (ev.user && ev.user.role) || 'member';
-        memberProfileId = ev.user ? ev.user.id : ev.data.profile.id;
-        if (Array.isArray(ev.data.profiles)) profileIndex = ev.data.profiles;
-        activateProfileObject(ev.data.profile, true);
-        if (TV.AIStudio && TV.AIStudio.refreshAuth) TV.AIStudio.refreshAuth();
-      } else if (ev && ev.localStatic) {
-        cloudMode = 'local';
-        userRole = 'local';
-        renderProjectsTab();
-      } else {
-        // Signed out: reset to neutral empty space so previous user's projects aren't left on screen
-        cloudMode = 'locked';
-        userRole = 'local';
-        memberProfileId = null;
-        profileIndex = [{ id: 'my-space', name: 'Sign In', color: '#64748b' }];
-        activateProfileObject(makeInitialProfile(profileIndex[0]), true);
-      }
-    });
-    TV.Auth.boot();
+    if (TV.Auth && TV.Auth.onAuthChange) {
+      TV.Auth.onAuthChange(function(ev) {
+        if (ev && ev.authenticated && ev.data && ev.data.profile) {
+          cloudMode = 'cloud';
+          userRole = ev.data.role || (ev.user && ev.user.role) || 'member';
+          memberProfileId = ev.user ? ev.user.id : ev.data.profile.id;
+          if (Array.isArray(ev.data.profiles)) profileIndex = ev.data.profiles;
+          activateProfileObject(ev.data.profile, true);
+          if (TV.AIStudio && TV.AIStudio.refreshAuth) TV.AIStudio.refreshAuth();
+        } else if (ev && ev.localStatic) {
+          cloudMode = 'local';
+          userRole = 'local';
+          renderProjectsTab();
+        } else {
+          // Signed out: reset to neutral empty space so previous user's projects aren't left on screen
+          cloudMode = 'locked';
+          userRole = 'local';
+          memberProfileId = null;
+          profileIndex = [{ id: 'my-space', name: 'Sign In', color: '#64748b' }];
+          activateProfileObject(makeInitialProfile(profileIndex[0]), true);
+        }
+      });
+      TV.Auth.boot();
+    }
+  }
+
+  function loadSharedProject(data) {
+    if (!data || !data.project) return;
+    cloudMode = 'locked';
+    userRole = 'guest';
+    var proj = data.project;
+    if (Catalog && Catalog.setSharedCustomItems) {
+      Catalog.setSharedCustomItems(Array.isArray(data.customItems) ? data.customItems : []);
+    }
+    activeProfile = {
+      id: 'shared-guest',
+      name: data.ownerName || 'Homeowner',
+      color: '#38bdf8',
+      zipCode: '',
+      jurisdiction: '',
+      activeProjectId: proj.id,
+      projects: [proj],
+      customItems: Array.isArray(data.customItems) ? data.customItems : []
+    };
+    profileIndex = [{ id: 'shared-guest', name: activeProfile.name, color: '#38bdf8' }];
+    updateProfilePill();
+    applyProjectToScene(proj, true);
+    if (TV.Share && TV.Share.syncButton) TV.Share.syncButton();
   }
 
   function createGeneratedRoomProject(opts) {
@@ -988,6 +1030,7 @@
     getLegacyPorchItemCount: getLegacyPorchItemCount,
     createGeneratedRoomProject: createGeneratedRoomProject,
     createProjectFromObject: createProjectFromObject,
+    loadSharedProject: loadSharedProject,
     syncNow: function() { return syncProfileToCloud(true); },
     scheduleAutoSave: scheduleAutoSave,
     getActiveProfile: function() { return activeProfile; },

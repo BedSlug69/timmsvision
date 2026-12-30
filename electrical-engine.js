@@ -895,6 +895,7 @@
   // ---- Add / Remove / Clear Devices ----
   function addDevice(opts) {
     opts = opts || {};
+    if (!opts.skipUndo && TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('Adding electrical devices')) return null;
     var def = getDef(opts.type || 'gfci-20a');
     if (!opts.skipUndo) pushUndo();
 
@@ -1043,8 +1044,9 @@
     },
     onMove: function(cx, cy) {
       if (!dragDev) return;
-      if (dragDev.locked) {
-        if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
+      if (dragDev.locked || (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly())) {
+        if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) TV.Share.guardEdit('Moving electrical devices');
+        else if (TV.History && TV.History.notifyLockedToast) TV.History.notifyLockedToast();
         return;
       }
       var rect = TV.dom.getBoundingClientRect();
@@ -1171,7 +1173,7 @@
     }).join('');
 
     var isConnecting = connectFromId === dev.id;
-    var eLocked = !!dev.locked;
+    var eLocked = !!dev.locked || !!(TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly());
     var disE = eLocked ? ' disabled' : '';
 
     el.innerHTML =
@@ -1691,6 +1693,7 @@
     if (btn) { btn.disabled = true; btn.textContent = '⚡ Designing local-code plan...'; }
     if (statusEl) statusEl.textContent = zip ? ('Checking NEC & local codes for ZIP ' + zip + '...') : 'Generating NEC 2023 electrical plan...';
 
+    if (TV.Share && TV.Share.guardEdit && TV.Share.guardEdit('AI Electrical Planner')) return;
     fetch('/api/electrical-ai', {
       method: 'POST',
       credentials: 'same-origin',

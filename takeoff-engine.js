@@ -933,6 +933,13 @@
     };
   }
 
+  function isBudgetAllowed() {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) {
+      return !!(TV.Share.includeBudget && TV.Share.includeBudget());
+    }
+    return true;
+  }
+
   // ---- CSV Export (Includes Room Column for Multi-Room Suites!) ----
   function exportCSV(data) {
     function csvCell(v) {
@@ -940,19 +947,32 @@
       if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
       return s;
     }
-    var rows = [['Room', 'Trade', 'Item', 'Spec / Finish', 'Net Qty', 'Order Qty', 'Unit', 'Waste %', 'Unit Price', 'Line Total']];
+    var incBudget = isBudgetAllowed();
+    var rows = incBudget
+      ? [['Room', 'Trade', 'Item', 'Spec / Finish', 'Net Qty', 'Order Qty', 'Unit', 'Waste %', 'Unit Price', 'Line Total']]
+      : [['Room', 'Trade', 'Item', 'Spec / Finish', 'Net Qty', 'Order Qty', 'Unit', 'Waste %']];
     data.lines.forEach(function(ln) {
-      rows.push([
-        ln.roomLabel || 'Whole Suite',
-        ln.trade, ln.item, ln.spec, ln.netQty, ln.orderQty, ln.unit,
-        ln.isCustom ? 0 : data.wastePct,
-        ln.unitPrice.toFixed(2),
-        ln.lineTotal.toFixed(2)
-      ]);
+      if (incBudget) {
+        rows.push([
+          ln.roomLabel || 'Whole Suite',
+          ln.trade, ln.item, ln.spec, ln.netQty, ln.orderQty, ln.unit,
+          ln.isCustom ? 0 : data.wastePct,
+          ln.unitPrice.toFixed(2),
+          ln.lineTotal.toFixed(2)
+        ]);
+      } else {
+        rows.push([
+          ln.roomLabel || 'Whole Suite',
+          ln.trade, ln.item, ln.spec, ln.netQty, ln.orderQty, ln.unit,
+          ln.isCustom ? 0 : data.wastePct
+        ]);
+      }
     });
-    rows.push(['', '', 'Subtotal', '', '', '', '', '', '', data.subtotal.toFixed(2)]);
-    rows.push(['', '', 'Contingency (' + data.contingencyPct + '%)', '', '', '', '', '', '', data.contingencyAmt.toFixed(2)]);
-    rows.push(['', '', 'ESTIMATED GRAND TOTAL', '', '', '', '', '', '', data.grandTotal.toFixed(2)]);
+    if (incBudget) {
+      rows.push(['', '', 'Subtotal', '', '', '', '', '', '', data.subtotal.toFixed(2)]);
+      rows.push(['', '', 'Contingency (' + data.contingencyPct + '%)', '', '', '', '', '', '', data.contingencyAmt.toFixed(2)]);
+      rows.push(['', '', 'ESTIMATED GRAND TOTAL', '', '', '', '', '', '', data.grandTotal.toFixed(2)]);
+    }
 
     var csv = '\uFEFF' + rows.map(function(r) { return r.map(csvCell).join(','); }).join('\r\n');
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -991,8 +1011,10 @@
         }).join('') + '</tbody></table>';
     }
 
+    var incBudget = isBudgetAllowed();
     var lineRows = data.lines.map(function(ln) {
-      return '<tr><td>' + escHtml(ln.roomLabel) + '</td><td>' + escHtml(ln.trade) + '</td><td><strong>' + escHtml(ln.item) + '</strong><div style="font-size:10px;color:#475569;">' + escHtml(ln.spec) + '</div></td><td style="text-align:right;">' + ln.orderQty + ' ' + escHtml(ln.unit) + '</td><td style="text-align:right;">' + fmtMoney(ln.unitPrice) + '</td><td style="text-align:right;"><strong>' + fmtMoney(ln.lineTotal) + '</strong></td></tr>';
+      return '<tr><td>' + escHtml(ln.roomLabel) + '</td><td>' + escHtml(ln.trade) + '</td><td><strong>' + escHtml(ln.item) + '</strong><div style="font-size:10px;color:#475569;">' + escHtml(ln.spec) + '</div></td><td style="text-align:right;">' + ln.orderQty + ' ' + escHtml(ln.unit) + '</td>' +
+        (incBudget ? ('<td style="text-align:right;">' + fmtMoney(ln.unitPrice) + '</td><td style="text-align:right;"><strong>' + fmtMoney(ln.lineTotal) + '</strong></td>') : '') + '</tr>';
     }).join('');
 
     var html = '<!DOCTYPE html><html><head><title>' + escHtml(title) + '</title>' +
@@ -1007,13 +1029,18 @@
       '<div class="meta"><span><strong>Scope:</strong> ' + escHtml(data.roomDims) + ' • <strong>Floor:</strong> ' + data.netFloorSqFt + ' sq ft • <strong>Net Walls:</strong> ' + data.totalNetWallSqFt + ' sq ft</span>' +
       '<span>' + (prof ? ('Prepared for ' + escHtml(prof.name) + ' • ') : '') + new Date().toLocaleDateString() + ' • Waste: ' + data.wastePct + '%</span></div>' +
       '<h2>1. Contractor Finish Schedule</h2>' + finSectionsHtml +
-      '<h2>2. Material Takeoff &amp; Budget Estimate</h2>' +
-      '<table><thead><tr><th style="width:14%;">Room</th><th style="width:16%;">Trade</th><th>Item &amp; Spec</th><th style="width:12%;text-align:right;">Order Qty</th><th style="width:11%;text-align:right;">Unit Price</th><th style="width:13%;text-align:right;">Total</th></tr></thead><tbody>' + lineRows + '</tbody></table>' +
-      '<div class="totals">' +
-        '<div class="trow"><span>Materials &amp; Allowances Subtotal</span><span>' + fmtMoney(data.subtotal) + '</span></div>' +
-        '<div class="trow"><span>Contingency (' + data.contingencyPct + '%)</span><span>' + fmtMoney(data.contingencyAmt) + '</span></div>' +
-        '<div class="trow grand"><span>Grand Total</span><span>' + fmtMoney(data.grandTotal) + '</span></div>' +
-      '</div></body></html>';
+      '<h2>2. Material Takeoff' + (incBudget ? ' &amp; Budget Estimate' : '') + '</h2>' +
+      '<table><thead><tr><th style="width:14%;">Room</th><th style="width:16%;">Trade</th><th>Item &amp; Spec</th><th style="width:14%;text-align:right;">Order Qty</th>' +
+        (incBudget ? '<th style="width:11%;text-align:right;">Unit Price</th><th style="width:13%;text-align:right;">Total</th>' : '') +
+      '</tr></thead><tbody>' + lineRows + '</tbody></table>' +
+      (incBudget ? (
+        '<div class="totals">' +
+          '<div class="trow"><span>Materials &amp; Allowances Subtotal</span><span>' + fmtMoney(data.subtotal) + '</span></div>' +
+          '<div class="trow"><span>Contingency (' + data.contingencyPct + '%)</span><span>' + fmtMoney(data.contingencyAmt) + '</span></div>' +
+          '<div class="trow grand"><span>Grand Total</span><span>' + fmtMoney(data.grandTotal) + '</span></div>' +
+        '</div>'
+      ) : '') +
+      '</body></html>';
 
     var w = window.open('', '_blank', 'width=980,height=780');
     if (!w) {
@@ -1060,6 +1087,7 @@
       var bodyHtml = '';
 
       if (activeModalTab === 'takeoff') {
+        var showPrices = isBudgetAllowed();
         bodyHtml = roomFilterHtml + TRADES.map(function(tr) {
           var trLines = filteredLines.filter(function(l) { return l.trade === tr; });
           if (!trLines.length) return '';
@@ -1067,7 +1095,7 @@
           return (
             '<div style="margin-bottom:10px;">' +
               '<div style="font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:4px;display:flex;justify-content:space-between;">' +
-                '<span>' + escHtml(tr) + '</span><span>' + fmtMoney(trSum) + '</span>' +
+                '<span>' + escHtml(tr) + '</span>' + (showPrices ? ('<span>' + fmtMoney(trSum) + '</span>') : '') +
               '</div>' +
               '<table style="width:100%;border-collapse:collapse;font-size:11px;">' +
                 '<thead><tr style="border-bottom:1px solid var(--panel-border);color:var(--muted);text-align:left;">' +
@@ -1178,10 +1206,14 @@
           '</div>';
       }
 
+      var incBudget = isBudgetAllowed();
+      var isROShare = !!(TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly());
+      if (!incBudget && activeModalTab === 'budget') activeModalTab = 'takeoff';
+
       modal.innerHTML =
         '<div class="modal-card" style="width:min(880px,96vw);max-height:92vh;overflow:auto;">' +
           '<div class="modal-head">' +
-            '<h3>📋 Material Takeoff, Finish Schedule &amp; Budget</h3>' +
+            '<h3>📋 Material Takeoff' + (incBudget ? ', Finish Schedule &amp; Budget' : ' &amp; Contractor Finish Schedule') + '</h3>' +
             '<button class="icon-btn" id="tk-close" title="Close">✕</button>' +
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;font-size:11px;color:var(--muted);">' +
@@ -1194,15 +1226,16 @@
                   '<option value="15"' + (data.wastePct === 15 ? ' selected' : '') + '>15%</option>' +
                 '</select>' +
               '</label>' +
-              '<button class="mini-btn primary" id="tk-export-csv" style="flex:0 0 auto;padding:4px 9px;">⬇ Export CSV</button>' +
-              '<button class="mini-btn" id="tk-print-pdf" style="flex:0 0 auto;padding:4px 9px;">🖨️ Print / Save PDF</button>' +
+              '<button class="mini-btn primary" id="tk-bid-packet" style="flex:0 0 auto;padding:4px 9px;">📑 Full Bid Packet (PDF)</button>' +
+              '<button class="mini-btn" id="tk-export-csv" style="flex:0 0 auto;padding:4px 9px;">⬇ Export CSV</button>' +
+              '<button class="mini-btn" id="tk-print-pdf" style="flex:0 0 auto;padding:4px 9px;">🖨️ Quick Print</button>' +
             '</div>' +
           '</div>' +
           '<div class="floor-mode-row" style="margin-bottom:10px;">' +
             '<button id="tk-tab-takeoff"' + (activeModalTab === 'takeoff' ? ' class="active"' : '') + '>📦 Material Takeoff (' + data.lines.length + ')</button>' +
             '<button id="tk-tab-cutlist"' + (activeModalTab === 'cutlist' ? ' class="active"' : '') + '>🪚 Framing Cut List (' + (data.cutList ? data.cutList.length : 0) + ')</button>' +
             '<button id="tk-tab-schedule"' + (activeModalTab === 'schedule' ? ' class="active"' : '') + '>🎨 Finish Schedule (' + data.finishSchedule.length + ')</button>' +
-            '<button id="tk-tab-budget"' + (activeModalTab === 'budget' ? ' class="active"' : '') + '>💵 Budget (' + fmtMoney(data.grandTotal) + ')</button>' +
+            (incBudget ? '<button id="tk-tab-budget"' + (activeModalTab === 'budget' ? ' class="active"' : '') + '>💵 Budget (' + fmtMoney(data.grandTotal) + ')</button>' : '') +
           '</div>' +
           '<div id="tk-body">' + bodyHtml + '</div>' +
         '</div>';
@@ -1212,28 +1245,38 @@
       document.getElementById('tk-tab-takeoff').onclick = function() { activeModalTab = 'takeoff'; renderModal(); };
       document.getElementById('tk-tab-cutlist').onclick = function() { activeModalTab = 'cutlist'; renderModal(); };
       document.getElementById('tk-tab-schedule').onclick = function() { activeModalTab = 'schedule'; renderModal(); };
-      document.getElementById('tk-tab-budget').onclick = function() { activeModalTab = 'budget'; renderModal(); };
+      var budTabBtn = document.getElementById('tk-tab-budget');
+      if (budTabBtn) budTabBtn.onclick = function() { if (isBudgetAllowed()) { activeModalTab = 'budget'; renderModal(); } };
       modal.querySelectorAll('[data-tk-room]').forEach(function(btn) {
         btn.onclick = function() { activeRoomFilter = btn.getAttribute('data-tk-room') || 'all'; renderModal(); };
       });
       document.getElementById('tk-waste-pct').onchange = function() {
         state.wastePct = Number(this.value) || 0;
-        notifyChanged();
+        if (!isROShare) notifyChanged();
         renderModal();
+      };
+      var bidBtn = document.getElementById('tk-bid-packet');
+      if (bidBtn) bidBtn.onclick = function() {
+        modal.classList.remove('show');
+        if (TV.BidPacket && TV.BidPacket.openModal) TV.BidPacket.openModal();
       };
       document.getElementById('tk-export-csv').onclick = function() { exportCSV(computeTakeoff()); };
       document.getElementById('tk-print-pdf').onclick = function() { openPrintPacket(computeTakeoff()); };
 
       var contEl = document.getElementById('tk-cont-pct');
       if (contEl) {
+        if (isROShare) contEl.disabled = true;
         contEl.onchange = function() {
+          if (isROShare) return;
           state.contingencyPct = Number(this.value) || 0;
           notifyChanged();
           renderModal();
         };
       }
       modal.querySelectorAll('.tk-price-inp').forEach(function(inp) {
+        if (isROShare) inp.disabled = true;
         inp.onchange = function() {
+          if (isROShare) return;
           var v = Math.max(0, Number(this.value) || 0);
           var cid = this.getAttribute('data-cid');
           if (cid) {
@@ -1246,6 +1289,7 @@
         };
       });
       modal.querySelectorAll('.tk-del-custom').forEach(function(btn) {
+        if (isROShare) { btn.style.display = 'none'; return; }
         btn.onclick = function() {
           var cid = btn.getAttribute('data-cid');
           state.customLines = (state.customLines || []).filter(function(cl) { return cl.id !== cid; });
@@ -1255,7 +1299,9 @@
       });
       var addBtn = document.getElementById('tk-add-btn');
       if (addBtn) {
+        if (isROShare) addBtn.disabled = true;
         addBtn.onclick = function() {
+          if (isROShare) return;
           var name = (document.getElementById('tk-add-name').value || '').trim();
           if (!name) { if (TV.showToast) TV.showToast('Enter a line item name first'); return; }
           state.customLines.push({

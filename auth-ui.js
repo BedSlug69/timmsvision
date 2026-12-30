@@ -710,6 +710,12 @@
 
   // ---- Boot Auth Flow ----
   function bootAuth() {
+    // 0. Public Read-Only Share Link (?share=<token>) bypasses login overlay completely
+    if (TV.Share && TV.Share.isShareUrl && TV.Share.isShareUrl()) {
+      TV.Share.bootGuest();
+      return;
+    }
+
     // 1. One-time Setup / Password Reset link takes immediate priority
     if (pendingSetupToken) {
       apiFetch('/api/auth/claim-setup', { body: { mode: 'inspect', token: pendingSetupToken } }).then(function(res) {

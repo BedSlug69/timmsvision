@@ -13,7 +13,7 @@
   var TV = window.TimmsVision;
   if (!TV) return;
 
-  var REF_RE = /^\/api\/assets\/[a-f0-9]{16,64}$/i;
+  var REF_RE = /^\/api\/(?:assets\/|share\/[^/]+\/assets\/)[a-f0-9]{16,64}$/i;
   var MIN_INLINE_LEN = 1200;     // Ignore tiny inline glyphs/placeholders
   var MAX_UPLOAD_CHARS = 2000000; // Matches Worker size cap (~1.5 MB binary)
 
@@ -42,6 +42,7 @@
   }
 
   function upload(dataUrl) {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) return Promise.resolve(dataUrl);
     if (!isInline(dataUrl) || dataUrl.length < MIN_INLINE_LEN) return Promise.resolve(dataUrl);
     if (!remoteAvailable || dataUrl.length > MAX_UPLOAD_CHARS) return Promise.resolve(dataUrl);
     var k = hashStr(dataUrl);
@@ -101,6 +102,7 @@
 
   // Walk any JSON object and replace large inline data:image strings with KV asset refs (in place)
   function migrateDeep(root) {
+    if (TV.Share && TV.Share.isReadOnly && TV.Share.isReadOnly()) return Promise.resolve(0);
     if (!root || typeof root !== 'object' || !remoteAvailable) return Promise.resolve(0);
     var hits = [];
     // Profile JSON is acyclic (it round-trips through JSON.stringify), so a depth guard is enough
